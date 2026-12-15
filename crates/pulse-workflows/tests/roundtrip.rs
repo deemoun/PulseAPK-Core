@@ -37,6 +37,7 @@ async fn roundtrip() {
         let root = pulse_platform::profile::root().unwrap();
         pulse_platform::profile::load(&root, None).unwrap().0
     };
+    prefs.native_signing = true;
     prefs.extract_to_apk_folder = false;
     prefs.decode_resources = true;
     prefs.decode_sources = true;
@@ -72,6 +73,7 @@ async fn roundtrip() {
     assert_eq!(signed, out.join("Test 中文_signed.apk"));
     assert!(signed.is_file());
     assert!(named(settings.clone(), "Test 中文").await.is_err());
+    settings.native_signing = false;
     settings.ubersign_path = out.join("missing-signer").display().to_string();
     let partial = named(settings.clone(), "partial").await.unwrap();
     assert!(partial.signed.is_err() && partial.unsigned.is_file());
@@ -117,7 +119,7 @@ fn device_tools_are_opt_in() {
         pulse_workflows::plan(&prefs, Job::Check, path, path)
             .unwrap()
             .len(),
-        3
+        2
     );
 }
 

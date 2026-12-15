@@ -114,6 +114,13 @@ pub async fn build(
         if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
             return Err("Cancelled".into());
         }
+        if s.native_signing {
+            let staged = dir.join("debug-signed.apk");
+            pulse_platform::signing::sign(unsigned.clone(), staged.clone(), &log, &mut cancel)
+                .await?;
+            publish(&staged, &signed)?;
+            return Ok(Some(signed));
+        }
         let sign = plan(&s, Job::Sign, &unsigned, dir)?.remove(0);
         let _ = log.try_send("• Sign\n".into());
         pulse_platform::execute(&sign.command, &log, &mut cancel).await?;

@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +39,27 @@ def main():
         subprocess.run([aapt, "compile", "--dir", values.parent, "-o", archive], check=True)
         subprocess.run([aapt, "link", "-I", android, "--manifest", manifest,
                         "-o", apk, archive], check=True)
+        # A standalone, deliberately misaligned stored library exercises page alignment.
+        # Keep it out of the rebuild fixture. It contains test bytes only.
+        old = folder / "legacy.apk"
+        manifest.write_text(manifest.read_text().replace('minSdkVersion="24"', 'minSdkVersion="21"'))
+        subprocess.run([aapt, "link", "-I", android, "--manifest", manifest,
+                        "-o", old, archive], check=True)
+        with zipfile.ZipFile(old, "a") as z:
+            z.writestr("lib/arm64-v8a/libfixture.so", b"alignment test" * 512, zipfile.ZIP_STORED)
+        signed = folder / "legacy-signed.apk"
+        subprocess.run(
+            ["cargo", "test", "--locked", "-p", "pulse-platform", "native_fixture", "--", "--ignored"],
+            cwd=ROOT, check=True,
+            env=dict(os.environ, PULSE_TEST_APK=str(old), PULSE_TEST_SIGNED=str(signed))
+        )
+        subprocess.run([tools / ("zipalign.exe" if os.name == "nt" else "zipalign"),
+                        "-c", "-P", "16", "4", signed], check=True)
+        check = subprocess.run([tools / ("apksigner.bat" if os.name == "nt" else "apksigner"),
+                                "verify", "--verbose", signed],check=True,text=True,capture_output=True)
+        for scheme in ("v1", "v2", "v3"):
+            assert any(f"using {scheme} scheme" in line and line.endswith("true")
+                       for line in check.stdout.splitlines()), check.stdout
         subprocess.run(
             ["cargo", "test", "--locked", "-p", "pulse-platform", "fixture_package", "--", "--ignored"],
             cwd=ROOT, check=True,

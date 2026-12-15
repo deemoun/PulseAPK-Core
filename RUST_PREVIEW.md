@@ -11,6 +11,25 @@ The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
 Java is required for JARs. ADB is optional. Linux build dependencies are
 listed in [.github/workflows/rust-preview.yml](.github/workflows/rust-preview.yml).
 
+## Native debug signing
+
+Sign APK and automatic signing after Build APK use Rust by default. Standalone
+signing accepts unsigned APKs and works without Java or the Android SDK.
+Apktool still requires Java for decoding and rebuilding. Rust aligns stored
+native libraries to 16 KiB and other stored entries to four bytes, then checks
+alignment and the signing certificate before publishing the output.
+
+Rust reuses a local preview identity if present, otherwise it uses the standard
+`~/.android/debug.keystore`. If neither exists, it creates an unencrypted
+debug key in `rust-preview/debug-identity.pem` under the PulseAPK profile.
+Keep that file private. An unreadable keystore causes an error. These keys
+are for debugging only.
+
+Android updates require a matching signing identity. If you previously used
+Uber APK Signer, turn off **Native Rust signing and alignment** to keep using
+that backend and its key. This also reveals the signer path and download button
+in Settings. See the [signing benchmarks](benchmarks/signing-preview4/README.md).
+
 ## First run
 
 1. Open Settings. Review the paths imported from PulseAPK before running any

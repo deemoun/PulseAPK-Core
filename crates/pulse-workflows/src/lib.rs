@@ -37,8 +37,15 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
         let mut checks = vec![
             step("Java", &java, &["-version".as_ref()], None),
             step("Apktool", &apktool, &["--version".as_ref()], None),
-            step("Uber APK Signer", &signer, &["--version".as_ref()], None),
         ];
+        if !s.native_signing {
+            checks.push(step(
+                "Uber APK Signer",
+                &signer,
+                &["--version".as_ref()],
+                None,
+            ))
+        }
         if s.is_device_tools_enabled {
             checks.push(step("ADB", &adb, &["version".as_ref()], None));
         }
@@ -182,6 +189,22 @@ pub async fn run(
         )
     };
     let workspace = staging.as_ref().map(|d| d.path()).unwrap_or(Path::new(""));
+    if job == Job::Sign && settings.native_signing {
+        if !input.is_absolute()
+            || !input.is_file()
+            || !input
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+        {
+            return Err("InvalidApk".into());
+        }
+        let dir = workspace.join("signed");
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        pulse_platform::signing::sign(input, dir.join("debug-signed.apk"), &log, &mut cancel)
+            .await?;
+        let _ = staging.unwrap().keep();
+        return Ok(Some(dir));
+    }
     let mut output = None;
     let mut failures = vec![];
     for step in plan(&settings, job, &input, workspace)? {

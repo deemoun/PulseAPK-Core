@@ -200,3 +200,4 @@ pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
 }
 pub mod device;
 pub mod screenshot;
+pub mod signing;

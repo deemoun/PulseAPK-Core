@@ -15,6 +15,12 @@ dirs = "6"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sha2 = "0.10"
 png = "0.18"
+apk = { package = "rust-apk", version = "=1.0.0" }
+# rust-apk 1.0 imports pkcs1v15, opt in explicitly on RSA 0.10.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring","pem"] }
+zeroize = "1"
+zip = {version = "9", default-features = false}
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal"] }

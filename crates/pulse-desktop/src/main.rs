@@ -57,6 +57,7 @@ enum Msg {
     Device(devices::Event),
     ExtractBeside(bool),
     SignBuild(bool),
+    NativeSigning(bool),
     Name(String),
     Reveal,
     Built(Result<pulse_workflows::build::BuildResult, String>),
@@ -314,6 +315,7 @@ impl App {
             }
             _ if self.running.is_some() => (),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
+            Msg::NativeSigning(value) => self.settings.native_signing = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::Name(value) => self.name = value,
             Msg::Reveal => {
@@ -792,6 +794,20 @@ impl App {
             .join("\n")
     }
 
+    fn sign_controls(&self) -> Column<'_, Msg> {
+        column![
+            checkbox(self.settings.native_signing)
+                .label(self.tr("NativeSigning"))
+                .on_toggle_maybe(self.running.is_none().then_some(Msg::NativeSigning)),
+            text(self.tr(if self.settings.native_signing {
+                "NativeHint"
+            } else {
+                "DebugHint"
+            }))
+            .size(14)
+        ]
+        .spacing(7)
+    }
     fn view(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
         let mut nav = column![
@@ -860,7 +876,16 @@ impl App {
                     )
                     .push(self.field("Java", Field::Java, &s.java_path))
                     .push(self.field("Apktool", Field::Apktool, &s.apktool_path))
-                    .push(self.field("Uber APK Signer", Field::Signer, &s.ubersign_path))
+                    .push(
+                        checkbox(s.native_signing)
+                            .label(self.tr("NativeSigning"))
+                            .on_toggle_maybe(idle.then_some(Msg::NativeSigning)),
+                    )
+                    .extend(
+                        (!s.native_signing).then(|| {
+                            self.field("Uber APK Signer", Field::Signer, &s.ubersign_path)
+                        }),
+                    )
                     .push(self.field("ADB", Field::Adb, &s.adb_path))
                     .push(
                         row![
@@ -882,11 +907,14 @@ impl App {
                                 .on_press_maybe(idle.then_some(Msg::Save)),
                             button(self.tr("DownloadApktoolButton"))
                                 .style(button::secondary)
-                                .on_press_maybe(idle.then_some(Msg::Install(Jar::Apktool))),
+                                .on_press_maybe(idle.then_some(Msg::Install(Jar::Apktool)))
+                        ]
+                        .extend((!s.native_signing).then(|| {
                             button(self.tr("DownloadUbersignerButton"))
                                 .style(button::secondary)
                                 .on_press_maybe(idle.then_some(Msg::Install(Jar::Signer)))
-                        ]
+                                .into()
+                        }))
                         .spacing(10),
                     );
             }
@@ -923,7 +951,7 @@ impl App {
                                     .on_toggle_maybe(idle.then_some(Msg::SignBuild)),
                             );
                         if s.sign_apk {
-                            body = body.push(text(self.tr("DebugHint")).size(14))
+                            body = body.push(self.sign_controls())
                         }
                     }
                     Job::Decode => {
@@ -945,7 +973,7 @@ impl App {
                                 .spacing(16),
                             )
                     }
-                    Job::Sign => body = body.push(text(self.tr("DebugHint"))),
+                    Job::Sign => body = body.push(self.sign_controls()),
                     _ => (),
                 }
                 if job != Job::Build {
