@@ -1,4 +1,4 @@
-# PulseAPK Rust preview
+# PulseAPK desktop
 
 On branch `codex/rust-gui-migration`, run from the repository root with a
 recent stable Rust toolchain and a desktop session.
@@ -9,7 +9,9 @@ cargo run --locked -p pulse-desktop
 
 The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
 Java is required for JARs. ADB is optional. Linux build dependencies are
-listed in [.github/workflows/rust-preview.yml](.github/workflows/rust-preview.yml).
+listed in [.github/workflows/rust-desktop.yml](.github/workflows/rust-desktop.yml).
+
+See [release checks and Java dependency plan](RUST_RELEASE.md).
 
 ## Experimental native decode and rebuild
 
@@ -40,7 +42,7 @@ Source decoding uses [pulse-dex](tools/pulse-dex/README.md), an optional
 GPL-3.0-only executable with a separate Cargo workspace. For development run
 `cargo build --release --locked --manifest-path tools/pulse-dex/Cargo.toml`
 and set PULSE_DEX_TOOL to the absolute path of the resulting executable.
-The local Mac preview built with `PULSE_LOCAL_DEX=1 python3 scripts/package-rust-preview.py`
+The local package built with `PULSE_LOCAL_DEX=1 python3 scripts/package-rust.py`
 includes the helper and its source. Default CI packages omit it.
 
 ### Native resource editing
@@ -115,18 +117,20 @@ directories for the additional entries. Keep the project index in order.
 Native mode remains experimental. Use Apktool for vendor framework stacks,
 complex split projects, or Android values syntax outside these supported
 formats. Decode the original APK again after switching backend.
-See [Preview 9 DEX assembly and emulator tests](benchmarks/apk-preview9/README.md),
+See [2.0.6 disassembly results](benchmarks/apk-2.0.6/README.md),
+[Preview 9 DEX assembly and emulator tests](benchmarks/apk-preview9/README.md),
 [Preview 8 timings and emulator checks](benchmarks/apk-preview8/README.md),
 [Preview 7 results](benchmarks/apk-preview7/README.md) and
 [resource compiler tests](benchmarks/apk-preview6/README.md).
 
-## Preview 9 desktop
+## Desktop
 
-[Decompilation](images/rust-preview9-decompile.png) and
-[Build APK](images/rust-preview9-build.png) place Browse and Run together.
+[Decompilation](images/rust-decompile.png) and
+[Build APK](images/rust-build.png) place Browse and Run together.
 Drop an APK or project directory onto the window to fill the input.
-The sidebar highlights the active tool. Change light mode in
-[Settings](images/rust-preview9-settings.png). The console retains filtering
+The sidebar and [About](images/rust-about.png) display the Cargo workspace version.
+Choose language and theme in
+[Settings](images/rust-settings.png). The console retains filtering
 and copying. New file hints and console text use the nine desktop locales.
 
 ## Native debug signing
@@ -137,9 +141,10 @@ Apktool still requires Java for decoding and rebuilding. Rust aligns stored
 native libraries to 16 KiB and other stored entries to four bytes, then checks
 alignment and the signing certificate before publishing the output.
 
-Rust reuses a local preview identity if present, otherwise it uses the standard
-`~/.android/debug.keystore`. If neither exists, it creates an unencrypted
-debug key in `rust-preview/debug-identity.pem` under the PulseAPK profile.
+Rust looks for its current debug identity, then the existing identity under
+`rust-preview/`, then the standard
+`~/.android/debug.keystore`. If none exists, it creates an unencrypted
+debug key in `rust/debug-identity.pem` under the PulseAPK profile.
 Keep that file private. An unreadable keystore causes an error. These keys
 are for debugging only.
 
@@ -152,7 +157,7 @@ in Settings. See the [signing benchmarks](benchmarks/signing-preview4/README.md)
 
 1. Open Settings. Review the paths imported from PulseAPK before running any
    tools. Choose trusted files or leave fields blank for commands on PATH
-   (`java`, `apktool`, `uber-apk-signer`, `adb`). The preview also looks for
+   (`java`, `apktool`, `uber-apk-signer`, `adb`). PulseAPK also looks for
    cached JARs and Android SDK platform-tools.
 2. Use **Get ApkTool** or **Get Ubersigner** to fetch Apktool 3.0.2 or
    Uber APK Signer 1.3.0 individually. Each JAR must match the pinned SHA-256
@@ -176,9 +181,9 @@ in Settings. See the [signing benchmarks](benchmarks/signing-preview4/README.md)
    Build APK or APK Analyser. Decode Resources and Decode Sources default
    to enabled. Keep resources enabled for resource review.
 
-The preview reads its own settings first, then per-user PulseAPK settings,
-then settings beside the executable. Preview writes go under
-`PulseAPK/rust-preview` inside the user's local data directory. Original
+PulseAPK reads its Rust settings first, then the previous `rust-preview` profile,
+then original per-user settings and finally settings beside the executable.
+Saving writes to `PulseAPK/rust` inside the user's local data directory. Original
 settings are left in place. Settings offers all nine languages from the existing
 resource catalogs. The Rust build embeds the catalogs directly.
 
@@ -202,7 +207,7 @@ Settings, choose **Refresh devices** and verify the serial before each action.
 - **Record screen** asks for a new MP4 filename. Recording starts after
   choosing the destination. **Stop and save** requests finalization early.
   The recording is video only, limited to 180 seconds and subject to Android
-  screen capture restrictions. Closing the preview requests a stop and waits
+  screen capture restrictions. Closing the app requests a stop and waits
   for the transfer. Keep the device connected. A temporary device copy is
   removed after transfer. If disconnected, check the console for cleanup
   warnings. Existing local files are never replaced.
@@ -240,13 +245,16 @@ TXT export write the complete report to a new file, regardless of the filter.
 Imported evidence is discarded. Credential evidence is marked as masked.
 Review free-form descriptions and project paths before sharing.
 
-## Preview packages
+## Desktop packages
 
-Run `python3 scripts/package-rust-preview.py` on the target host with stable
+Run `python3 scripts/package-rust.py` on the target host with stable
 Rust and Python 3. Linux requires appimagetool. The script writes a Windows
 x64 EXE, Linux x64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
-under `target/preview/`. The macOS build uses ad-hoc signing for local tests.
-The separate preview workflow uploads artifacts to the CI run only.
+under `target/packages/`. The macOS build uses ad-hoc signing for local tests.
+Set PULSE_LOCAL_DEX=1 to include the optional GPL helper and source. Windows
+then produces a ZIP containing both executables. Linux includes the helper beside
+AppRun. The separate desktop workflow builds without the helper by default
+and uploads artifacts to the CI run only.
 It does not publish releases or change the .NET release jobs.
 
 ## Verification
@@ -269,7 +277,7 @@ PULSE_TEST_APK=/absolute/path/to/fixture.apk cargo test -p pulse-workflows --tes
 
 See [the migration plan](RUST_MIGRATION.md). The current dependency direction
 is desktop → workflows → platform → core. Workflows call the platform runner
-directly during this preview. The console is bounded and may skip output under
+directly. The console is bounded and may skip output under
 load. Cancellation requests termination of the launched tool group on Unix
 and uses the child process tree on Windows. Detached processes, abrupt
 termination and cleanup on all target platforms still need testing.

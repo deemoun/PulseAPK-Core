@@ -27,7 +27,7 @@ async fn roundtrip() {
         // Optionally seed the isolated test cache. install() still checks both hashes.
         if let Some(cache) = std::env::var_os("PULSE_TEST_JAR_DIR") {
             let source = PathBuf::from(cache);
-            let dest = tools.path().join("rust-preview/tools");
+            let dest = tools.path().join("rust/tools");
             std::fs::create_dir_all(&dest).unwrap();
             for (name, pinned) in [
                 ("apktool.jar", "apktool-3.0.2.jar"),
@@ -260,4 +260,25 @@ async fn native_signed_roundtrip() {
             .unwrap()
             .contains("Native fixture")
     );
+}
+
+#[test]
+fn tool_checks_follow_enabled_engines() {
+    use std::path::Path;
+    for (native_apk, native_signing, expected) in [
+        (true, true, vec![]),
+        (true, false, vec!["Java", "Uber APK Signer"]),
+        (false, true, vec!["Java", "Apktool"]),
+        (false, false, vec!["Java", "Apktool", "Uber APK Signer"]),
+    ] {
+        let settings = Settings {
+            native_apk,
+            native_signing,
+            decode_sources: false,
+            ..Default::default()
+        };
+        let checks =
+            pulse_workflows::plan(&settings, Job::Check, Path::new(""), Path::new("")).unwrap();
+        assert_eq!(checks.iter().map(|s| s.name).collect::<Vec<_>>(), expected);
+    }
 }

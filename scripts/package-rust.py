@@ -1,4 +1,4 @@
-"""Build one host-native PulseAPK preview without touching stable artifacts."""
+"""Build one host-native PulseAPK package without touching stable artifacts."""
 from pathlib import Path
 import hashlib
 import json
@@ -10,11 +10,46 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "PulseAPK Preview"
+NAME = "PulseAPK"
+WITH_DEX = os.environ.get("PULSE_LOCAL_DEX") == "1"
 
 
 def run(*args, **kwargs):
     subprocess.run(args, check=True, cwd=ROOT, **kwargs)
+
+
+def bundle_dex(binaries, resources):
+    """Keep the optional helper separate and ship its corresponding sources."""
+    tool = ROOT / "tools/pulse-dex"
+    env = dict(os.environ, CARGO_TARGET_DIR=str(tool / "target"))
+    if platform.system() == "Darwin":
+        env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
+    run("cargo", "build", "--release", "--locked", "--manifest-path", tool / "Cargo.toml", env=env)
+    filename = "pulse-dex.exe" if platform.system() == "Windows" else "pulse-dex"
+    helper = binaries / filename
+    shutil.copy2(tool / "target/release" / filename, helper)
+    source = resources / "pulse-dex"
+    source.mkdir(parents=True)
+    for name in ("Cargo.toml", "Cargo.lock", "COPYING", "README.md"):
+        shutil.copy2(tool / name, source)
+    for name in ("src", "tests", "vendor"):
+        shutil.copytree(tool / name, source / name, ignore=shutil.ignore_patterns("target", ".git"))
+    return helper
+
+
+def windows(binary, work, version):
+    stem = f"PulseAPK-{version}-windows-x64"
+    if not WITH_DEX:
+        artifact = work / (stem + ".exe")
+        shutil.copy2(binary.with_suffix(".exe"), artifact)
+        return artifact
+    folder = work / NAME
+    folder.mkdir()
+    shutil.copy2(binary.with_suffix(".exe"), folder / "PulseAPK.exe")
+    for name in ("LICENSE.md", "NOTICE"):
+        shutil.copy2(ROOT / name, folder)
+    bundle_dex(folder, folder / "sources")
+    return Path(shutil.make_archive(str(work / stem), "zip", work, NAME))
 
 
 def macos(binary, work, version):
@@ -24,23 +59,17 @@ def macos(binary, work, version):
     resources.mkdir(parents=True)
     (contents / "MacOS").mkdir()
     shutil.copy2(binary, contents / "MacOS/PulseAPK")
-    # Optional local preview only. CI packages the Apache workspace alone.
-    if os.environ.get("PULSE_LOCAL_DEX") == "1":
-        tool = ROOT / "tools/pulse-dex"
-        run("cargo", "build", "--release", "--locked", "--manifest-path", tool / "Cargo.toml",
-            env=dict(os.environ, MACOSX_DEPLOYMENT_TARGET="11.0", CARGO_TARGET_DIR=str(tool / "target")))
-        helper = contents / "MacOS/pulse-dex"
-        shutil.copy2(tool / "target/release/pulse-dex", helper)
+    if WITH_DEX:
+        helper = bundle_dex(contents / "MacOS", resources)
         run("codesign", "--force", "--sign", "-", helper)
-        shutil.copytree(tool, resources / "pulse-dex", ignore=shutil.ignore_patterns("target", ".gitignore"))
     shutil.copy2(ROOT / "Resources/PulseAPK.icns", resources)
     for filename in ("LICENSE.md", "NOTICE"):
         shutil.copy2(ROOT / filename, resources)
-    numeric = version.split("-")[0]
+    numeric = version
     info = {
         "CFBundleExecutable": "PulseAPK",
         "CFBundleIconFile": "PulseAPK.icns",
-        "CFBundleIdentifier": "org.pulseapk.rust-preview",
+        "CFBundleIdentifier": "com.pulseapk.pulseapk",
         "CFBundleName": NAME,
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": numeric,
@@ -60,11 +89,13 @@ def linux(binary, work, version):
     app = work / "PulseAPK.AppDir"
     app.mkdir()
     shutil.copy2(binary, app / "AppRun")
+    if WITH_DEX:
+        bundle_dex(app, app / "sources")
     shutil.copy2(ROOT / "Resources/PulseAPK.png", app / "pulseapk.png")
     for filename in ("LICENSE.md", "NOTICE"):
         shutil.copy2(ROOT / filename, app)
     (app / "pulseapk.desktop").write_text(
-        "[Desktop Entry]\nName=PulseAPK Preview\nType=Application\n"
+        "[Desktop Entry]\nName=PulseAPK\nType=Application\n"
         "Exec=AppRun\nIcon=pulseapk\nTerminal=false\nCategories=Development;\n"
     )
     archive = work / f"PulseAPK-{version}-linux-x64.AppImage"
@@ -78,13 +109,15 @@ def main():
     machine = platform.machine().lower()
     supported = {"Darwin": ("arm64",), "Windows": ("amd64", "x86_64"), "Linux": ("x86_64",)}
     if machine not in supported.get(host, ()):
-        raise SystemExit(f"Unsupported preview target {host} {machine}")
+        raise SystemExit(f"Unsupported target {host} {machine}")
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT
     ))
     version = next(p["version"] for p in metadata["packages"] if p["name"] == "pulse-desktop")
+    if len(version.split(".")) != 3 or not all(s.isdecimal() for s in version.split(".")):
+        raise SystemExit("Use a numeric major.minor.patch version for distribution")
     target = Path(metadata["target_directory"])
-    destination = target / "preview"
+    destination = target / "packages"
     destination.mkdir(exist_ok=True)
     env = os.environ.copy()
     if host == "Darwin":
@@ -98,8 +131,7 @@ def main():
         elif host == "Linux":
             artifact = linux(binary, work, version)
         else:
-            artifact = work / f"PulseAPK-{version}-windows-x64.exe"
-            shutil.copy2(binary.with_suffix(".exe"), artifact)
+            artifact = windows(binary, work, version)
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
         artifact.replace(destination / artifact.name)
         (destination / (artifact.name + ".sha256")).write_text(

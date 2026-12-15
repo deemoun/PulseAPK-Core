@@ -81,7 +81,7 @@ pub async fn install_one(
     tool: Tool,
     log: &mpsc::Sender<String>,
 ) -> io::Result<PathBuf> {
-    let folder = root.join("rust-preview/tools");
+    let folder = root.join("rust/tools");
     std::fs::create_dir_all(&folder)?;
     let client = reqwest::Client::builder()
         .https_only(true)

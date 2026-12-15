@@ -14,11 +14,15 @@ use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn identity(profile: &Path, android: &Path) -> Result<SigningIdentity> {
-    let dir = profile.join("rust-preview");
+    let dir = profile.join("rust");
     let pem = dir.join("debug-identity.pem");
     // Keep an existing preview identity stable if the SDK is installed later.
     if pem.try_exists()? {
         return Ok(SigningIdentity::from_pem_file(&pem)?);
+    }
+    let previous = profile.join("rust-preview/debug-identity.pem");
+    if previous.try_exists()? {
+        return Ok(SigningIdentity::from_pem_file(&previous)?);
     }
     if android.try_exists()? {
         let store = Keystore::open(android, "android")?;
@@ -153,7 +157,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(
                 dir.path()
-                    .join("rust-preview/debug-identity.pem")
+                    .join("rust/debug-identity.pem")
                     .metadata()
                     .unwrap()
                     .permissions()
@@ -165,13 +169,25 @@ mod tests {
     }
 
     #[test]
+    fn existing_debug_certificate_survives_profile_upgrade() {
+        let root = tempfile::tempdir().unwrap();
+        let android = root.path().join("debug.keystore");
+        let original = identity(root.path(), &android).unwrap();
+        fs::rename(root.path().join("rust"), root.path().join("rust-preview")).unwrap();
+        fs::write(&android, b"invalid").unwrap();
+        let loaded = identity(root.path(), &android).unwrap();
+        assert_eq!(original.certificate().der(), loaded.certificate().der());
+        assert!(!root.path().join("rust/debug-identity.pem").exists());
+    }
+
+    #[test]
     fn invalid_input_creates_no_key_or_output() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("bad.apk");
         let dest = root.path().join("output.apk");
         fs::write(&path, b"broken").unwrap();
         assert!(perform(&path, &dest, root.path(), &root.path().join("none")).is_err());
-        assert!(!dest.exists() && !root.path().join("rust-preview").exists());
+        assert!(!dest.exists() && !root.path().join("rust").exists());
     }
 
     #[test]

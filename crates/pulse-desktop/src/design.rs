@@ -13,16 +13,16 @@ pub const MEDIUM: Font = Font {
 pub fn theme(light: bool) -> Theme {
     let palette = if light {
         Palette {
-            background: color!(0xf6f8fa),
+            background: color!(0xf7faff),
             text: color!(0x202329),
-            primary: color!(0x006e79),
+            primary: color!(0x007c91),
             ..Palette::LIGHT
         }
     } else {
         Palette {
-            background: color!(0x131416),
-            text: color!(0xf2f4f6),
-            primary: color!(0x42e5e6),
+            background: color!(0x05070d),
+            text: color!(0xf4f7ff),
+            primary: color!(0x00d9ff),
             ..Palette::DARK
         }
     };
@@ -38,36 +38,60 @@ fn surface(t: &Theme, light: Color, dark: Color) -> Color {
 }
 pub fn panel(t: &Theme) -> container::Style {
     container::Style::default()
-        .background(surface(t, Color::WHITE, color!(0x1e2023)))
+        .background(surface(t, Color::WHITE, color!(0x0c101a)))
         .border(Border::default().rounded(9).width(1).color(surface(
             t,
-            color!(0xdce1e7),
-            color!(0x35373a),
+            color!(0xb8d8e6),
+            color!(0x1c2a40),
         )))
 }
 pub fn rail(t: &Theme) -> container::Style {
-    container::Style::default().background(surface(t, color!(0xe9edf1), color!(0x202124)))
+    container::Style::default().background(surface(t, color!(0xeef4ff), color!(0x080b12)))
 }
 pub fn console(t: &Theme) -> container::Style {
-    panel(t).background(surface(t, color!(0xf6f8fa), color!(0x0e0f11)))
+    panel(t)
+        .background(surface(t, color!(0xf0fbff), color!(0x03060b)))
+        .color(surface(t, color!(0x006e3a), color!(0x39ff88)))
 }
+pub fn highlight(t: &Theme) -> Color {
+    surface(t, color!(0xb0007c), color!(0xb292ff))
+}
+
 pub fn nav(t: &Theme, status: button::Status, active: bool) -> button::Style {
     let mut style = button::text(t, status);
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let bg = if active {
-        surface(t, color!(0xc1e9ee), color!(0x1f4246))
+    let (bg, edge, label) = if active {
+        (
+            surface(t, color!(0xffc1ef), color!(0x20104a)),
+            surface(t, color!(0xb0007c), color!(0x7a2cff)),
+            surface(t, color!(0x6f004f), color!(0xf4f7ff)),
+        )
     } else if hovered {
-        surface(t, color!(0xd7dde3), color!(0x393b40))
+        (
+            surface(t, color!(0xfce0f6), color!(0x111827)),
+            highlight(t),
+            highlight(t),
+        )
     } else {
-        Color::TRANSPARENT
+        (
+            surface(t, color!(0xddf8ff), color!(0x0a2636)),
+            t.palette().primary,
+            surface(t, color!(0x005e70), t.palette().primary),
+        )
     };
     style.background = Some(bg.into());
-    style.text_color = if active {
-        t.palette().primary
-    } else {
-        t.palette().text
-    };
-    style.border = Border::default().rounded(7);
+    style.text_color = label;
+    style.border = Border::default()
+        .rounded(if active { 4 } else { 10 })
+        .width(1)
+        .color(edge);
+    style
+}
+
+pub fn support(t: &Theme, status: button::Status) -> button::Style {
+    let mut style = nav(t, status, false);
+    style.text_color = highlight(t);
+    style.border.color = highlight(t);
     style
 }
 
@@ -79,7 +103,7 @@ pub const PHONE: &str = "M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2 M11 18h
 pub const SETTINGS: &str = "M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0";
 pub const INFO: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.5";
 pub const TERMINAL: &str = "M4 6l6 6-6 6 M12 18h8";
-pub const PULSE: &str = "M1 12h5l3-9 5 18 3-9h6";
+
 pub fn icon(d: &'static str) -> svg::Svg<'static> {
     let bytes = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{d}" stroke="black" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"/></svg>"#
@@ -142,4 +166,16 @@ pub fn muted(t: &Theme) -> iced::widget::text::Style {
     iced::widget::text::Style {
         color: Some(surface(t, color!(0x54616d), color!(0xaab1bb))),
     }
+}
+
+pub fn checkbox(
+    t: &Theme,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox;
+    let mut style = checkbox::primary(t, status);
+    if matches!(status, checkbox::Status::Active { is_checked: false }) {
+        style.border.color = surface(t, color!(0x687c90), color!(0x7489a6));
+    }
+    style
 }

@@ -185,6 +185,27 @@ pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
             "Output folder is no longer available.",
         ));
     }
+    open_target(dir.as_os_str())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Website {
+    Project,
+    Developer,
+    Support,
+}
+impl Website {
+    pub fn open(self) -> std::io::Result<()> {
+        let url = match self {
+            Self::Project => "https://github.com/deemoun/PulseAPK-Core",
+            Self::Developer => "https://yarygintech.com/",
+            Self::Support => "https://yarygintech.com/support-work/",
+        };
+        open_target(std::ffi::OsStr::new(url))
+    }
+}
+
+fn open_target(target: &std::ffi::OsStr) -> std::io::Result<()> {
     let program = if cfg!(target_os = "macos") {
         "/usr/bin/open"
     } else if cfg!(windows) {
@@ -192,7 +213,7 @@ pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
     } else {
         "xdg-open"
     };
-    let mut child = std::process::Command::new(program).arg(dir).spawn()?;
+    let mut child = std::process::Command::new(program).arg(target).spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

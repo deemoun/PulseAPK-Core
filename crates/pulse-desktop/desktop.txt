@@ -1,5 +1,4 @@
 # key|en-US|ru-RU|uk-UA|es-ES|zh-CN|de-DE|fr-FR|pt-BR|ar-SA
-Preview|Rust preview|Предварительная версия Rust|Попередня версія Rust|Vista previa de Rust|Rust 预览版|Rust-Vorschau|Aperçu Rust|Prévia Rust|معاينة Rust
 DeviceToolsScreenshot|Screenshot|Снимок экрана|Знімок екрана|Captura|截图|Bildschirmfoto|Capture|Captura|لقطة شاشة
 DeviceToolsClear|Reset|Сбросить|Скинути|Restablecer|重置|Zurücksetzen|Réinitialiser|Redefinir|إعادة ضبط
 Record|Record screen|Запись экрана|Запис екрана|Grabar pantalla|录制屏幕|Bildschirm aufnehmen|Filmer l’écran|Gravar tela|تسجيل الشاشة
@@ -85,3 +84,8 @@ NativeApk|Native Rust (experimental, Smali requires pulse-dex)|Rust (экспе�
 DropApk|Drop an APK here or browse|Перетащите APK или выберите файл|Перетягніть APK або виберіть файл|Arrastra un APK aquí o selecciónalo|拖放 APK 或浏览文件|APK hier ablegen oder auswählen|Déposez un APK ici ou parcourez vos fichiers|Solte um APK aqui ou procure um arquivo|أفلت ملف APK هنا أو تصفح الملفات
 DropProject|Drop a project folder here or browse|Перетащите или выберите папку проекта|Перетягніть або виберіть папку проєкту|Arrastra la carpeta del proyecto o selecciónala|拖放或选择项目文件夹|Projektordner hier ablegen oder auswählen|Déposez ou sélectionnez un dossier de projet|Solte ou selecione a pasta do projeto|أفلت مجلد المشروع هنا أو تصفح المجلدات
 AwaitLog|Waiting for output…|Ожидание вывода…|Очікування виведення…|Esperando resultados…|等待输出…|Warte auf Ausgabe…|En attente de résultats…|Aguardando saída…|في انتظار المخرجات…
+Appearance|Appearance|Оформление|Вигляд|Apariencia|外观|Darstellung|Apparence|Aparência|المظهر
+Toolchain|Toolchain|Инструменты|Інструменти|Herramientas|工具链|Werkzeuge|Outils|Ferramentas|الأدوات
+BetaFeatures|Beta features|Бета-функции|Бета-функції|Funciones beta|测试功能|Betafunktionen|Fonctions bêta|Recursos beta|ميزات تجريبية
+SupportWork|Support Work|Поддержать проект|Підтримати проєкт|Apoyar el proyecto|支持项目|Projekt unterstützen|Soutenir le projet|Apoiar o projeto|دعم المشروع
+About_Subtitle|Android APK reverse engineering toolkit|Набор инструментов для обратной разработки Android APK|Інструменти для зворотного проєктування Android APK|Herramientas de ingeniería inversa para APK de Android|Android APK 逆向工程工具包|Werkzeuge für das Reverse Engineering von Android-APKs|Outils de rétro-ingénierie des APK Android|Ferramentas de engenharia reversa de APKs Android|أدوات الهندسة العكسية لملفات APK على أندرويد

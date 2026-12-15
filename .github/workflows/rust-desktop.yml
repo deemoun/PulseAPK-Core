@@ -1,11 +1,11 @@
-name: Rust desktop preview
+name: Rust desktop
 on:
   pull_request:
     paths:
       - 'crates/**'
       - 'tools/pulse-dex/**'
       - 'Cargo.*'
-      - 'scripts/package-rust-preview.py'
+      - 'scripts/package-rust.py'
       - 'scripts/test-rust-android.py'
       - 'scripts/test-rust-resources.py'
       - 'smali_analysis_rules.json'
@@ -13,12 +13,12 @@ on:
       - 'Resources/PulseAPK.*'
       - 'LICENSE.md'
       - 'NOTICE'
-      - '.github/workflows/rust-preview.yml'
+      - '.github/workflows/rust-desktop.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  preview:
+  desktop:
     strategy:
       fail-fast: false
       matrix:
@@ -56,12 +56,12 @@ jobs:
           curl --fail --location --retry 3 https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
           chmod +x "$RUNNER_TEMP/appimagetool"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Build native preview
-        run: python scripts/package-rust-preview.py
+      - name: Build desktop package
+        run: python scripts/package-rust.py
         env:
           RUSTUP_TOOLCHAIN: stable
       - uses: actions/upload-artifact@v4
         with:
-          name: PulseAPK-preview-${{ matrix.os }}
-          path: target/preview/
+          name: PulseAPK-${{ matrix.os }}
+          path: target/packages/
           if-no-files-found: error

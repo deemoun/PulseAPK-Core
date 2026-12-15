@@ -19,18 +19,18 @@ use iced::{
     widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
 };
 use pulse_core::{Job, Settings};
-use pulse_platform::{profile, tools::Tool as Jar};
+use pulse_platform::{Website, profile, tools::Tool as Jar};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
-        .title(|app: &App| format!("PulseAPK • {}", app.tr("Preview")))
+        .title(|app: &App| app.tr("AppTitle").to_owned())
         .theme(|app: &App| design::theme(app.settings.theme_mode == "light_mode"))
         .default_font(design::UI)
         .subscription(App::subscription)
         .exit_on_close_request(false)
-        .window_size((1060., 750.))
+        .window_size((1280., 800.))
         .run()
 }
 
@@ -46,6 +46,7 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    Website(Website),
     Close,
     Page(Page),
     Locale(&'static str),
@@ -122,8 +123,8 @@ impl App {
             .and_then(|root| profile::load(&root, legacy.as_deref()))
             .unwrap_or_else(|e| (Settings::default(), format!("Settings error: {e}")));
         let lang = i18n::language(&settings.selected_language);
-        let status = if let Some(path) = status.strip_prefix("Loaded ") {
-            format!("{} • {path}", i18n::label(lang, "Loaded"))
+        let status = if status.starts_with("Loaded ") {
+            i18n::label(lang, "Loaded").into()
         } else if status.starts_with("Settings error:") {
             i18n::error(lang, &status)
         } else {
@@ -317,6 +318,11 @@ impl App {
             Msg::NativeApk(value) => self.settings.native_apk = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::Name(value) => self.name = value,
+            Msg::Website(site) => {
+                if let Err(e) = site.open() {
+                    self.status = self.tr_error(&e.to_string());
+                }
+            }
             Msg::Reveal => {
                 if let Some(dir) = &self.reveal
                     && let Err(e) = pulse_platform::show_folder(dir)
@@ -683,6 +689,7 @@ impl App {
             ]
             .spacing(10),
             checkbox(self.exclude)
+                .style(design::checkbox)
                 .label(self.tr("Exclude"))
                 .on_toggle_maybe(idle.then_some(Msg::Exclude))
         ]
@@ -798,6 +805,7 @@ impl App {
     fn sign_controls(&self) -> Column<'_, Msg> {
         column![
             checkbox(self.settings.native_signing)
+                .style(design::checkbox)
                 .label(self.tr("NativeSigning"))
                 .on_toggle_maybe(self.running.is_none().then_some(Msg::NativeSigning)),
             text(self.tr(if self.settings.native_signing {
@@ -809,26 +817,130 @@ impl App {
         ]
         .spacing(7)
     }
+    fn settings_view<'a>(&'a self) -> Column<'a, Msg> {
+        let idle = self.running.is_none();
+        let s = &self.settings;
+        let themes = [self.tr("ThemeModeDark"), self.tr("ThemeModeLight")];
+        let section = |key, fields: Column<'a, Msg>| {
+            container(column![text(self.tr(key)).font(BOLD).size(18), fields].spacing(14))
+                .width(Fill)
+                .padding(17)
+                .style(design::panel)
+        };
+        let appearance = row![
+            column![
+                text(self.tr("LanguageLabel")).size(14),
+                pick_list(
+                    i18n::LANGUAGES.map(|(_, name)| name),
+                    Some(i18n::LANGUAGES[self.lang()].1),
+                    Msg::Locale
+                )
+                .width(Fill)
+                .padding(9)
+            ]
+            .spacing(6)
+            .width(Fill),
+            column![
+                text(self.tr("ThemeLabel")).size(14),
+                pick_list(
+                    themes,
+                    Some(themes[usize::from(s.theme_mode == "light_mode")]),
+                    move |v| Msg::Light(v == themes[1])
+                )
+                .width(Fill)
+                .padding(9)
+            ]
+            .spacing(6)
+            .width(Fill)
+        ]
+        .spacing(18);
+        let mut tools = column![
+            checkbox(s.native_apk)
+                .style(design::checkbox)
+                .label(self.tr("NativeApk"))
+                .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
+            checkbox(s.native_signing)
+                .style(design::checkbox)
+                .label(self.tr("NativeSigning"))
+                .on_toggle_maybe(idle.then_some(Msg::NativeSigning))
+        ]
+        .spacing(12);
+        if !s.native_apk || !s.native_signing {
+            tools = tools.push(self.field("Java", Field::Java, &s.java_path));
+        }
+        for (show, label, field, path, download, jar) in [
+            (
+                !s.native_apk,
+                "ApktoolPath",
+                Field::Apktool,
+                &s.apktool_path,
+                "DownloadApktoolButton",
+                Jar::Apktool,
+            ),
+            (
+                !s.native_signing,
+                "UbersignPath",
+                Field::Signer,
+                &s.ubersign_path,
+                "DownloadUbersignerButton",
+                Jar::Signer,
+            ),
+        ] {
+            if show {
+                tools = tools.push(
+                    row![
+                        self.field(label, field, path),
+                        button(self.tr(download))
+                            .padding(9)
+                            .style(design::secondary)
+                            .on_press_maybe(idle.then_some(Msg::Install(jar)))
+                    ]
+                    .spacing(10)
+                    .align_y(iced::Center),
+                );
+            }
+        }
+        column![
+            section("Appearance", column![appearance]),
+            section("Toolchain", tools),
+            section(
+                "Android Debug Bridge",
+                column![self.field("ADB", Field::Adb, &s.adb_path)]
+            ),
+            section(
+                "BetaFeatures",
+                column![
+                    checkbox(s.is_device_tools_enabled)
+                        .style(design::checkbox)
+                        .label(self.tr("DeviceToolsHeader"))
+                        .on_toggle_maybe(idle.then_some(Msg::Devices))
+                ]
+            )
+        ]
+        .spacing(14)
+    }
+
     fn view(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
-        let accent = design::theme(self.settings.theme_mode == "light_mode")
-            .palette()
-            .primary;
+        let theme = design::theme(self.settings.theme_mode == "light_mode");
+        let accent = theme.palette().primary;
         let mut nav = column![
-            row![
-                icon(design::PULSE).width(30).height(30).style(move |_, _| {
-                    iced::widget::svg::Style {
-                        color: Some(accent),
-                    }
-                }),
-                text("PulseAPK").font(BOLD).size(24).color(accent),
+            column![
+                text("PulseAPK").font(BOLD).size(30).color(accent),
+                text("APK REVERSE LAB")
+                    .font(MEDIUM)
+                    .size(12)
+                    .color(design::highlight(&theme)),
             ]
-            .spacing(9)
-            .align_y(iced::Center)
-            .padding([8, 10]),
-            space().height(15)
+            .spacing(4)
+            .width(Fill)
+            .align_x(iced::Center)
+            .padding([8, 0]),
+            container(space().width(Fill).height(1))
+                .style(move |_| container::Style::default().background(accent)),
+            space().height(5)
         ]
-        .spacing(5);
+        .spacing(9);
         let pages = [
             (Tool(Job::Decode), "MenuDecompile", design::DECODE),
             (Tool(Job::Build), "MenuBuild", design::BUILD),
@@ -855,14 +967,18 @@ impl App {
                     _ => key,
                 });
             }
-            if page == Tool(Job::Check) {
-                nav = nav.push(container(iced::widget::rule::horizontal(1)).padding([12, 10]));
-            }
             nav = nav.push(
                 button(
                     row![
+                        container(space().width(if active { 5 } else { 3 }).height(23)).style(
+                            move |t: &Theme| container::Style::default().background(if active {
+                                design::highlight(t)
+                            } else {
+                                accent
+                            })
+                        ),
                         icon(glyph).style(move |t: &Theme, _| iced::widget::svg::Style {
-                            color: Some(if active { accent } else { t.palette().text })
+                            color: Some(design::nav(t, button::Status::Active, active).text_color)
                         }),
                         text(name)
                             .size(15)
@@ -872,7 +988,7 @@ impl App {
                     .spacing(12)
                     .align_y(iced::Center),
                 )
-                .padding([12, 13])
+                .padding([10, 9])
                 .width(Fill)
                 .style(move |t, status| design::nav(t, status, active))
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
@@ -885,73 +1001,40 @@ impl App {
         match self.page {
             About => {
                 body = body
-                    .push(text(concat!(
-                        "PulseAPK  •  ",
-                        env!("CARGO_PKG_VERSION"),
-                        "  •  Iced + Tokio"
-                    )))
+                    .push(
+                        container(
+                            column![
+                                text("PulseAPK").font(BOLD).size(30).color(accent),
+                                text(self.tr("About_Subtitle")),
+                                text(
+                                    self.tr("About_Version")
+                                        .replace("{0}", env!("CARGO_PKG_VERSION"))
+                                ),
+                                text(format!(
+                                    "{} Dmitry Yarygin  •  2026",
+                                    self.tr("About_DevelopedBy")
+                                )),
+                                row![
+                                    button(self.tr("About_ProjectPage"))
+                                        .on_press(Msg::Website(Website::Project)),
+                                    button(self.tr("About_DeveloperPage"))
+                                        .style(design::secondary)
+                                        .on_press(Msg::Website(Website::Developer))
+                                ]
+                                .spacing(10)
+                                .wrap()
+                            ]
+                            .spacing(12),
+                        )
+                        .width(Fill)
+                        .padding(20)
+                        .style(design::panel),
+                    )
                     .push(text(include_str!("../../../NOTICE")).size(15))
                     .push(text(include_str!("../../../LICENSE.md")).size(13));
             }
             Reports => body = body.push(self.report_view()),
-            Tool(Job::Check) => {
-                body = body
-                    .push(
-                        row![
-                            text(self.tr("LanguageLabel")).width(128),
-                            pick_list(
-                                i18n::LANGUAGES.map(|(_, name)| name),
-                                Some(i18n::LANGUAGES[self.lang()].1),
-                                Msg::Locale
-                            )
-                        ]
-                        .align_y(iced::Center)
-                        .spacing(10),
-                    )
-                    .push(self.field("Java", Field::Java, &s.java_path))
-                    .push(self.field("Apktool", Field::Apktool, &s.apktool_path))
-                    .push(
-                        checkbox(s.native_signing)
-                            .label(self.tr("NativeSigning"))
-                            .on_toggle_maybe(idle.then_some(Msg::NativeSigning)),
-                    )
-                    .extend(
-                        (!s.native_signing).then(|| {
-                            self.field("Uber APK Signer", Field::Signer, &s.ubersign_path)
-                        }),
-                    )
-                    .push(self.field("ADB", Field::Adb, &s.adb_path))
-                    .push(
-                        row![
-                            checkbox(s.is_device_tools_enabled)
-                                .label(self.tr("DeviceToolsHeader"))
-                                .on_toggle_maybe(idle.then_some(Msg::Devices)),
-                            checkbox(s.theme_mode == "light_mode")
-                                .label(self.tr("ThemeModeLight"))
-                                .on_toggle_maybe(idle.then_some(Msg::Light))
-                        ]
-                        .spacing(24),
-                    )
-                    .push(
-                        row![
-                            button(self.tr("Check"))
-                                .on_press_maybe(idle.then_some(Msg::Start(Job::Check))),
-                            button(self.tr("Save"))
-                                .style(design::secondary)
-                                .on_press_maybe(idle.then_some(Msg::Save)),
-                            button(self.tr("DownloadApktoolButton"))
-                                .style(design::secondary)
-                                .on_press_maybe(idle.then_some(Msg::Install(Jar::Apktool)))
-                        ]
-                        .extend((!s.native_signing).then(|| {
-                            button(self.tr("DownloadUbersignerButton"))
-                                .style(design::secondary)
-                                .on_press_maybe(idle.then_some(Msg::Install(Jar::Signer)))
-                                .into()
-                        }))
-                        .spacing(10),
-                    );
-            }
+            Tool(Job::Check) => body = body.push(self.settings_view()),
             Tool(Job::Devices | Job::DeviceInfo) => body = body.push(self.devices_view()),
             Tool(job) => {
                 let input = Field::Input(job);
@@ -1006,6 +1089,7 @@ impl App {
                             )
                             .push(
                                 checkbox(s.sign_apk)
+                                    .style(design::checkbox)
                                     .label(self.tr("SignApk"))
                                     .on_toggle_maybe(idle.then_some(Msg::SignBuild)),
                             );
@@ -1016,15 +1100,19 @@ impl App {
                     Job::Decode => {
                         let options = column![
                             checkbox(s.decode_resources)
+                                .style(design::checkbox)
                                 .label(self.tr("DecodeResources"))
                                 .on_toggle_maybe(idle.then_some(Msg::Resources)),
                             checkbox(s.decode_sources)
+                                .style(design::checkbox)
                                 .label(self.tr("DecodeSources"))
                                 .on_toggle_maybe(idle.then_some(Msg::Sources)),
                             checkbox(s.extract_to_apk_folder)
+                                .style(design::checkbox)
                                 .label(self.tr("ExtractToApkFolder"))
                                 .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
                             checkbox(s.native_apk)
+                                .style(design::checkbox)
                                 .label(self.tr("NativeApk"))
                                 .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
                         ]
@@ -1091,7 +1179,23 @@ impl App {
             }
             content = content.push(status)
         }
-        if !matches!(self.page, About | Reports) {
+        if self.page == Tool(Job::Check) {
+            content = content.push(
+                row![
+                    button(self.tr("Save"))
+                        .padding([10, 22])
+                        .on_press_maybe(idle.then_some(Msg::Save)),
+                    button(self.tr("Check"))
+                        .padding([10, 16])
+                        .style(design::secondary)
+                        .on_press_maybe(idle.then_some(Msg::Start(Job::Check))),
+                ]
+                .spacing(10),
+            );
+        }
+        if !matches!(self.page, About | Reports)
+            && (self.page != Tool(Job::Check) || !self.console.is_empty() || !idle)
+        {
             let output = column![
                 row![
                     icon(design::TERMINAL),
@@ -1126,30 +1230,42 @@ impl App {
                 .style(design::console)
             ]
             .spacing(8);
-            content = content.push(
-                container(output)
-                    .padding(14)
-                    .style(design::panel)
-                    .height(213),
-            )
+            content = content.push(container(output).padding(14).style(design::panel).height(
+                if self.page == Tool(Job::Check) {
+                    130
+                } else {
+                    213
+                },
+            ))
         }
-        let sidebar = container(column![
-            scrollable(nav).height(Fill),
-            container(
+        let sidebar = container(
+            column![
+                scrollable(nav).height(Fill),
                 column![
-                    text(self.tr("Preview")).size(13),
-                    text(env!("CARGO_PKG_VERSION"))
-                        .font(Font::MONOSPACE)
-                        .size(12)
-                        .style(design::muted)
+                    text(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .size(13)
+                        .font(MEDIUM)
+                        .style(design::muted),
+                    button(
+                        text(self.tr("SupportWork"))
+                            .size(14)
+                            .font(MEDIUM)
+                            .width(Fill)
+                            .center()
+                    )
+                    .style(design::support)
+                    .padding(9)
+                    .width(Fill)
+                    .on_press(Msg::Website(Website::Support))
                 ]
-                .spacing(5)
-            )
-            .padding(12)
-        ])
+                .align_x(iced::Center)
+                .spacing(12)
+            ]
+            .spacing(12),
+        )
         .style(design::rail)
-        .padding([20, 14])
-        .width(224)
+        .padding(16)
+        .width(290)
         .height(Fill);
         let main = content.padding(28).width(Fill);
         if self.lang() == 8 {

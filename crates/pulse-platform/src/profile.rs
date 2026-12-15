@@ -11,13 +11,19 @@ pub fn root() -> io::Result<PathBuf> {
 }
 
 pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)> {
+    let current = root.join("rust/settings.json");
     let preview = root.join("rust-preview/settings.json");
     let stable = root.join("settings.json");
     let mut prefs = Settings::default();
     let mut source = "Using default settings.".to_owned();
-    for file in [Some(preview.as_path()), Some(stable.as_path()), legacy]
-        .into_iter()
-        .flatten()
+    for file in [
+        Some(current.as_path()),
+        Some(preview.as_path()),
+        Some(stable.as_path()),
+        legacy,
+    ]
+    .into_iter()
+    .flatten()
     {
         if !file.try_exists()? {
             continue;
@@ -32,8 +38,12 @@ pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)
         (&mut prefs.apktool_path, "apktool.jar"),
         (&mut prefs.ubersign_path, "ubersigner.jar"),
     ] {
-        let jar = root.join("tools").join(name);
-        if (value.is_empty() || value == name) && jar.is_file() {
+        let jar = ["rust/tools", "rust-preview/tools", "tools"]
+            .into_iter()
+            .map(|dir| root.join(dir).join(name))
+            .find(|file| file.is_file());
+        let Some(jar) = jar else { continue };
+        if value.is_empty() || value == name {
             *value = jar.display().to_string()
         }
     }
@@ -68,7 +78,7 @@ pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)
 }
 
 pub fn save(root: &Path, prefs: &Settings) -> io::Result<()> {
-    let folder = root.join("rust-preview");
+    let folder = root.join("rust");
     fs::create_dir_all(&folder)?;
     let mut temp = tempfile::NamedTempFile::new_in(&folder)?;
     serde_json::to_writer_pretty(&mut temp, prefs)?;
@@ -82,7 +92,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preview_preserves_legacy_data_and_unknown_keys() {
+    fn migrate_previous_settings_without_overwriting_them() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("rust-preview");
+        fs::create_dir(&legacy).unwrap();
+        let data = br#"{"SelectedLanguage":"de-DE","Future":123}"#;
+        fs::write(legacy.join("settings.json"), data).unwrap();
+        let (mut settings, _) = load(root.path(), None).unwrap();
+        assert_eq!(settings.selected_language, "de-DE");
+        settings.selected_language = "es-ES".into();
+        save(root.path(), &settings).unwrap();
+        let (saved, _) = load(root.path(), None).unwrap();
+        assert_eq!(saved.selected_language, "es-ES");
+        assert_eq!(saved.extra["Future"], 123);
+        assert_eq!(fs::read(legacy.join("settings.json")).unwrap(), data);
+    }
+
+    #[test]
+    fn rust_preserves_legacy_data_and_unknown_keys() {
         let root = tempfile::tempdir().unwrap();
         let stable = root.path().join("settings.json");
         let original=br#"{"SelectedLanguage":"ar","Future":42,"IsDeviceToolsEnabled":true,"ApktoolPath":"tools/custom.jar"}"#;

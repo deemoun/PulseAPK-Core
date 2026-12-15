@@ -269,7 +269,24 @@ pub fn label(index: usize, key: &'static str) -> &'static str {
 fn embedded_catalogs() {
     for (i, (locale, _)) in LANGUAGES.iter().enumerate() {
         assert_eq!(language(locale), i);
-        for key in ["MenuBuild", "MenuSettings", "MenuAbout", "MenuDecompile"] {
+        for key in [
+            "MenuBuild",
+            "MenuSettings",
+            "MenuAbout",
+            "MenuDecompile",
+            "Appearance",
+            "Toolchain",
+            "BetaFeatures",
+            "AppTitle",
+            "SupportWork",
+            "ThemeModeLight",
+            "ThemeModeDark",
+            "About_Version",
+            "About_Subtitle",
+            "About_DevelopedBy",
+            "About_ProjectPage",
+            "About_DeveloperPage",
+        ] {
             assert!(lookup(locale, key).is_some(), "{locale} {key}")
         }
     }

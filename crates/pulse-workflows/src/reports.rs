@@ -66,7 +66,7 @@ fn read_limited(path: &Path, max: u64) -> io::Result<String> {
         .take(max + 1)
         .read_to_string(&mut buf)?;
     if buf.len() as u64 > max {
-        return Err(io::Error::other("File exceeds the preview size limit."));
+        return Err(io::Error::other("File exceeds the report size limit."));
     }
     Ok(buf)
 }
