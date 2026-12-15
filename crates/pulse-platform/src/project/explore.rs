@@ -1,0 +1,148 @@
+// Keep only DEX files in a private temporary workspace. ZIP member names
+// are display data, never filesystem paths. No resource or manifest decode.
+use super::{File, Path, Read, Result, ZipArchive, helper};
+use tempfile::TempDir;
+
+#[derive(Debug)]
+pub struct Class {
+    pub name: String,
+    pub dex: usize,
+    ordinal: usize,
+}
+#[derive(Debug)]
+pub struct Index {
+    dir: TempDir,
+    pub dex_names: Vec<String>,
+    pub classes: Vec<Class>,
+}
+fn read_limited(path: &Path) -> Result<String> {
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let mut text = String::new();
+    File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > LIMIT {
+        return Err("Smali output exceeds size limit".into());
+    }
+    Ok(text)
+}
+
+impl Index {
+    pub fn open(apk: &Path) -> Result<Self> {
+        let mut archive = ZipArchive::new(File::open(apk)?)?;
+        let dir = tempfile::Builder::new()
+            .prefix("pulse-explorer-")
+            .tempdir()?;
+        let mut classes = Vec::new();
+        let mut dex_names = Vec::new();
+        let mut remaining = 512 * 1024 * 1024u64;
+        let mut text_budget = 64 * 1024 * 1024usize;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let name = entry.name()?.into_owned();
+            if entry.is_dir() || !name.to_ascii_lowercase().ends_with(".dex") {
+                continue;
+            }
+            let size = entry.size();
+            let dex = dex_names.len();
+            if dex >= 128 || size > 256 * 1024 * 1024 || size > remaining || name.len() > 1024 {
+                return Err("DEX size limit exceeded".into());
+            }
+            remaining -= size;
+            let path = dir.path().join(format!("{dex}.dex"));
+            super::extract(&mut entry, &path, size)?;
+            let list = dir.path().join(format!("{dex}.list"));
+            helper("index", &path, &list)?;
+            let descriptors = read_limited(&list)?;
+            text_budget = text_budget
+                .checked_sub(descriptors.len())
+                .ok_or("Class index size limit exceeded")?;
+            for (ordinal, line) in descriptors.lines().enumerate() {
+                if classes.len() >= 500_000 {
+                    return Err("Class count size limit exceeded".into());
+                }
+                let name = line
+                    .strip_prefix('L')
+                    .and_then(|n| n.strip_suffix(';'))
+                    .unwrap_or(line)
+                    .replace('/', ".");
+                classes.push(Class { name, dex, ordinal });
+            }
+            dex_names.push(name);
+        }
+        classes.sort_unstable_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then(a.dex.cmp(&b.dex))
+                .then(a.ordinal.cmp(&b.ordinal))
+        });
+        Ok(Self {
+            dir,
+            dex_names,
+            classes,
+        })
+    }
+
+    pub fn source(&self, selection: usize) -> Result<String> {
+        let class = self.classes.get(selection).ok_or("Unknown Smali class")?;
+        let path = self.dir.path().join(format!("{}.dex", class.dex));
+        let tmp = tempfile::tempdir_in(self.dir.path())?;
+        let output = tmp.path().join("class.smali");
+        helper(&format!("show:{}", class.ordinal), &path, &output)?;
+        read_limited(&output)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn resources_only() {
+        let apk = tempfile::NamedTempFile::new().unwrap();
+        let mut zip = zip::ZipWriter::new(apk.reopen().unwrap());
+        zip.start_file("res/icon.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"unrelated").unwrap();
+        zip.finish().unwrap();
+        let index = Index::open(apk.path()).unwrap();
+        assert!(index.classes.is_empty());
+        assert!(index.source(0).is_err());
+    }
+    #[test]
+    #[ignore = "requires the built pulse-dex helper and a test APK"]
+    fn explore_apk() {
+        let file = std::env::var_os("PULSE_TEST_APK").unwrap();
+        let now = std::time::Instant::now();
+        let index = Index::open(Path::new(&file)).unwrap();
+        let dir = index.dir.path().to_owned();
+        println!(
+            "{} DEX • {} classes • indexed in {:?}",
+            index.dex_names.len(),
+            index.classes.len(),
+            now.elapsed()
+        );
+        assert!(!index.classes.is_empty());
+        for dex in 0..index.dex_names.len() {
+            let n = index
+                .classes
+                .iter()
+                .position(|c| c.dex == dex && c.name.ends_with(".MainActivity"))
+                .or_else(|| index.classes.iter().position(|c| c.dex == dex))
+                .unwrap();
+            let now = std::time::Instant::now();
+            let text = index.source(n).unwrap();
+            let name = &index.classes[n].name;
+            assert!(
+                text.lines()
+                    .any(|l| l.starts_with(".class") && l.contains(&name.replace('.', "/")))
+            );
+            println!(
+                "{name} • {} lines • {:?}",
+                text.lines().count(),
+                now.elapsed()
+            );
+        }
+        drop(index);
+        assert!(!dir.exists());
+    }
+}

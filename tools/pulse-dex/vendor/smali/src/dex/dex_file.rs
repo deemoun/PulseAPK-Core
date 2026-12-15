@@ -1909,12 +1909,23 @@ impl DexFile {
     }
 
     pub fn to_smali(&self) -> Result<Vec<SmaliClass>, DexError> {
+        self.decode_classes(&self.class_defs)
+    }
+
+    // PulseAPK, 2026-12-15. Keep the whole DEX available for reference
+    // resolution and API detection, but disassemble just one class.
+    pub fn smali_at(&self, index: usize) -> Result<SmaliClass, DexError> {
+        let def = self.class_defs.get(index).ok_or_else(|| DexError::new("Unknown class"))?;
+        self.decode_classes(std::slice::from_ref(def))?.pop().ok_or_else(|| DexError::new("Missing class"))
+    }
+
+    fn decode_classes(&self, defs: &[ClassDefItem]) -> Result<Vec<SmaliClass>, DexError> {
         // PulseAPK, 2026-12-15. Decode independent classes against one
         // immutable DEX. Indexed iteration retains class_def order and thus
         // the numeric filenames used for deterministic reassembly.
         use rayon::prelude::*;
         let (api_level, art_version) = self.detect_api_and_art();
-        self.class_defs.par_iter().map(|c| {
+        defs.par_iter().map(|c| {
             let mut smali = SmaliClass {
                 name: self.get_type(c.class_idx)?,
                 modifiers: Modifiers::from_u32(c.access_flags),

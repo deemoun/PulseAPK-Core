@@ -2,7 +2,9 @@
 mod debugger;
 mod design;
 mod devices;
+mod explorer;
 mod fixture;
+mod navigation;
 use design::{BOLD, MEDIUM, icon};
 mod i18n;
 mod table;
@@ -13,9 +15,10 @@ use std::sync::Arc;
 enum Page {
     Tool(Job),
     Reports,
+    Explore,
     About,
 }
-use Page::{About, Reports, Tool};
+use Page::{About, Explore, Reports, Tool};
 use iced::{
     Element, Fill, Font, Subscription, Task, Theme,
     widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
@@ -38,8 +41,8 @@ fn main() -> iced::Result {
 
 #[derive(Clone, Copy, Debug)]
 enum Field {
-    Input(Job),
-    DeviceApk,
+    Project,
+    Apk,
     Output,
     Java,
     Apktool,
@@ -51,6 +54,8 @@ enum Msg {
     Website(Website),
     Close,
     Page(Page),
+    Explorer(explorer::Event),
+    Shortcut(navigation::Action),
     Locale(&'static str),
     Serial(String),
     Screenshot,
@@ -89,6 +94,7 @@ enum Msg {
     Save,
     Install(Download),
     Installed(Download, Result<PathBuf, String>),
+    PrepareProject,
     Start(Job),
     Cancel,
     Tick,
@@ -113,6 +119,8 @@ struct App {
     table: table::Table,
     exclude: bool,
     apk: String,
+    explorer: explorer::Explorer,
+    tabs: Vec<(Page, navigation::TabState)>,
     project: String,
     patch_name: String,
     name: String,
@@ -154,7 +162,19 @@ impl App {
             report: None,
             table: Default::default(),
             exclude: true,
-            apk: String::new(),
+            apk: std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("apk"))
+                })
+                .and_then(|p| p.canonicalize().ok())
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            explorer: Default::default(),
+            tabs: Vec::new(),
             project: String::new(),
             patch_name: "patched.apk".into(),
             name: "rebuilt.apk".into(),
@@ -175,6 +195,12 @@ impl App {
                 iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                     Some(Msg::Dropped(path))
                 }
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) => navigation::shortcut(key.as_ref(), modifiers),
                 _ => None,
             })
         };
@@ -325,10 +351,9 @@ impl App {
                             path.parent().map(|p| p.to_owned())
                         };
                         let value = path.display().to_string();
-                        match self.page {
-                            Tool(Job::Decode) => self.project = value.clone(),
-                            Tool(Job::Build) => self.unsigned = value.clone(),
-                            _ => (),
+                        if job == Some(Job::Decode) {
+                            self.project = value.clone();
+                            self.report = None;
                         }
                         format!("{} • {value}", self.tr("Saved"))
                     }
@@ -350,7 +375,9 @@ impl App {
                     Err(e) => self.status = self.tr_error(&e),
                 }
             }
+            Msg::Explorer(event) => return self.explorer_event(event),
             _ if self.running.is_some() => (),
+            Msg::Shortcut(action) => return self.shortcut(action),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
             Msg::UberSigner(value) => {
                 self.settings.use_uber_signer = value;
@@ -383,37 +410,18 @@ impl App {
                     self.status = self.tr_error(&e.to_string());
                 }
             }
-            Msg::Page(page) => {
-                self.device.pending = None;
-                self.reveal = None;
-                self.page = page;
-                self.status.clear()
-            }
+            Msg::Page(page) => return self.navigate(page),
             Msg::Dropped(path) => {
-                self.reveal = None;
-                self.status.clear();
-                let value = path.display().to_string();
                 if path.is_dir() {
-                    self.project = value;
+                    self.project = path.display().to_string();
                     if self.page != Reports {
-                        self.page = Tool(Job::Build)
+                        return self.navigate(Tool(Job::Build));
                     }
                 } else if path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
                 {
-                    if self.page == Tool(Job::Devices) {
-                        self.device.apk = value;
-                        self.device.package.clear();
-                        self.device.pending = None;
-                    } else if self.page == Tool(Job::Sign) {
-                        self.unsigned = value
-                    } else {
-                        if self.page != Tool(Job::Patch) {
-                            self.page = Tool(Job::Decode);
-                        }
-                        self.apk = value
-                    }
+                    return self.select_apk(path.display().to_string());
                 }
             }
             Msg::Screenshot => {
@@ -584,15 +592,8 @@ impl App {
                     }
             }
             Msg::Edit(field, value) => match field {
-                Field::Input(Job::Decode | Job::Patch) => self.apk = value,
-                Field::Input(Job::Build) => self.project = value,
-                Field::Input(Job::Sign) => self.unsigned = value,
-                Field::Input(_) => (),
-                Field::DeviceApk => {
-                    self.device.apk = value;
-                    self.device.package.clear();
-                    self.device.activity.clear()
-                }
+                Field::Apk => return self.select_apk(value),
+                Field::Project => self.project = value,
                 Field::Output => self.folder = value,
                 Field::Java => self.settings.java_path = value,
                 Field::Apktool => self.settings.apktool_path = value,
@@ -608,10 +609,8 @@ impl App {
                     async move {
                         let picker = rfd::AsyncFileDialog::new();
                         let handle = match field {
-                            Field::Input(Job::Build) | Field::Output => picker.pick_folder().await,
-                            Field::Input(_) | Field::DeviceApk => {
-                                picker.add_filter("APK", &["apk"]).pick_file().await
-                            }
+                            Field::Project | Field::Output => picker.pick_folder().await,
+                            Field::Apk => picker.add_filter("APK", &["apk"]).pick_file().await,
                             _ => picker.pick_file().await,
                         };
                         handle.map(|h| h.path().display().to_string())
@@ -655,6 +654,33 @@ impl App {
                         }
                     },
                     move |result| Msg::Installed(tool, result),
+                );
+            }
+            Msg::PrepareProject => {
+                if self.apk.is_empty() || !matches!(self.page, Reports | Tool(Job::Build)) {
+                    return Task::none();
+                }
+                let mut settings = self.settings.clone();
+                settings.extract_to_apk_folder = false;
+                let apk = PathBuf::from(&self.apk);
+                let (tx, log) = mpsc::channel(128);
+                let (stop, cancel) = oneshot::channel();
+                self.running = Some(Running {
+                    log,
+                    stop: Some(stop),
+                });
+                let prompt = self.tr("OutputFolder");
+                return Task::perform(
+                    async move {
+                        let mut cancel = cancel;
+                        let pick = rfd::AsyncFileDialog::new().set_title(prompt).pick_folder();
+                        let folder = tokio::select! {
+                            _=&mut cancel=>return Err("Cancelled".into()),
+                            path=pick=>path.ok_or("Cancelled")?.path().to_path_buf()
+                        };
+                        pulse_workflows::run(settings, Job::Decode, apk, folder, tx, cancel).await
+                    },
+                    |r| Msg::Done(Some(Job::Decode), r),
                 );
             }
             Msg::Start(job) => {
@@ -715,9 +741,9 @@ impl App {
 
     fn input(&self, job: Job) -> &str {
         match job {
-            Job::Decode | Job::Patch => &self.apk,
+            Job::Decode | Job::Patch | Job::Sign => &self.apk,
             Job::Build => &self.project,
-            Job::Sign => &self.unsigned,
+
             Job::DeviceInfo => &self.serial,
             _ => "",
         }
@@ -748,14 +774,22 @@ impl App {
         .spacing(10)
         .into()
     }
+    fn project_input(&self) -> Column<'_, Msg> {
+        let mut fields =
+            column![self.field("SelectProjectFolder", Field::Project, &self.project)].spacing(8);
+        if !self.apk.is_empty() {
+            fields = fields.push(
+                button(self.tr("ProjectFromApk"))
+                    .style(button::text)
+                    .on_press_maybe(self.running.is_none().then_some(Msg::PrepareProject)),
+            );
+        }
+        fields
+    }
     fn report_view(&self) -> Column<'_, Msg> {
         let idle = self.running.is_none();
         let mut body = column![
-            self.field(
-                "SelectProjectFolder",
-                Field::Input(Job::Build),
-                &self.project
-            ),
+            self.project_input(),
             text(self.tr("ReportHint")).size(14),
             row![
                 button(self.tr("Structure")).on_press_maybe(idle.then_some(Msg::Project)),
@@ -1089,23 +1123,11 @@ impl App {
             .padding([8, 0]),
             container(space().width(Fill).height(1))
                 .style(move |_| container::Style::default().background(accent)),
-            space().height(5)
+            space().height(2)
         ]
         .spacing(9);
-        let pages = [
-            (Tool(Job::Decode), "MenuDecompile", design::DECODE),
-            (Tool(Job::Build), "MenuBuild", design::BUILD),
-            (
-                Tool(Job::Patch),
-                "MenuPatch",
-                "M4 4h16v16H4z M7 12h10 M12 7v10",
-            ),
-            (Tool(Job::Sign), "SignApk", design::SIGN),
-            (Reports, "MenuAnalyser", design::REPORT),
-            (Tool(Job::Devices), "DeviceToolsHeader", design::PHONE),
-            (Tool(Job::Check), "MenuSettings", design::SETTINGS),
-            (About, "MenuAbout", design::INFO),
-        ];
+        nav = nav.push(self.apk_picker()).push(space().height(4));
+        let pages = navigation::PAGES;
         let mut title = "";
         for (page, key, glyph) in pages {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
@@ -1150,7 +1172,10 @@ impl App {
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
         }
-        let mut body = column![text(title).size(27).font(BOLD)]
+        let heading = row![text(title).size(27).font(BOLD).width(Fill), self.menu()]
+            .spacing(10)
+            .align_y(iced::Center);
+        let mut body = column![heading]
             .spacing(18)
             .padding(iced::Padding::default().right(10));
         let s = &self.settings;
@@ -1189,43 +1214,44 @@ impl App {
                     .push(text(include_str!("../../../NOTICE")).size(15))
                     .push(text(include_str!("../../../LICENSE.md")).size(13));
             }
+            Explore => body = body.push(self.explorer_view()),
             Reports => body = body.push(self.report_view()),
             Tool(Job::Check) => body = body.push(self.settings_view()),
             Tool(Job::Devices | Job::DeviceInfo) => body = body.push(self.devices_view()),
             Tool(job) => {
-                let input = Field::Input(job);
-                let label = if job == Job::Build {
-                    "SelectProjectFolder"
-                } else {
-                    "SelectApk"
-                };
-                let source = column![
-                    text(self.tr(label)).font(MEDIUM).size(15),
-                    row![
-                        text_input(
-                            self.tr(if job == Job::Build {
-                                "DropProject"
-                            } else {
-                                "DropApk"
-                            }),
-                            self.input(job)
-                        )
-                        .style(design::input)
-                        .padding(11)
-                        .on_input_maybe(idle.then_some(move |v| Msg::Edit(input, v))),
-                        button(text(self.tr("Browse")).size(15))
-                            .style(design::secondary)
-                            .padding([11, 16])
-                            .on_press_maybe(idle.then_some(Msg::Browse(input))),
-                        button(text(self.tr("Run")).size(15).font(MEDIUM))
-                            .padding([11, 24])
-                            .on_press_maybe(idle.then_some(Msg::Start(job))),
-                    ]
-                    .spacing(10)
-                    .align_y(iced::Center)
+                if job == Job::Build {
+                    body = body.push(self.project_input());
+                }
+                let mut source = row![
+                    text(if job == Job::Build {
+                        self.tr("BuildHeader")
+                    } else if self.apk.is_empty() {
+                        self.tr("DropApk")
+                    } else {
+                        &self.apk
+                    })
+                    .size(14)
+                    .width(Fill)
                 ]
-                .spacing(10);
-                body = body.push(container(source).padding(18).style(design::panel));
+                .spacing(10)
+                .align_y(iced::Center);
+                if job == Job::Sign && !self.unsigned.is_empty() && self.unsigned != self.apk {
+                    source = source.push(
+                        button(self.tr("UseBuilt"))
+                            .style(design::secondary)
+                            .on_press_maybe(
+                                idle.then(|| Msg::Edit(Field::Apk, self.unsigned.clone())),
+                            ),
+                    );
+                }
+                source = source.push(
+                    button(text(self.tr("Run")).size(15).font(MEDIUM))
+                        .padding([11, 24])
+                        .on_press_maybe(
+                            (idle && !self.input(job).is_empty()).then_some(Msg::Start(job)),
+                        ),
+                );
+                body = body.push(container(source).padding(14).style(design::panel));
                 if job != Job::Decode {
                     body = body.push(self.field("OutputFolder", Field::Output, &self.folder));
                 }
@@ -1331,7 +1357,12 @@ impl App {
                 }
             }
         }
-        let mut content = column![scrollable(body).height(Fill)].spacing(12);
+        let mut content = if self.page == Explore {
+            column![body.height(Fill)]
+        } else {
+            column![scrollable(body).height(Fill)]
+        }
+        .spacing(12);
         if self.running.as_ref().is_some_and(|j| j.stop.is_some()) {
             content = content.push(
                 button(
@@ -1374,7 +1405,7 @@ impl App {
                 .spacing(10),
             );
         }
-        if !matches!(self.page, About | Reports)
+        if !matches!(self.page, About | Reports | Explore)
             && (self.page != Tool(Job::Check) || !self.console.is_empty() || !idle)
         {
             let output = column![

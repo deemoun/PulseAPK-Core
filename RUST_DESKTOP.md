@@ -3,10 +3,9 @@
 On branch `codex/rust-gui-migration`, run from the repository root with a
 recent stable Rust toolchain and a desktop session.
 
-```sh
-cargo build --release --locked --manifest-path tools/pulse-dex/Cargo.toml
-PULSE_DEX_TOOL="$PWD/tools/pulse-dex/target/release/pulse-dex" cargo run --locked -p pulse-desktop
-```
+Run `./run.sh` on macOS or Linux, or `.\run.cmd` on Windows. Both scripts
+build the release desktop and matching Smali helper, then launch the GUI.
+Optionally pass an APK path, for example `./run.sh "/path/to/my app.apk"`.
 
 The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
 Java is required for JARs. ADB is optional. Linux build dependencies are
@@ -245,6 +244,35 @@ JVM, jdb or Frida SDK.
 stops automatic steps. Enter a higher counter value and choose **Run to**
 to stop there. Both modes are limited to the Pulse debug fixture.
 
+## Shared APK and Smali explorer
+
+Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
+Decompile, Explore Smali Code, Patch APK, Sign APK and Device Tools share that
+file. To sign a new build, choose **Use last build**. Build APK and APK
+Analyser work with project folders. Open an existing project or choose
+**Create project from selected APK** and pick a destination.
+
+[Explore Smali Code](images/rust-explore-smali.png) indexes the classes across
+DEX files and displays one class at a time without creating a full project.
+Filter by class name, package path or descriptor, then click a result or
+press Enter for the first match. Find text in the code or copy the class.
+This view is read-only and subject to the native decoder's format and size
+limits. During the session, switching tabs keeps the class, search, scroll
+position and workflow selections. Opening another APK resets the explorer.
+
+The in-app **Actions** menu shows available shortcuts. Use Command on macOS
+or Ctrl on Windows and Linux with the following keys.
+
+| Key | Action |
+| --- | --- |
+| O | Open APK |
+| 1–9 | Select a tab in sidebar order (2 opens Explore Smali Code) |
+| , | Open Settings |
+| Enter | Run the current tab's main action when available |
+| F | Filter classes in the explorer |
+| Shift+F | Find text in the open class |
+| G | Go to the next matching line |
+
 ## First run
 
 1. Native APK operations need no downloads. To use an external tool,
@@ -257,7 +285,7 @@ to stop there. Both modes are limited to the Pulse debug fixture.
    Uber APK Signer 1.3.0 individually. Each JAR must match the pinned SHA-256
    before installation or reuse. The other tool path stays unchanged. Use
    **Check tools**, then **Save** to retain your preferences.
-3. Select an APK you own and an output folder in Decompile. Optionally extract
+3. Select your APK in the sidebar and an output folder in Decompile. Optionally extract
    beside the APK. Each decode uses a separate subfolder. On success, Build APK
    receives the project path. Choose a destination outside the project and an
    APK name. With **Sign APK** enabled by default, building `demo.apk` also
@@ -271,7 +299,7 @@ to stop there. Both modes are limited to the Pulse debug fixture.
    directly to the computer. Offline and unauthorized devices stay in the
    console. Copy copies the filtered console tail, which can contain local
    paths and device identifiers.
-5. Drop an APK on Decompile, Device Tools or Sign APK, or drop a project directory on
+5. Drop an APK on any tab, or drop a project directory on
    Build APK or APK Analyser. Decode Resources and Decode Sources default
    to enabled. Keep resources enabled for resource review.
 

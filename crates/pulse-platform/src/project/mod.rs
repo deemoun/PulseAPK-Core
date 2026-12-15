@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
+pub mod explore;
 mod link;
 mod strings;
 mod table;

@@ -44,3 +44,9 @@ bounded Rayon pool to decode classes against shared immutable tables.
 Indexed collection preserves the original class order. The regression test
 compares output from one and four workers including debug line information.
 See the [APK measurements](../../benchmarks/apk-2.0.6/README.md).
+
+For read-only browsing, run `pulse-dex index input.dex names.txt` to write
+one descriptor per line in DEX class definition order. Use
+`pulse-dex show:N input.dex output.smali` with the zero-based position N
+from that same file to disassemble one class. For example, `show:0` opens
+the first class.

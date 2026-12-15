@@ -43,6 +43,27 @@ fn ordered_parallel_roundtrip() {
         b"dex\n037\0"
     );
     assert_eq!(fs::read_dir(&decoded).unwrap().count(), 49);
+    let list = root.join("classes");
+    assert!(run("index", &first, &list, false));
+    let index = fs::read_to_string(&list).unwrap();
+    assert_eq!(index.lines().count(), 48);
+    let one = root.join("one.smali");
+    assert!(run("show:17", &first, &one, false));
+    let source = fs::read_to_string(&one).unwrap();
+    assert!(
+        source
+            .lines()
+            .next()
+            .unwrap()
+            .contains(index.lines().nth(17).unwrap())
+    );
+    let full = fs::read_dir(&decoded)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("000017_"))
+        .unwrap();
+    assert_eq!(source, fs::read_to_string(full.path()).unwrap());
+    assert!(!run("show:48", &first, &root.join("bad.smali"), false));
     assert!(run("build", &decoded, &second, true));
     assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
     let existing = fs::read(&second).unwrap();

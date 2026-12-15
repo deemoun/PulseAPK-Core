@@ -5,7 +5,6 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Devices {
-    pub apk: String,
     pub(super) package: String,
     pub(super) activity: String,
     apps: Vec<String>,
@@ -145,7 +144,7 @@ impl App {
                     action,
                     package: self.device.package.trim().into(),
                     activity: self.device.activity.trim().into(),
-                    apk: self.device.apk.clone().into(),
+                    apk: self.apk.clone().into(),
                 };
                 if let Err(e) = request.command(&self.settings) {
                     self.status = self.tr_error(&e);
@@ -158,7 +157,7 @@ impl App {
                 }
             }
             Event::Detect => {
-                let path = PathBuf::from(&self.device.apk);
+                let path = PathBuf::from(&self.apk);
                 let (_tx, log) = mpsc::channel(1);
                 self.running = Some(Running { log, stop: None });
                 self.status = self.tr("Reading").into();
@@ -230,7 +229,7 @@ impl App {
                 .on_press_maybe(
                     (selected
                         && (!a.package_required() || !dev.package.trim().is_empty())
-                        && (a != Action::Install || !dev.apk.is_empty())
+                        && (a != Action::Install || !self.apk.is_empty())
                         && (a != Action::Activity || !dev.activity.trim().is_empty()))
                     .then_some(Msg::Device(Event::Action(a))),
                 )
@@ -271,13 +270,12 @@ impl App {
             return body;
         }
         body = body
-            .push(self.field("SelectApk", Field::DeviceApk, &dev.apk))
             .push(
                 row![
                     button(self.tr("Detect"))
                         .style(button::secondary)
                         .on_press_maybe(
-                            (idle && !dev.apk.is_empty()).then_some(Msg::Device(Event::Detect))
+                            (idle && !self.apk.is_empty()).then_some(Msg::Device(Event::Detect))
                         ),
                     action(Action::Install)
                 ]

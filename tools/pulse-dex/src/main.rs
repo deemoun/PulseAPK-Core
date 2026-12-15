@@ -26,7 +26,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build_global()?;
     let src = Path::new(&args[2]);
     let dest = Path::new(&args[3]);
-    if args[1] == "decode" {
+    if args[1] == "index" {
+        let input = DexFile::from_file(src)?;
+        let mut out = std::io::BufWriter::new(fs::File::create_new(dest)?);
+        for def in &input.class_defs {
+            let index = *input.types.get(def.class_idx).ok_or("Missing class type")?;
+            let desc = input
+                .strings
+                .get(index)
+                .ok_or("Missing class name")?
+                .to_string()?;
+            if desc.is_empty() || desc.chars().any(char::is_control) {
+                return Err("Invalid class descriptor".into());
+            }
+            writeln!(out, "{desc}")?;
+        }
+        out.flush()?;
+    } else if let Some(number) = args[1].to_str().and_then(|s| s.strip_prefix("show:")) {
+        let input = DexFile::from_file(src)?;
+        let class = input.smali_at(number.parse()?)?;
+        fs::File::create_new(dest)?.write_all(class.to_smali().as_bytes())?;
+    } else if args[1] == "decode" {
         let input = DexFile::from_file(src)?;
         report("Read DEX");
         let classes = input.to_smali()?;
