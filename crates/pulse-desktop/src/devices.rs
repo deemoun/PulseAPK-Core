@@ -197,6 +197,9 @@ impl App {
         let idle = self.running.is_none();
         let selected = idle && !self.serial.is_empty() && self.devices.contains(&self.serial);
         let dev = &self.device;
+        if let Some(live) = &self.inspector {
+            return self.debugger_panel(live);
+        }
         if let Some(req) = &dev.pending {
             let target = match req.action {
                 Action::Install => req.apk.display().to_string(),

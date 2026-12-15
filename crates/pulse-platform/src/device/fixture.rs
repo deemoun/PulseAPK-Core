@@ -12,6 +12,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+pub mod debugger;
+
 const PACKAGE: &str = "org.pulse.fixture";
 const FAILED: &str = "FixtureUnavailable";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,42 @@ fn parse(line: &str, id: &str) -> Option<(u32, u32)> {
 
 struct Bridge(CommandSpec);
 impl Bridge {
+    async fn launch(&self) -> Result<(), String> {
+        let launch = self.adb(
+            &[
+                "shell",
+                "am",
+                "start",
+                "-W",
+                "-n",
+                "org.pulse.fixture/.MainActivity",
+            ],
+            None,
+        );
+        let result = timeout(Duration::from_secs(15), launch)
+            .await
+            .map_err(|_| "Timeout")??;
+        if !result.contains("Status: ok") {
+            return Err(FAILED.into());
+        }
+        Ok(())
+    }
+    async fn request(&self, advance: bool) -> Result<String, String> {
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| FAILED)?
+            .as_nanos()
+            .to_string();
+        let op = if advance { "step" } else { "inspect" };
+        let request = format!("{id} {op}\n");
+        self.adb(
+            &["shell", "-T", "run-as", PACKAGE, "tee", "files/request"],
+            Some(&request),
+        )
+        .await?;
+        Ok(id)
+    }
+
     async fn adb(&self, args: &[&str], input: Option<&str>) -> Result<String, String> {
         let mut child = Command::new(&self.0.program)
             .args(&self.0.args)
@@ -82,18 +120,7 @@ impl Bridge {
         if expected.is_some_and(|f| f.pid != pid) {
             return Err(FAILED.into());
         }
-        let id = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| FAILED)?
-            .as_nanos()
-            .to_string();
-        let op = if advance { "step" } else { "inspect" };
-        let request = format!("{id} {op}\n");
-        self.adb(
-            &["shell", "-T", "run-as", PACKAGE, "tee", "files/request"],
-            Some(&request),
-        )
-        .await?;
+        let id = self.request(advance).await?;
         for _ in 0..14 {
             sleep(Duration::from_millis(95)).await;
             if let Ok(line) = self
@@ -126,23 +153,7 @@ impl Session {
         }
         let bridge = Bridge(base(&settings, &serial)?);
         let work = async {
-            let launch = bridge.adb(
-                &[
-                    "shell",
-                    "am",
-                    "start",
-                    "-W",
-                    "-n",
-                    "org.pulse.fixture/.MainActivity",
-                ],
-                None,
-            );
-            let result = timeout(Duration::from_secs(15), launch)
-                .await
-                .map_err(|_| "Timeout")??;
-            if !result.contains("Status: ok") {
-                return Err(FAILED.into());
-            }
+            bridge.launch().await?;
             let mut last = None;
             let mut playing = false;
             let mut breakpoint = None;

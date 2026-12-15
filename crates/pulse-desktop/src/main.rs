@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod debugger;
 mod design;
 mod devices;
 mod fixture;
@@ -59,6 +60,7 @@ enum Msg {
     FridaDiagnostics(bool),
     FixtureEnabled(bool),
     Fixture(fixture::Event),
+    Debugger(debugger::Event),
     PatchName(String),
     UberSigner(bool),
     UberDebugKey(bool),
@@ -105,6 +107,7 @@ struct App {
     devices: Vec<String>,
     device: devices::Devices,
     debug: Option<fixture::Live>,
+    inspector: Option<debugger::Live>,
     serial: String,
     report: Option<Arc<Report>>,
     table: table::Table,
@@ -146,6 +149,7 @@ impl App {
             devices: Vec::new(),
             device: Default::default(),
             debug: None,
+            inspector: None,
             serial: String::new(),
             report: None,
             table: Default::default(),
@@ -198,6 +202,7 @@ impl App {
                 self.closing = true;
                 return self.update(Msg::Cancel);
             }
+            Msg::Debugger(event) => return self.debugger_event(event),
             Msg::Fixture(event) => return self.fixture_event(event),
             Msg::Device(event) => return self.device_event(event),
             Msg::Tick => {
@@ -294,6 +299,7 @@ impl App {
             }
             Msg::Done(job, result) => {
                 self.debug = None;
+                self.inspector = None;
                 self.device.recording = None;
                 self.drain();
                 if job == Some(Job::Devices) {
@@ -1328,13 +1334,15 @@ impl App {
         let mut content = column![scrollable(body).height(Fill)].spacing(12);
         if self.running.as_ref().is_some_and(|j| j.stop.is_some()) {
             content = content.push(
-                button(self.tr(if self.debug.is_some() {
-                    "FixtureDisconnect"
-                } else if self.device.recording.is_some() {
-                    "StopRecord"
-                } else {
-                    "Cancel"
-                }))
+                button(
+                    self.tr(if self.debug.is_some() || self.inspector.is_some() {
+                        "FixtureDisconnect"
+                    } else if self.device.recording.is_some() {
+                        "StopRecord"
+                    } else {
+                        "Cancel"
+                    }),
+                )
                 .style(button::danger)
                 .on_press(Msg::Cancel),
             )
@@ -1404,7 +1412,9 @@ impl App {
             ]
             .spacing(8);
             content = content.push(container(output).padding(14).style(design::panel).height(
-                if self.page == Tool(Job::Check) {
+                if self.inspector.is_some() {
+                    168
+                } else if self.page == Tool(Job::Check) {
                     130
                 } else {
                     213

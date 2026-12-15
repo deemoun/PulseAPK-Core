@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 pulse-core.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 serde_json.workspace = true
 serde.workspace = true
 cesu8 = "1"

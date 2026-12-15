@@ -141,8 +141,16 @@ impl App {
             }
         } else {
             panel = panel.push(
-                button(self.tr("FixtureConnect"))
-                    .on_press_maybe(selected.then_some(Msg::Fixture(Event::Connect))),
+                row![
+                    button(self.tr("FixtureConnect"))
+                        .on_press_maybe(selected.then_some(Msg::Fixture(Event::Connect))),
+                    button(self.tr("JavaBreakpoints"))
+                        .style(design::secondary)
+                        .on_press_maybe(
+                            selected.then_some(Msg::Debugger(debugger::Event::Connect))
+                        )
+                ]
+                .spacing(10),
             );
         }
         container(panel).style(design::panel).padding(15).into()

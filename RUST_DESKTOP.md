@@ -221,23 +221,29 @@ for the separate, self-contained fixture and the scope of live testing.
 
 ### Debug the Pulse fixture
 
-1. Install the current [Pulse debug fixture](tests/tools/PulseDebugFixture/README.md)
-   on a disposable ARM64 emulator. Use its dedicated test APK.
-2. In **Settings**, enable **Device Tools** and **Frida debugging for
-   org.pulse.fixture**, then save. The second switch is off by default and
-   independent of the desktop SDK download.
-3. In **Device Tools**, refresh the list, choose the emulator and select
-   **Start debugging**. PulseAPK launches the fixture and checks for a live
-   reply from its embedded Frida script.
-4. **Step** advances the counter once. **Resume** advances it repeatedly.
-   **Pause** stops automatic steps. Enter a higher counter value and choose
-   **Run to** to stop there. The console records transitions.
-5. **Disconnect** stops desktop requests and leaves the test app open.
-   If the process exits, start a new session.
+Install the [current ARM64 debug fixture](tests/tools/PulseDebugFixture/README.md)
+on a disposable Android emulator. In **Settings**, enable **Device Tools**
+and **Debug org.pulse.fixture (Frida / JDWP)**, then save. Both switches
+default to off. Select the emulator under **Device Tools**.
 
-This fixture uses ADB and an app-owned script. Its controls apply only to
-the fixture's cooperative checkpoints. The standard desktop build requires
-no linked Frida library for this session.
+**Java breakpoints** opens the [Rust debugger](images/rust-java-breakpoints.png).
+It verifies a live response from the fixture, then uses Android's Java
+Debug Wire Protocol (JDWP). The desktop needs ADB. It requires no local
+JVM, jdb or Frida SDK.
+
+1. Select one or more source breakpoints. The default is `checkpoint:16`.
+   **Trigger checkpoint** or a tap in the test app executes the path.
+2. When the app stops, inspect the thread, hit number and activity fields.
+   Select a caller in **Call stack** to see the available locals for that
+   frame. The activity fields always refer to the stopped activity.
+3. **Resume** lets the thread run until the next enabled breakpoint.
+   **Disconnect** releases the debugger and removes its temporary ADB
+   forward. It leaves the test app open.
+
+**Start debugging** opens the separate cooperative counter controls.
+**Step** advances once, **Resume** advances repeatedly, and **Pause**
+stops automatic steps. Enter a higher counter value and choose **Run to**
+to stop there. Both modes are limited to the Pulse debug fixture.
 
 ## First run
 
