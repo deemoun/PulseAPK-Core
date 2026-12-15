@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'crates/**'
+      - 'tools/pulse-dex/**'
       - 'Cargo.*'
       - 'scripts/package-rust-preview.py'
       - 'scripts/test-rust-android.py'
@@ -35,6 +36,9 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable test --workspace --locked
+      - run: cargo +stable fmt --manifest-path tools/pulse-dex/Cargo.toml -- --check
+      - run: cargo +stable clippy --manifest-path tools/pulse-dex/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo +stable test --locked --manifest-path tools/pulse-dex/Cargo.toml
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

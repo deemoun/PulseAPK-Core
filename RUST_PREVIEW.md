@@ -115,7 +115,8 @@ directories for the additional entries. Keep the project index in order.
 Native mode remains experimental. Use Apktool for vendor framework stacks,
 complex split projects, or Android values syntax outside these supported
 formats. Decode the original APK again after switching backend.
-See [real-app results](benchmarks/apk-preview7/README.md) and
+See [Preview 8 timings and emulator checks](benchmarks/apk-preview8/README.md),
+[Preview 7 results](benchmarks/apk-preview7/README.md) and
 [resource compiler tests](benchmarks/apk-preview6/README.md).
 
 ## Native debug signing

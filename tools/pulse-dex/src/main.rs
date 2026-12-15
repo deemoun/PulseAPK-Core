@@ -1,29 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use smali::{dex::DexFile, types::SmaliClass};
+use rayon::prelude::*;
+use smali::{
+    dex::{DexFile, builder::build_dex_file_bytes},
+    types::SmaliClass,
+};
 use std::{env, fs, io::Write, path::Path};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut last = std::time::Instant::now();
+    let mut report = |phase: &str| {
+        if env::var_os("PULSE_DEX_PROFILE").is_some() {
+            eprintln!("{phase} {:.2} ms", last.elapsed().as_secs_f64() * 1000.0);
+        }
+        last = std::time::Instant::now();
+    };
     let args: Vec<_> = env::args_os().collect();
     if args.len() != 4 {
         return Err("pulse-dex decode FILE.dex DIR | build DIR FILE.dex".into());
     }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build_global()?;
     let src = Path::new(&args[2]);
     let dest = Path::new(&args[3]);
     if args[1] == "decode" {
         let input = DexFile::from_file(src)?;
+        report("Read DEX");
         let classes = input.to_smali()?;
+        report("Disassemble");
         fs::create_dir(dest)?;
         fs::write(dest.join("dex-version"), input.header.magic)?;
-        for (index, class) in classes.iter().enumerate() {
-            let name = class.name.as_java_type();
-            let label: String = name
-                .chars()
-                .take(90)
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect();
-            let mut file = fs::File::create_new(dest.join(format!("{index:06}_{label}.smali")))?;
-            file.write_all(class.to_smali().as_bytes())?;
-        }
+        drop(input);
+        classes.into_par_iter().enumerate().try_for_each(
+            |(index, class)| -> std::io::Result<()> {
+                let name = class.name.as_java_type();
+                let label: String = name
+                    .chars()
+                    .take(90)
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                let mut file =
+                    fs::File::create_new(dest.join(format!("{index:06}_{label}.smali")))?;
+                file.write_all(class.to_smali().as_bytes())
+            },
+        )?;
+        report("Render and write");
     } else if args[1] == "build" {
         // Keep the original class definition order, including superclass dependencies.
         let mut paths = Vec::new();
@@ -37,10 +61,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         paths.sort();
+        report("Index");
         let classes = paths
-            .iter()
+            .par_iter()
             .map(|path| SmaliClass::read_from_file(path))
             .collect::<Result<Vec<_>, _>>()?;
+        report("Read and parse");
         if classes.is_empty() || dest.try_exists()? {
             return Err("Expected classes and a fresh output".into());
         }
@@ -53,16 +79,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ) {
             return Err("Unsupported DEX version".into());
         }
-        // The assembler caches serialized bytes with version 039. The first
-        // eight bytes precede both the checksum and signature coverage.
-        let dex = DexFile::from_smali(&classes)?;
-        let mut file = fs::File::create_new(dest)?;
-        file.write_all(&magic)?;
-        file.write_all(&dex.to_bytes()[8..])?;
-        drop(file);
-        if DexFile::from_file(dest)?.to_smali()?.len() != classes.len() {
-            return Err("DEX class count changed".into());
+        // Build the bytes directly. DexFile::from_smali parses an extra copy
+        // before our independent read-back. Magic precedes checksum coverage.
+        let mut dex = build_dex_file_bytes(&classes)?;
+        dex.get_mut(..8)
+            .ok_or("Truncated DEX header")?
+            .copy_from_slice(&magic);
+        report("Assemble");
+        fs::File::create_new(dest)?.write_all(&dex)?;
+        report("Write DEX");
+        // Reparse the serialized DEX, then compare descriptors directly without
+        // allocating another full Smali instruction tree.
+        drop(dex);
+        let output = DexFile::from_file(dest)?;
+        if output.header.magic != magic || output.class_defs.len() != classes.len() {
+            return Err("DEX version or class count changed".into());
         }
+        // The assembler can move superclasses ahead of their subclasses.
+        let mut expected = classes
+            .iter()
+            .map(|c| c.name.as_jni_type())
+            .collect::<std::collections::HashSet<_>>();
+        if expected.len() != classes.len() {
+            return Err("Duplicate Smali class".into());
+        }
+        drop(classes);
+        for def in &output.class_defs {
+            let index = *output.types.get(def.class_idx).ok_or("Missing DEX type")?;
+            let descriptor = output
+                .strings
+                .get(index)
+                .ok_or("Missing type descriptor")?
+                .to_string()?;
+            if !expected.remove(&descriptor) {
+                return Err("Unexpected DEX class".into());
+            }
+        }
+        if env::var_os("PULSE_DEX_STRICT").is_some() {
+            output.to_smali()?;
+        }
+        report("Verify");
     } else {
         return Err("Unknown action".into());
     }
