@@ -12,6 +12,8 @@ pub struct Settings {
     pub selected_language: String,
     pub decode_sources: bool,
     pub decode_resources: bool,
+    pub extract_to_apk_folder: bool,
+    pub sign_apk: bool,
     pub theme_mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -27,6 +29,8 @@ impl Default for Settings {
             selected_language: "en-US".into(),
             decode_sources: true,
             decode_resources: true,
+            extract_to_apk_folder: false,
+            sign_apk: true,
             theme_mode: "dark_mode".into(),
             extra: Default::default(),
         }

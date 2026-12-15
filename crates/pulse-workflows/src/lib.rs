@@ -155,6 +155,11 @@ pub async fn run(
     log: mpsc::Sender<String>,
     mut cancel: oneshot::Receiver<()>,
 ) -> Result<Option<PathBuf>, String> {
+    let folder = if job == Job::Decode && settings.extract_to_apk_folder {
+        input.parent().ok_or("Select an APK file.")?.to_path_buf()
+    } else {
+        folder
+    };
     let staging = if matches!(job, Job::Check | Job::Devices | Job::DeviceInfo) {
         None
     } else {
@@ -220,6 +225,7 @@ pub async fn run(
     }
     Ok(output)
 }
+pub mod build;
 pub mod reports;
 
 /// An offline or unauthorized device stays visible in the log but cannot be selected.

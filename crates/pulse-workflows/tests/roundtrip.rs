@@ -22,8 +22,24 @@ async fn invoke(
 #[ignore = "requires an owned fixture and local Android tools"]
 async fn roundtrip() {
     let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
-    let root = pulse_platform::profile::root().unwrap();
-    let (prefs, _) = pulse_platform::profile::load(&root, None).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let mut prefs = if std::env::var_os("PULSE_TEST_FRESH_TOOLS").is_some() {
+        let (tx, _rx) = mpsc::channel(8);
+        let (apktool, signer) = pulse_platform::tools::install(tools.path(), tx)
+            .await
+            .unwrap();
+        Settings {
+            apktool_path: apktool.display().to_string(),
+            ubersign_path: signer.display().to_string(),
+            ..Settings::default()
+        }
+    } else {
+        let root = pulse_platform::profile::root().unwrap();
+        pulse_platform::profile::load(&root, None).unwrap().0
+    };
+    prefs.extract_to_apk_folder = false;
+    prefs.decode_resources = true;
+    prefs.decode_sources = true;
     let folder = tempfile::Builder::new()
         .prefix("Pulse test 中文 ")
         .tempdir()
@@ -36,6 +52,32 @@ async fn roundtrip() {
         .await
         .unwrap()
         .unwrap();
+    let report = pulse_workflows::reports::Report::project(&project, true, || false).unwrap();
+    assert!(!report.details.unwrap().package.is_empty());
+    let mut settings = prefs.clone();
+    settings.sign_apk = true;
+    let named = |s: Settings, name: &str| {
+        let (tx, _rx) = mpsc::channel(16);
+        let (stop, cancel) = oneshot::channel();
+        let owned = project.clone();
+        let name = name.to_owned();
+        async move {
+            let _sender = stop;
+            pulse_workflows::build::build(s, owned, out.into(), name, tx, cancel).await
+        }
+    };
+    let built = named(settings.clone(), "Test 中文").await.unwrap();
+    assert_eq!(built.unsigned, out.join("Test 中文.apk"));
+    let signed = built.signed.unwrap().unwrap();
+    assert_eq!(signed, out.join("Test 中文_signed.apk"));
+    assert!(signed.is_file());
+    assert!(named(settings.clone(), "Test 中文").await.is_err());
+    settings.ubersign_path = out.join("missing-signer").display().to_string();
+    let partial = named(settings.clone(), "partial").await.unwrap();
+    assert!(partial.signed.is_err() && partial.unsigned.is_file());
+    settings.sign_apk = false;
+    let unsigned = named(settings, "unsigned").await.unwrap();
+    assert!(unsigned.signed.unwrap().is_none() && unsigned.unsigned.is_file());
     let rebuilt = invoke(prefs.clone(), Job::Build, project, out)
         .await
         .unwrap()

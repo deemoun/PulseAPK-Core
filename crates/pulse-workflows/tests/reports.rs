@@ -49,3 +49,72 @@ fn checks_resource_keys_and_skips_untranslatable_strings() {
     );
     assert!(Report::resources(dir.path(), || true).is_err());
 }
+
+#[test]
+fn multi_dex_review_counts_classes_skips_vendor_and_never_exports_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for path in [
+        "smali/demo",
+        "smali_classes2/demo",
+        "smali_classes2/androidx",
+    ] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    fs::write(root.join("AndroidManifest.xml"),r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="example.test" android:versionName="2.0"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35"/></manifest>"#).unwrap();
+    fs::write(
+        root.join("smali/demo/Test.smali"),
+        ".class Ldemo/Test;\n.method example()V\n# private comment\n.end method",
+    )
+    .unwrap();
+    fs::write(
+        root.join("smali_classes2/demo/Other.smali"),
+        ".class Ldemo/Other;\n.method missing()V",
+    )
+    .unwrap();
+    fs::write(
+        root.join("smali_classes2/androidx/Lib.smali"),
+        ".class Landroidx/Lib;",
+    )
+    .unwrap();
+    let report = Report::project(root, true, || false).unwrap();
+    let info = report.details.as_ref().unwrap();
+    assert_eq!((info.classes, info.methods, info.source_files), (2, 2, 2));
+    assert_eq!(info.package, "example.test");
+    assert_eq!(info.min_sdk, "24");
+    assert_eq!(info.target_sdk, "35");
+    assert_eq!(report.coverage.excluded, 1);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].line, 2);
+    let file = root.join("report.json");
+    report.export(&file, false).unwrap();
+    assert_eq!(Report::open(&file).unwrap().summary(), report.summary());
+    assert!(
+        !fs::read_to_string(file)
+            .unwrap()
+            .contains("private comment")
+    );
+    assert_eq!(
+        Report::project(root, false, || false)
+            .unwrap()
+            .details
+            .unwrap()
+            .classes,
+        3
+    );
+    assert!(Report::project(root, false, || true).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn structure_skips_links_and_counts_invalid_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("smali");
+    fs::create_dir(&src).unwrap();
+    std::os::unix::fs::symlink(root, src.join("cycle")).unwrap();
+    fs::write(src.join("bad.smali"), [255]).unwrap();
+    let report = Report::project(root, true, || false).unwrap();
+    assert_eq!(report.coverage.unreadable, 1);
+    assert!(report.status.starts_with("Partial"));
+}

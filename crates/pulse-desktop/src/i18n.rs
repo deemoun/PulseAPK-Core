@@ -23,6 +23,51 @@ pub fn language(code: &str) -> usize {
 
 pub fn label(index: usize, key: &'static str) -> &'static str {
     let custom = match key {
+        "Structure" => [
+            "Project structure",
+            "Структура проекта",
+            "Структура проєкту",
+            "Estructura",
+            "项目结构",
+            "Projektstruktur",
+            "Structure du projet",
+            "Estrutura",
+            "بنية المشروع",
+        ],
+        "Severity" => [
+            "Severity",
+            "Важность",
+            "Важливість",
+            "Gravedad",
+            "严重性",
+            "Schweregrad",
+            "Gravité",
+            "Gravidade",
+            "درجة الخطورة",
+        ],
+        "Category" => [
+            "Category",
+            "Категория",
+            "Категорія",
+            "Categoría",
+            "类别",
+            "Kategorie",
+            "Catégorie",
+            "Categoria",
+            "الفئة",
+        ],
+        "Exclude" => [
+            "Skip library folders in Smali review",
+            "Пропустить библиотеки Smali",
+            "Пропустити бібліотеки Smali",
+            "Omitir bibliotecas Smali",
+            "跳过 Smali 库目录",
+            "Smali-Bibliotheken überspringen",
+            "Ignorer les bibliothèques Smali",
+            "Ignorar bibliotecas Smali",
+            "تخطي مكتبات Smali",
+        ],
+
         "DeviceToolsHeader" => [
             "Device Tools",
             "Инструменты устройства",
@@ -101,7 +146,7 @@ pub fn label(index: usize, key: &'static str) -> &'static str {
             "ينشئ كل تشغيل مجلد PulseAPK منفصلًا في الوجهة.",
         ],
         "ReportHint" => [
-            "Check string resources or open a PulseAPK JSON report. Export saves the full report to a new file.",
+            "Review the manifest and Smali structure, check string resources or open a JSON report. Export includes all rows.",
             "Проверьте строки или откройте отчёт JSON. Экспорт сохраняет весь отчёт в новый файл.",
             "Перевірте рядки або відкрийте звіт JSON. Експорт зберігає весь звіт у новий файл.",
             "Revisa los textos o abre un informe JSON. Se exporta el informe completo a un archivo nuevo.",

@@ -1,3 +1,4 @@
+pub mod project;
 // Compatibility with PulseAPK.Core/Services/ReportService.cs.
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +12,8 @@ use std::{
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<project::ProjectInfo>,
     pub status: String,
     pub coverage: Coverage,
     pub excluded_library_paths: Vec<String>,
@@ -89,7 +92,7 @@ impl Report {
 
     pub fn summary(&self) -> String {
         let c = &self.coverage;
-        format!(
+        let mut text = format!(
             "{} • {} • {} findings\n{} scanned · {} excluded · {} unreadable · {} inaccessible folders · {} timeouts · {} rule warnings",
             self.project,
             self.status,
@@ -100,7 +103,12 @@ impl Report {
             c.inaccessible_directories,
             c.timed_out_patterns,
             c.rule_warnings
-        )
+        );
+        if let Some(details) = &self.details {
+            text.push('\n');
+            text.push_str(&details.summary());
+        }
+        text
     }
 
     pub fn export(&self, path: &Path, plain: bool) -> io::Result<()> {
@@ -128,6 +136,7 @@ impl Report {
             return Err(io::Error::other("Choose a project containing res/."));
         }
         let mut report = Self {
+            details: None,
             project: project
                 .file_name()
                 .unwrap_or_default()

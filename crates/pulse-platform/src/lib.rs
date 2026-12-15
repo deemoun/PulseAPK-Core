@@ -12,14 +12,70 @@ async fn drain(
     mut stream: impl AsyncRead + Unpin,
     log: &mpsc::Sender<String>,
 ) -> std::io::Result<()> {
+    // Carry the incomplete suffix of a UTF-8 sequence across pipe reads.
     let mut buf = [0; 4096];
+    let mut carried = 0;
+    let mut skipped = false;
     loop {
-        let len = stream.read(&mut buf).await?;
-        if len == 0 {
+        let read = stream.read(&mut buf[carried..]).await?;
+        let n = carried + read;
+        if n == 0 {
             return Ok(());
         }
-        let _ = log.try_send(String::from_utf8_lossy(&buf[..len]).into_owned());
+        let mut end = n;
+        if read != 0 {
+            let mut start = 0;
+            while let Err(err) = std::str::from_utf8(&buf[start..n]) {
+                start += err.valid_up_to();
+                if let Some(len) = err.error_len() {
+                    start += len
+                } else {
+                    end = start;
+                    break;
+                }
+            }
+        }
+        if end > 0 {
+            let mut chunk = String::from_utf8_lossy(&buf[..end]).into_owned();
+            if skipped {
+                chunk.insert_str(0, "\n[console output skipped]\n")
+            }
+            skipped = log.try_send(chunk).is_err();
+        }
+        buf.copy_within(end..n, 0);
+        carried = n - end;
+        if read == 0 {
+            return Ok(());
+        }
     }
+}
+
+async fn stop(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(unix)]
+        {
+            use nix::{
+                sys::signal::{Signal, killpg},
+                unistd::Pid,
+            };
+            // This tool has its own process group, never the desktop's group.
+            let _ = killpg(Pid::from_raw(pid as i32), Signal::SIGKILL);
+        }
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let mut taskkill =
+                Command::new(std::path::PathBuf::from(root).join("System32/taskkill.exe"));
+            taskkill
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x08000000)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(3), taskkill.status()).await;
+        }
+    }
+    let _ = child.kill().await;
 }
 
 pub async fn execute(
@@ -27,7 +83,12 @@ pub async fn execute(
     log: &mpsc::Sender<String>,
     cancel: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
+    if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+        return Err("Cancelled".into());
+    }
     let mut command = Command::new(&spec.program);
+    #[cfg(unix)]
+    command.process_group(0);
     command
         .args(&spec.args)
         .stdin(Stdio::null())
@@ -44,7 +105,7 @@ pub async fn execute(
     tokio::select! {
         biased;
         _=cancel=>{
-            let _=child.kill().await;
+            stop(&mut child).await;
             Err("Cancelled".into())
         }
         result=async{tokio::try_join!(child.wait(),drain(stdout,log),drain(stderr,log))}=>{
@@ -63,6 +124,34 @@ mod tests {
     fn slow_helper() {
         eprintln!("ready");
         std::thread::sleep(std::time::Duration::from_secs(15));
+    }
+
+    #[tokio::test]
+    async fn utf8_split_by_pipe_boundary() {
+        let input = format!("{}界 ✓", "a".repeat(4095));
+        let (tx, mut rx) = mpsc::channel(4);
+        drain(input.as_bytes(), &tx).await.unwrap();
+        drop(tx);
+        let mut text = String::new();
+        while let Some(chunk) = rx.recv().await {
+            text.push_str(&chunk)
+        }
+        assert_eq!(text, input);
+    }
+
+    #[tokio::test]
+    async fn cancelled_before_launch() {
+        let (stop, mut cancel) = oneshot::channel();
+        let (tx, _rx) = mpsc::channel(1);
+        stop.send(()).unwrap();
+        let spec = CommandSpec {
+            program: "does-not-exist".into(),
+            args: vec![],
+        };
+        assert_eq!(
+            execute(&spec, &tx, &mut cancel).await.unwrap_err(),
+            "Cancelled"
+        );
     }
 
     #[tokio::test]
@@ -89,3 +178,24 @@ mod tests {
     }
 }
 pub mod tools;
+
+pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(std::io::Error::other(
+            "Output folder is no longer available.",
+        ));
+    }
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(dir).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+pub mod screenshot;

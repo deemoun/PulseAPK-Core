@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod i18n;
+mod table;
 use iced::widget::{Column, pick_list};
 use pulse_workflows::reports::Report;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use iced::{
     widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
 };
 use pulse_core::{Job, Settings};
-use pulse_platform::profile;
+use pulse_platform::{profile, tools::Tool as Jar};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
@@ -50,8 +51,19 @@ enum Msg {
     Page(Page),
     Locale(&'static str),
     Serial(String),
+    Screenshot,
+    ExtractBeside(bool),
+    SignBuild(bool),
+    Name(String),
+    Reveal,
+    Built(Result<pulse_workflows::build::BuildResult, String>),
     Sources(bool),
     Resources(bool),
+    Project,
+    Exclude(bool),
+    Level(String),
+    Category(String),
+    ResetFilters,
     Review,
     OpenReport,
     Loaded(Result<Option<Arc<Report>>, String>),
@@ -64,8 +76,8 @@ enum Msg {
     Devices(bool),
     Light(bool),
     Save,
-    Install,
-    Installed(Result<(PathBuf, PathBuf), String>),
+    Install(Jar),
+    Installed(Jar, Result<PathBuf, String>),
     Start(Job),
     Cancel,
     Tick,
@@ -84,10 +96,12 @@ struct App {
     devices: Vec<String>,
     serial: String,
     report: Option<Arc<Report>>,
-    filter: String,
-    offset: usize,
+    table: table::Table,
+    exclude: bool,
     apk: String,
     project: String,
+    name: String,
+    reveal: Option<PathBuf>,
     unsigned: String,
     folder: String,
     status: String,
@@ -112,10 +126,12 @@ impl App {
             devices: Vec::new(),
             serial: String::new(),
             report: None,
-            filter: String::new(),
-            offset: 0,
+            table: Default::default(),
+            exclude: true,
             apk: String::new(),
             project: String::new(),
+            name: "rebuilt.apk".into(),
+            reveal: None,
             unsigned: String::new(),
             folder: String::new(),
             console: String::new(),
@@ -168,17 +184,42 @@ impl App {
                     self.status = "Cancelling…".into()
                 }
             }
-            Msg::Installed(result) => {
+            Msg::Installed(tool, result) => {
                 self.drain();
                 self.running = None;
                 self.status = match result {
-                    Ok((apktool, signer)) => {
-                        self.settings.apktool_path = apktool.display().to_string();
-                        self.settings.ubersign_path = signer.display().to_string();
-                        "Verified both tools. Save settings to keep these paths.".into()
+                    Ok(path) => {
+                        let target = match tool {
+                            Jar::Apktool => &mut self.settings.apktool_path,
+                            Jar::Signer => &mut self.settings.ubersign_path,
+                        };
+                        *target = path.display().to_string();
+                        "Verified. Save settings to keep this path.".into()
                     }
                     Err(e) => e,
                 }
+            }
+            Msg::Built(result) => {
+                self.drain();
+                self.running = None;
+                self.status = match result {
+                    Ok(result) => {
+                        self.unsigned = result.unsigned.display().to_string();
+                        self.reveal = result.unsigned.parent().map(|p| p.to_owned());
+                        match result.signed {
+                            Ok(Some(path)) => {
+                                format!("Built {}\nSigned {}", self.unsigned, path.display())
+                            }
+                            Ok(None) => format!("Built {}", self.unsigned),
+                            Err(e) => format!(
+                                "Unsigned APK saved at {}. Signing failed: {e}",
+                                self.unsigned
+                            ),
+                        }
+                    }
+                    Err(e) => e,
+                };
+                self.console.push_str(&format!("\n{}\n", self.status));
             }
             Msg::Done(job, result) => {
                 self.drain();
@@ -198,6 +239,11 @@ impl App {
                 self.running = None;
                 self.status = match result {
                     Ok(Some(path)) => {
+                        self.reveal = if path.is_dir() {
+                            Some(path.clone())
+                        } else {
+                            path.parent().map(|p| p.to_owned())
+                        };
                         let value = path.display().to_string();
                         match self.page {
                             Tool(Job::Decode) => self.project = value.clone(),
@@ -216,9 +262,8 @@ impl App {
                 self.running = None;
                 match result {
                     Ok(Some(report)) => {
+                        self.table = table::Table::new(&report);
                         self.report = Some(report);
-                        self.offset = 0;
-                        self.filter.clear();
                         self.status.clear()
                     }
                     Ok(None) => self.status.clear(),
@@ -226,11 +271,24 @@ impl App {
                 }
             }
             _ if self.running.is_some() => (),
+            Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
+            Msg::SignBuild(value) => self.settings.sign_apk = value,
+            Msg::Name(value) => self.name = value,
+            Msg::Reveal => {
+                if let Some(dir) = &self.reveal
+                    && let Err(e) = pulse_platform::show_folder(dir)
+                {
+                    self.status = e.to_string();
+                }
+            }
             Msg::Page(page) => {
+                self.reveal = None;
                 self.page = page;
                 self.status.clear()
             }
             Msg::Dropped(path) => {
+                self.reveal = None;
+                self.status.clear();
                 let value = path.display().to_string();
                 if path.is_dir() {
                     self.project = value;
@@ -249,6 +307,40 @@ impl App {
                     }
                 }
             }
+            Msg::Screenshot => {
+                if !self.settings.is_device_tools_enabled || !self.devices.contains(&self.serial) {
+                    return Task::none();
+                }
+                let serial = self.serial.clone();
+                let prefs = self.settings.clone();
+                let (_tx, log) = mpsc::channel(1);
+                let (stop, cancel) = oneshot::channel();
+                self.running = Some(Running {
+                    log,
+                    stop: Some(stop),
+                });
+                self.reveal = None;
+                self.status = format!("{} • {}", self.tr("DeviceToolsScreenshot"), serial);
+                return Task::perform(
+                    async move {
+                        let file = rfd::AsyncFileDialog::new()
+                            .set_file_name("PulseAPK.png")
+                            .add_filter("PNG", &["png"])
+                            .save_file()
+                            .await;
+                        let Some(file) = file else { return Ok(None) };
+                        pulse_platform::screenshot::capture(
+                            prefs,
+                            serial,
+                            file.path().to_owned(),
+                            cancel,
+                        )
+                        .await
+                        .map(Some)
+                    },
+                    |result| Msg::Done(None, result),
+                );
+            }
             Msg::Serial(value) => self.serial = value,
             Msg::Sources(on) => self.settings.decode_sources = on,
             Msg::Resources(on) => self.settings.decode_resources = on,
@@ -257,12 +349,23 @@ impl App {
                     self.settings.selected_language = (*code).into()
                 }
             }
-            Msg::Filter(query) => {
-                self.filter = query;
-                self.offset = 0
+            Msg::Filter(_) | Msg::Level(_) | Msg::Category(_) | Msg::ResetFilters => {
+                if let Some(report) = &self.report {
+                    match msg {
+                        Msg::Filter(q) => self.table.query = q,
+                        Msg::Level(l) => self.table.level = Some(l),
+                        Msg::Category(c) => self.table.category = Some(c),
+                        _ => self.table = table::Table::new(report),
+                    }
+                    self.table.filter(report)
+                }
             }
-            Msg::Offset(start) => self.offset = start,
-            Msg::Review | Msg::OpenReport => {
+            Msg::Offset(start) => self.table.offset = start,
+            Msg::Exclude(value) => self.exclude = value,
+            Msg::Project | Msg::Review | Msg::OpenReport => {
+                self.reveal = None;
+                let structure = matches!(msg, Msg::Project);
+                let exclude = self.exclude;
                 let open = matches!(msg, Msg::OpenReport);
                 let project = PathBuf::from(&self.project);
                 let (_tx, log) = mpsc::channel(1);
@@ -293,6 +396,8 @@ impl App {
                             };
                             let report = if open {
                                 Report::open(&path)
+                            } else if structure {
+                                Report::project(&path, exclude, &mut cancelled)
                             } else {
                                 Report::resources(&path, &mut cancelled)
                             };
@@ -308,6 +413,7 @@ impl App {
                 );
             }
             Msg::Export(plain) => {
+                self.reveal = None;
                 let Some(report) = self.report.clone() else {
                     return Task::none();
                 };
@@ -382,7 +488,7 @@ impl App {
                     move |v| v.map_or(Msg::Tick, |v| Msg::Edit(field, v)),
                 );
             }
-            Msg::Install => {
+            Msg::Install(tool) => {
                 let (tx, log) = mpsc::channel(8);
                 let (stop, cancel) = oneshot::channel();
                 self.running = Some(Running {
@@ -391,16 +497,22 @@ impl App {
                 });
                 self.console.clear();
                 self.console_filter.clear();
-                self.status = "Fetching Apktool and Uber APK Signer…".into();
+                self.status = format!(
+                    "{}…",
+                    self.tr(match tool {
+                        Jar::Apktool => "DownloadApktoolButton",
+                        Jar::Signer => "DownloadUbersignerButton",
+                    })
+                );
                 return Task::perform(
                     async move {
                         let root = profile::root().map_err(|e| e.to_string())?;
                         tokio::select! {
                             _=cancel=>Err("Cancelled".into()),
-                            result=pulse_platform::tools::install(&root,tx)=>result.map_err(|e|e.to_string())
+                            result=pulse_platform::tools::install_one(&root,tool,&tx)=>result.map_err(|e|e.to_string())
                         }
                     },
-                    Msg::Installed,
+                    move |result| Msg::Installed(tool, result),
                 );
             }
             Msg::Start(job) => {
@@ -413,6 +525,20 @@ impl App {
                 self.console.clear();
                 self.console_filter.clear();
                 self.status = "Running…".into();
+                self.reveal = None;
+                if job == Job::Build {
+                    return Task::perform(
+                        pulse_workflows::build::build(
+                            self.settings.clone(),
+                            self.project.clone().into(),
+                            self.folder.clone().into(),
+                            self.name.clone(),
+                            tx,
+                            cancel,
+                        ),
+                        Msg::Built,
+                    );
+                }
                 return Task::perform(
                     pulse_workflows::run(
                         self.settings.clone(),
@@ -472,53 +598,82 @@ impl App {
             ),
             text(self.tr("ReportHint")).size(14),
             row![
-                button(self.tr("Resources")).on_press_maybe(idle.then_some(Msg::Review)),
+                button(self.tr("Structure")).on_press_maybe(idle.then_some(Msg::Project)),
+                button(self.tr("Resources"))
+                    .style(button::secondary)
+                    .on_press_maybe(idle.then_some(Msg::Review)),
                 button(text(format!("{} JSON", self.tr("Open"))))
                     .style(button::secondary)
                     .on_press_maybe(idle.then_some(Msg::OpenReport))
             ]
-            .spacing(10)
+            .spacing(10),
+            checkbox(self.exclude)
+                .label(self.tr("Exclude"))
+                .on_toggle_maybe(idle.then_some(Msg::Exclude))
         ]
         .spacing(12);
         let Some(report) = &self.report else {
             return body;
         };
-        body = body.push(text(report.summary()).size(15)).push(
-            row![
-                text_input(self.tr("Filter"), &self.filter)
-                    .on_input(Msg::Filter)
-                    .padding(8),
-                button("↓ JSON").on_press_maybe(idle.then_some(Msg::Export(false))),
-                button("↓ TXT").on_press_maybe(idle.then_some(Msg::Export(true)))
-            ]
-            .spacing(10),
-        );
-        let query = self.filter.to_lowercase();
-        let mut matches = report
-            .findings
-            .iter()
-            .filter(|f| query.is_empty() || f.label().to_lowercase().contains(&query))
-            .skip(self.offset)
-            .peekable();
+        let table = &self.table;
+        body = body.push(text(report.summary()).size(15));
+        if report.findings.is_empty() {
+            return body.push(
+                row![
+                    button("↓ JSON").on_press_maybe(idle.then_some(Msg::Export(false))),
+                    button("↓ TXT").on_press_maybe(idle.then_some(Msg::Export(true)))
+                ]
+                .spacing(10),
+            );
+        }
+        body = body
+            .push(
+                row![
+                    pick_list(table.levels.as_slice(), table.level.as_ref(), Msg::Level)
+                        .placeholder(self.tr("Severity"))
+                        .width(Fill),
+                    pick_list(
+                        table.categories.as_slice(),
+                        table.category.as_ref(),
+                        Msg::Category
+                    )
+                    .placeholder(self.tr("Category"))
+                    .width(Fill),
+                    button(self.tr("DeviceToolsClear"))
+                        .style(button::secondary)
+                        .on_press(Msg::ResetFilters)
+                ]
+                .spacing(10),
+            )
+            .push(
+                row![
+                    text_input(self.tr("Filter"), &table.query)
+                        .on_input(Msg::Filter)
+                        .padding(8),
+                    button("↓ JSON").on_press_maybe(idle.then_some(Msg::Export(false))),
+                    button("↓ TXT").on_press_maybe(idle.then_some(Msg::Export(true)))
+                ]
+                .spacing(10),
+            );
         const LIMIT: usize = 40;
+        let start = table.offset.min(table.rows.len());
+        let end = (start + LIMIT).min(table.rows.len());
+        let total = table.rows.len();
         let mut results = column![].spacing(6);
-        let mut count = 0;
-        for f in matches.by_ref().take(LIMIT) {
-            results = results.push(text(f.label()).size(14));
-            count += 1;
+        for &idx in &table.rows[start..end] {
+            results = results.push(text(report.findings[idx].label()).size(14));
         }
         body.push(
             row![
                 button("‹").on_press_maybe(
-                    (self.offset > 0).then_some(Msg::Offset(self.offset.saturating_sub(LIMIT)))
+                    (start > 0).then_some(Msg::Offset(start.saturating_sub(LIMIT)))
                 ),
-                text(if count == 0 {
+                text(if total == 0 {
                     "0".into()
                 } else {
-                    format!("{} – {}", self.offset + 1, self.offset + count)
+                    format!("{} – {end} / {total}", start + 1)
                 }),
-                button("›")
-                    .on_press_maybe(matches.peek().map(|_| Msg::Offset(self.offset + LIMIT)))
+                button("›").on_press_maybe((end < total).then_some(Msg::Offset(end)))
             ]
             .spacing(12)
             .align_y(iced::Center),
@@ -625,9 +780,12 @@ impl App {
                             button(self.tr("Save"))
                                 .style(button::secondary)
                                 .on_press_maybe(idle.then_some(Msg::Save)),
-                            button(self.tr("Download"))
+                            button(self.tr("DownloadApktoolButton"))
                                 .style(button::secondary)
-                                .on_press_maybe(idle.then_some(Msg::Install))
+                                .on_press_maybe(idle.then_some(Msg::Install(Jar::Apktool))),
+                            button(self.tr("DownloadUbersignerButton"))
+                                .style(button::secondary)
+                                .on_press_maybe(idle.then_some(Msg::Install(Jar::Signer)))
                         ]
                         .spacing(10),
                     );
@@ -651,7 +809,12 @@ impl App {
                             button(self.tr("Info")).on_press_maybe(
                                 (idle && !self.serial.trim().is_empty())
                                     .then_some(Msg::Start(Job::DeviceInfo))
-                            )
+                            ),
+                            button(self.tr("DeviceToolsScreenshot"))
+                                .style(button::secondary)
+                                .on_press_maybe(
+                                    (idle && !self.serial.is_empty()).then_some(Msg::Screenshot)
+                                )
                         ]
                         .spacing(12),
                     )
@@ -667,35 +830,66 @@ impl App {
                     ));
             }
             Tool(job) => {
-                body = body
-                    .push(self.field(
-                        if job == Job::Build {
-                            "SelectProjectFolder"
-                        } else {
-                            "SelectApk"
-                        },
-                        Field::Input(job),
-                        self.input(job),
-                    ))
-                    .push(self.field("OutputFolder", Field::Output, &self.folder));
+                body = body.push(self.field(
+                    if job == Job::Build {
+                        "SelectProjectFolder"
+                    } else {
+                        "SelectApk"
+                    },
+                    Field::Input(job),
+                    self.input(job),
+                ));
+                if job != Job::Decode || !s.extract_to_apk_folder {
+                    body = body.push(self.field("OutputFolder", Field::Output, &self.folder));
+                }
                 match job {
+                    Job::Build => {
+                        body = body
+                            .push(
+                                row![
+                                    text(self.tr("ApkName")).width(128).size(14),
+                                    text_input("rebuilt.apk", &self.name)
+                                        .on_input_maybe(idle.then_some(Msg::Name))
+                                        .padding(9)
+                                ]
+                                .spacing(10)
+                                .align_y(iced::Center),
+                            )
+                            .push(
+                                checkbox(s.sign_apk)
+                                    .label(self.tr("SignApk"))
+                                    .on_toggle_maybe(idle.then_some(Msg::SignBuild)),
+                            );
+                        if s.sign_apk {
+                            body = body.push(text(self.tr("DebugHint")).size(14))
+                        }
+                    }
                     Job::Decode => {
-                        body = body.push(
-                            row![
-                                checkbox(s.decode_resources)
-                                    .label(self.tr("DecodeResources"))
-                                    .on_toggle_maybe(idle.then_some(Msg::Resources)),
-                                checkbox(s.decode_sources)
-                                    .label(self.tr("DecodeSources"))
-                                    .on_toggle_maybe(idle.then_some(Msg::Sources))
-                            ]
-                            .spacing(16),
-                        )
+                        body = body
+                            .push(
+                                checkbox(s.extract_to_apk_folder)
+                                    .label(self.tr("ExtractToApkFolder"))
+                                    .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
+                            )
+                            .push(
+                                row![
+                                    checkbox(s.decode_resources)
+                                        .label(self.tr("DecodeResources"))
+                                        .on_toggle_maybe(idle.then_some(Msg::Resources)),
+                                    checkbox(s.decode_sources)
+                                        .label(self.tr("DecodeSources"))
+                                        .on_toggle_maybe(idle.then_some(Msg::Sources))
+                                ]
+                                .spacing(16),
+                            )
                     }
                     Job::Sign => body = body.push(text(self.tr("DebugHint"))),
                     _ => (),
                 }
-                body = body.push(text(self.tr("OutputHint")).size(13)).push(
+                if job != Job::Build {
+                    body = body.push(text(self.tr("OutputHint")).size(13))
+                }
+                body = body.push(
                     button(text(title))
                         .padding([10, 20])
                         .on_press_maybe(idle.then_some(Msg::Start(job))),
@@ -711,7 +905,17 @@ impl App {
             )
         }
         if !self.status.is_empty() {
-            content = content.push(text(&self.status).size(14))
+            let mut status = row![text(&self.status).width(Fill).size(14)]
+                .spacing(8)
+                .align_y(iced::Center);
+            if idle && self.reveal.is_some() {
+                status = status.push(
+                    button(self.tr("Open"))
+                        .style(button::secondary)
+                        .on_press(Msg::Reveal),
+                );
+            }
+            content = content.push(status)
         }
         if !matches!(self.page, About | Reports) {
             let output = column![
@@ -761,6 +965,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn individual_download_preserves_other_tool() {
+        let mut app = App::new();
+        app.settings.ubersign_path = "custom-signer".into();
+        let _ = app.update(Msg::Installed(Jar::Apktool, Ok("tool.jar".into())));
+        assert_eq!(app.settings.apktool_path, "tool.jar");
+        assert_eq!(app.settings.ubersign_path, "custom-signer");
+    }
+
     #[test]
     fn close_waits_for_cleanup() {
         let mut app = App::new();

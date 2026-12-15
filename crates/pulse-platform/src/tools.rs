@@ -7,6 +7,12 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Apktool,
+    Signer,
+}
+
 struct Asset {
     file: &'static str,
     url: &'static str,
@@ -40,6 +46,16 @@ async fn fetch(
     asset: &Asset,
     log: &mpsc::Sender<String>,
 ) -> io::Result<PathBuf> {
+    let path = dir.join(asset.file);
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 32 * 1024 * 1024)
+        && std::fs::read(&path)
+            .is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == asset.digest)
+    {
+        let _ = log.try_send(format!("Verified cached {}\n", asset.file));
+        return Ok(path);
+    }
     let _ = log.try_send(format!("Downloading {} from GitHub…\n", asset.file));
     let mut response = client
         .get(asset.url)
@@ -54,13 +70,17 @@ async fn fetch(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let path = dir.join(asset.file);
+
     publish(&path, &bytes, asset.digest)?;
     let _ = log.try_send(format!("Verified {}\n", asset.file));
     Ok(path)
 }
 
-pub async fn install(root: &Path, log: mpsc::Sender<String>) -> io::Result<(PathBuf, PathBuf)> {
+pub async fn install_one(
+    root: &Path,
+    tool: Tool,
+    log: &mpsc::Sender<String>,
+) -> io::Result<PathBuf> {
     let folder = root.join("rust-preview/tools");
     std::fs::create_dir_all(&folder)?;
     let client = reqwest::Client::builder()
@@ -68,8 +88,21 @@ pub async fn install(root: &Path, log: mpsc::Sender<String>) -> io::Result<(Path
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(io::Error::other)?;
-    let apktool = fetch(&client, &folder, &APKTOOL, &log).await?;
-    let signer = fetch(&client, &folder, &SIGNER, &log).await?;
+    fetch(
+        &client,
+        &folder,
+        match tool {
+            Tool::Apktool => &APKTOOL,
+            Tool::Signer => &SIGNER,
+        },
+        log,
+    )
+    .await
+}
+
+pub async fn install(root: &Path, log: mpsc::Sender<String>) -> io::Result<(PathBuf, PathBuf)> {
+    let apktool = install_one(root, Tool::Apktool, &log).await?;
+    let signer = install_one(root, Tool::Signer, &log).await?;
     Ok((apktool, signer))
 }
 
@@ -91,5 +124,9 @@ mod tests {
         let (tx, _rx) = mpsc::channel(8);
         let (a, b) = install(dir.path(), tx).await.unwrap();
         assert!(a.is_file() && b.is_file());
+        let (tx, mut rx) = mpsc::channel(8);
+        assert_eq!(install(dir.path(), tx).await.unwrap(), (a, b));
+        assert!(rx.recv().await.unwrap().contains("Verified cached"));
+        assert!(rx.recv().await.unwrap().contains("Verified cached"));
     }
 }

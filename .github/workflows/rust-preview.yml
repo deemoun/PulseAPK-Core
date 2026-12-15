@@ -5,6 +5,8 @@ on:
       - 'crates/**'
       - 'Cargo.*'
       - 'scripts/package-rust-preview.py'
+      - 'scripts/test-rust-android.py'
+      - 'smali_analysis_rules.json'
       - 'src/PulseAPK.Core/Properties/*.resx'
       - 'Resources/PulseAPK.*'
       - 'LICENSE.md'
@@ -32,6 +34,15 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable test --workspace --locked
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - name: Exercise real Android tools with a generated fixture
+        run: python scripts/test-rust-android.py
       - name: Prepare AppImage tooling
         if: runner.os == 'Linux'
         run: |
