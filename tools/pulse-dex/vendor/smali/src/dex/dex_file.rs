@@ -1909,11 +1909,12 @@ impl DexFile {
     }
 
     pub fn to_smali(&self) -> Result<Vec<SmaliClass>, DexError> {
-        let mut smali_classes = vec![];
-        // Derive API/ART from this DEX once, reuse for all method decodes
+        // PulseAPK, 2026-12-15. Decode independent classes against one
+        // immutable DEX. Indexed iteration retains class_def order and thus
+        // the numeric filenames used for deterministic reassembly.
+        use rayon::prelude::*;
         let (api_level, art_version) = self.detect_api_and_art();
-
-        for c in &self.class_defs {
+        self.class_defs.par_iter().map(|c| {
             let mut smali = SmaliClass {
                 name: self.get_type(c.class_idx)?,
                 modifiers: Modifiers::from_u32(c.access_flags),
@@ -2423,10 +2424,8 @@ impl DexFile {
                 });
             }
 
-            smali_classes.push(smali);
-        }
-
-        Ok(smali_classes)
+            Ok(smali)
+        }).collect()
     }
 
     /// Return the numeric DEX version from the header magic, e.g. 35, 37, 38, 39, 40, 41.

@@ -12,17 +12,17 @@ the dex-version file and numeric filename prefixes to retain class order.
 Use trusted inputs. The helper accepts DEX 035, 037, 038 and 039 for assembly.
 Specialized opcodes, annotations and debug metadata have limited testing.
 
-Preview 8 renders and parses class files on up to eight workers. Sorted
+The helper renders and parses class files on up to eight workers. Sorted
 input paths preserve assembly order. The default build reparses the output
 and checks the DEX version, class count and complete set of descriptors.
-Set `PULSE_DEX_STRICT=1` to also disassemble the output, as in Preview 7.
+Set `PULSE_DEX_STRICT=1` to also disassemble the output, including method bodies.
 Neither check proves identical behavior. Set `PULSE_DEX_PROFILE=1` for phase
 timings on stderr. Unset these variables to disable the options.
 
 Run `cargo test --locked` in this directory to exercise deterministic assembly,
 strict read-back, malformed input and protection of existing output files.
 
-## Preview 9 assembly
+## Assembly
 
 This helper uses a local GPL-3.0-only fork of
 [smali 0.7.0](https://github.com/azw413/smali), kept under vendor/smali.
@@ -36,3 +36,11 @@ assemble local chunks, then the writer combines them in topological order
 and rebases code and debug references before computing final offsets.
 The parallel path uses additional temporary storage for pending chunks.
 See [timings and checks](../../benchmarks/apk-preview9/README.md).
+
+## Disassembly
+
+The 2026-12-15 change to vendor/smali/src/dex/dex_file.rs uses the same
+bounded Rayon pool to decode classes against shared immutable tables.
+Indexed collection preserves the original class order. The regression test
+compares output from one and four workers including debug line information.
+See the [APK measurements](../../benchmarks/apk-2.0.6/README.md).

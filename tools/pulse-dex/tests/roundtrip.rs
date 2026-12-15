@@ -95,7 +95,18 @@ fn worker_count_preserves_debug_offsets_and_utf16_order() {
             .windows(2)
             .all(|pair| pair[0].encode_utf16().lt(pair[1].encode_utf16()))
     );
-    for c in dex.to_smali().unwrap() {
+    let decode = |workers| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap()
+            .install(|| dex.to_smali().unwrap())
+    };
+    let expected = decode(1);
+    let parallel = decode(4);
+    assert_eq!(parallel.len(), classes.len());
+    for (c, reference) in parallel.iter().zip(expected) {
+        assert_eq!(c.to_smali(), reference.to_smali());
         let name = c.name.as_jni_type();
         let line = name.trim_start_matches("LFixture").trim_end_matches(';');
         assert!(c.to_smali().contains(&format!(".line {line}\n")));
