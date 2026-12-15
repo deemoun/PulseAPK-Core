@@ -9,9 +9,12 @@ use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    Frida,
     Apktool,
     Signer,
 }
+
+mod frida;
 
 struct Asset {
     file: &'static str,
@@ -50,10 +53,16 @@ async fn fetch(
     asset: &Asset,
     log: &mpsc::Sender<String>,
 ) -> io::Result<PathBuf> {
+    let limit = if asset.file.ends_with(".tar.xz") {
+        64
+    } else {
+        32
+    } * 1024
+        * 1024;
     let path = dir.join(asset.file);
     if path
         .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 32 * 1024 * 1024)
+        .is_ok_and(|m| m.is_file() && m.len() <= limit as u64)
         && std::fs::read(&path)
             .is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == asset.digest)
     {
@@ -69,7 +78,7 @@ async fn fetch(
         .map_err(io::Error::other)?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
-        if bytes.len() + chunk.len() > 32 * 1024 * 1024 {
+        if bytes.len() + chunk.len() > limit {
             return Err(io::Error::other("Unexpected download size."));
         }
         bytes.extend_from_slice(&chunk);
@@ -92,16 +101,11 @@ pub async fn install_one(
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(io::Error::other)?;
-    fetch(
-        &client,
-        &folder,
-        match tool {
-            Tool::Apktool => &APKTOOL,
-            Tool::Signer => &SIGNER,
-        },
-        log,
-    )
-    .await
+    match tool {
+        Tool::Apktool => fetch(&client, &folder, &APKTOOL, log).await,
+        Tool::Signer => fetch(&client, &folder, &SIGNER, log).await,
+        Tool::Frida => frida::install(&client, &folder, log).await,
+    }
 }
 
 pub async fn install(root: &Path, log: mpsc::Sender<String>) -> io::Result<(PathBuf, PathBuf)> {

@@ -19,6 +19,7 @@ pub struct Settings {
     pub use_uber_debug_key: bool,
     pub use_apktool: bool,
     pub frida_diagnostics: bool,
+    pub frida_sdk_path: String,
     pub theme_mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -40,6 +41,7 @@ impl Default for Settings {
             use_uber_debug_key: false,
             use_apktool: false,
             frida_diagnostics: false,
+            frida_sdk_path: String::new(),
             theme_mode: "dark_mode".into(),
             extra: Default::default(),
         }

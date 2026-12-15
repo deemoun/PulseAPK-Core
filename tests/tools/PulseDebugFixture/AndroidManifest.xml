@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pulse.fixture" android:versionCode="1">
+ <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+ <application android:debuggable="true" android:extractNativeLibs="true" android:label="Pulse debug fixture" android:allowBackup="false">
+ <activity android:name=".MainActivity" android:exported="true"/>
+ </application>
+</manifest>

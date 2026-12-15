@@ -287,6 +287,7 @@ fn embedded_catalogs() {
             "PatchVersionError",
             "FridaDiagnostics",
             "GetFrida",
+            "InstallFrida",
             "FridaUnlinked",
             "GetJava",
             "GetAdb",

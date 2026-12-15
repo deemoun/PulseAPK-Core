@@ -17,6 +17,8 @@ dirs = "6"
 
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sha2 = "0.10"
+lzma-rust2 = {version = "0.25", default-features=false, features=["std","xz","optimization"]}
+tar = {version="0.4.47", default-features=false}
 png = "0.18"
 apk = { package = "rust-apk", version = "=1.0.0" }
 # rust-apk 1.0 imports pkcs1v15, opt in explicitly on RSA 0.10.

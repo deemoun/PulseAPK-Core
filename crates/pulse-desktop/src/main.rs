@@ -19,7 +19,7 @@ use iced::{
     widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
 };
 use pulse_core::{Job, Settings};
-use pulse_platform::{Website, profile, tools::Tool as Jar};
+use pulse_platform::{Website, profile, tools::Tool as Download};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
@@ -82,8 +82,8 @@ enum Msg {
     Devices(bool),
     Light(bool),
     Save,
-    Install(Jar),
-    Installed(Jar, Result<PathBuf, String>),
+    Install(Download),
+    Installed(Download, Result<PathBuf, String>),
     Start(Job),
     Cancel,
     Tick,
@@ -227,8 +227,9 @@ impl App {
                 self.status = match result {
                     Ok(path) => {
                         let target = match tool {
-                            Jar::Apktool => &mut self.settings.apktool_path,
-                            Jar::Signer => &mut self.settings.ubersign_path,
+                            Download::Frida => &mut self.settings.frida_sdk_path,
+                            Download::Apktool => &mut self.settings.apktool_path,
+                            Download::Signer => &mut self.settings.ubersign_path,
                         };
                         *target = path.display().to_string();
                         self.tr("Verified").into()
@@ -587,8 +588,9 @@ impl App {
             }
             Msg::Install(tool) => {
                 let enabled = match tool {
-                    Jar::Apktool => self.settings.use_apktool,
-                    Jar::Signer => {
+                    Download::Frida => self.settings.frida_diagnostics,
+                    Download::Apktool => self.settings.use_apktool,
+                    Download::Signer => {
                         self.settings.use_uber_signer || self.settings.use_uber_debug_key
                     }
                 };
@@ -606,8 +608,9 @@ impl App {
                 self.status = format!(
                     "{}…",
                     self.tr(match tool {
-                        Jar::Apktool => "DownloadApktoolButton",
-                        Jar::Signer => "DownloadUbersignerButton",
+                        Download::Frida => "InstallFrida",
+                        Download::Apktool => "DownloadApktoolButton",
+                        Download::Signer => "DownloadUbersignerButton",
                     })
                 );
                 return Task::perform(
@@ -947,7 +950,7 @@ impl App {
                 Field::Apktool,
                 &s.apktool_path,
                 "DownloadApktoolButton",
-                Jar::Apktool,
+                Download::Apktool,
             ),
             (
                 s.use_uber_signer || s.use_uber_debug_key,
@@ -955,7 +958,7 @@ impl App {
                 Field::Signer,
                 &s.ubersign_path,
                 "DownloadUbersignerButton",
-                Jar::Signer,
+                Download::Signer,
             ),
         ] {
             if show {
@@ -979,13 +982,16 @@ impl App {
                 .on_toggle_maybe(idle.then_some(Msg::FridaDiagnostics)),
         );
         if s.frida_diagnostics {
-            #[cfg(feature = "frida-diagnostics")]
+            #[cfg(feature = "frida-local-sdk")]
             let status = format!("Frida Core {} · frida-rust", frida::Frida::version());
-            #[cfg(not(feature = "frida-diagnostics"))]
+            #[cfg(not(feature = "frida-local-sdk"))]
             let status = self.tr("FridaUnlinked").to_owned();
             tools = tools.push(
                 row![
                     text(status).size(14).width(Fill),
+                    button(self.tr("InstallFrida"))
+                        .padding(9)
+                        .on_press_maybe(idle.then_some(Msg::Install(Download::Frida))),
                     button(self.tr("GetFrida"))
                         .style(design::secondary)
                         .padding(9)
@@ -994,6 +1000,9 @@ impl App {
                 .align_y(iced::Center)
                 .spacing(10),
             );
+            if !s.frida_sdk_path.is_empty() {
+                tools = tools.push(text(&s.frida_sdk_path).size(13).style(design::muted));
+            }
         }
         let mut devices = column![
             checkbox(s.is_device_tools_enabled)
@@ -1423,8 +1432,13 @@ mod tests {
         let _ = app.update(Msg::Page(Tool(Job::Check)));
         let _ = app.update(Msg::FridaDiagnostics(true));
         assert!(app.settings.frida_diagnostics && app.running.is_none());
+        let _ = app.update(Msg::Install(Download::Frida));
+        assert!(app.running.is_some());
+        let _ = app.update(Msg::Installed(Download::Frida, Ok("sdk".into())));
+        assert_eq!(app.settings.frida_sdk_path, "sdk");
+        assert!(app.settings.ubersign_path.is_empty() && app.settings.apktool_path.is_empty());
         let _ = app.view();
-        #[cfg(feature = "frida-diagnostics")]
+        #[cfg(feature = "frida-local-sdk")]
         {
             let version = frida::Frida::version();
             assert!(!version.is_empty());
@@ -1451,7 +1465,7 @@ mod tests {
         let mut app = App::new();
         app.page = Tool(Job::Check);
         app.settings = Settings::default();
-        for tool in [Jar::Apktool, Jar::Signer] {
+        for tool in [Download::Apktool, Download::Signer, Download::Frida] {
             let _ = app.update(Msg::Install(tool));
             assert!(app.running.is_none());
         }
@@ -1460,7 +1474,7 @@ mod tests {
     fn individual_download_preserves_other_tool() {
         let mut app = App::new();
         app.settings.ubersign_path = "custom-signer".into();
-        let _ = app.update(Msg::Installed(Jar::Apktool, Ok("tool.jar".into())));
+        let _ = app.update(Msg::Installed(Download::Apktool, Ok("tool.jar".into())));
         assert_eq!(app.settings.apktool_path, "tool.jar");
         assert_eq!(app.settings.ubersign_path, "custom-signer");
     }

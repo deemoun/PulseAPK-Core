@@ -192,16 +192,32 @@ Markor 165, Fossify Calculator 11 and Simple Keyboard 151 passed SDK signature
 and alignment checks and reached the foreground after fresh installs.
 All four DEX payloads were byte-identical to the input files.
 
-### Optional Frida diagnostics
+### Optional Frida Core SDK
 
-**Settings → Toolchain → Frida version and downloads** is off by default.
-Enabling it shows a link to the official releases page. The default build
-contains no Frida library. The optional Cargo feature `frida-diagnostics`
-uses frida-rust to display the linked Frida Core version. Enabling this build
-feature lets the upstream build script fetch its host devkit during compilation.
-Downloading a release separately does not change the linked version.
-The diagnostic checks the desktop library only. There is no device connection,
-Gadget integration or live debugger in this build.
+In **Settings → Toolchain**, turn on **Frida version and downloads**,
+choose **Install Frida Core SDK**, then **Save**. The switch defaults to
+off. Turning it on alone makes no network request. Turning it off hides
+the controls and retains the cached files.
+
+PulseAPK downloads the official Frida Core 17.9.5 host devkit for macOS,
+Linux or Windows on ARM64 or x86-64. The installer verifies the pinned
+SHA-256, stages only the header and static library, and publishes under
+the profile's `rust/tools` directory. Repeat installs verify and reuse
+the cache. Conflicting SDK files are preserved and reported.
+
+The SDK is a build dependency. It does not modify the running executable
+or install anything on a phone. The standard desktop package has no linked
+Frida runtime. For a local diagnostic build on macOS, set `kit` to the
+installed SDK directory displayed in Settings.
+
+```sh
+LIBRARY_PATH="$kit" BINDGEN_EXTRA_CLANG_ARGS="-I\"$kit\"" cargo test --locked -p pulse-desktop --features frida-local-sdk -- --nocapture
+```
+
+The `frida-local-sdk` feature uses frida-rust to show the linked version.
+The existing `frida-diagnostics` feature instead lets the upstream build
+script download a devkit. See the [Android smoke test](tests/tools/PulseDebugFixture/README.md)
+for the separate, self-contained fixture and the scope of live testing.
 
 ## First run
 
