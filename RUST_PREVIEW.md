@@ -79,10 +79,44 @@ be edited in JSON, including references, attribute bags and styled text
 with inclusive UTF-16 span indices. XML definitions take precedence. Leave
 package metadata and qualifiers intact unless you understand the binary format.
 
-Use Apktool for full Android values syntax, framework-dependent attributes,
-custom binary XML, resource shrinking or complex split projects. Native mode
-is experimental. For unsupported inputs, disable it and decode the original
-APK again. See [measurements and coverage](benchmarks/apk-preview6/README.md).
+### Custom XML attributes and framework references
+
+Preview 7 resolves application attributes by namespace URI and by the
+attribute definitions in the rebuilt table. Both `res-auto` and the app's
+package namespace work. Use existing attributes or add declarations in
+`res/values/attrs.xml` before referencing them from a layout under `files/res/`.
+
+```xml
+<resources>
+    <attr name="badgeColor" format="reference|color"/>
+    <attr name="badgeMode">
+        <enum name="smallBadge" value="1"/>
+        <enum name="largeBadge" value="2"/>
+    </attr>
+</resources>
+```
+
+A view with `xmlns:app="http://schemas.android.com/apk/res-auto"` can now
+use `app:badgeMode="largeBadge"` and `app:badgeColor="@android:color/white"`.
+A flags declaration uses `<flag>` children and a value such as
+`topBadge|redBadge`. Use a leading backslash for literal strings beginning
+with `@` or `?`. Unknown symbols cause a build error.
+
+The built-in public Android resource map works offline. To extend it, set
+`PULSE_FRAMEWORK_APK` to a trusted SDK `android.jar` or `framework-res.apk`
+before launching the desktop executable. The selected archive must contain
+the Android framework package with ID 1. Rust reads its resource table directly.
+The optional path is configured through the environment.
+
+Case-sensitive ZIP paths are retained across filesystems. When two entries
+differ only by case, look in `case-variants/2/` and subsequent numbered
+directories for the additional entries. Keep the project index in order.
+
+Native mode remains experimental. Use Apktool for vendor framework stacks,
+complex split projects, or Android values syntax outside these supported
+formats. Decode the original APK again after switching backend.
+See [real-app results](benchmarks/apk-preview7/README.md) and
+[resource compiler tests](benchmarks/apk-preview6/README.md).
 
 ## Native debug signing
 

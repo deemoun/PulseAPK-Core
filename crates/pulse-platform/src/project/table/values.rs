@@ -171,6 +171,7 @@ fn value(node: Node<'_, '_>, symbols: &Symbols) -> Result<Value> {
     let kind = node.tag_name().name();
     let ty = match kind {
         "style" => return style(node, symbols),
+        "attr" => return attribute(node, symbols),
         "plurals" | "string-array" => "string",
         "integer-array" => "integer",
         _ => return scalar(kind, node, symbols),
@@ -211,8 +212,8 @@ fn value(node: Node<'_, '_>, symbols: &Symbols) -> Result<Value> {
 fn key<'a>(node: Node<'a, '_>) -> Result<(&'a str, &'a str)> {
     let ty = match node.tag_name().name() {
         "string-array" | "integer-array" => "array",
-        s @ ("string" | "color" | "bool" | "integer" | "fraction" | "dimen" | "plurals"
-        | "style") => s,
+        s @ ("attr" | "string" | "color" | "bool" | "integer" | "fraction" | "dimen"
+        | "plurals" | "style") => s,
         tag => return Err(format!("Unsupported resource tag {tag}").into()),
     };
     let name = node.attribute("name").ok_or("Resource name required")?;
@@ -250,7 +251,11 @@ fn files(folder: &Path) -> Result<Vec<std::path::PathBuf>> {
     paths.sort();
     Ok(paths)
 }
-pub(super) fn apply(root: &Path, table: &mut Table) -> Result<()> {
+pub(super) fn apply(
+    root: &Path,
+    table: &mut Table,
+    linker: &super::super::link::Linker,
+) -> Result<()> {
     let base = root.join("res");
     if !base.try_exists()? {
         return Ok(());
@@ -289,7 +294,7 @@ pub(super) fn apply(root: &Path, table: &mut Table) -> Result<()> {
     if pkg.type_id_offset != 0 {
         return Err("Use resources.json for split resource edits".into());
     }
-    let mut symbols = Symbols::new();
+    let mut symbols = linker.framework_symbols();
     for spec in &pkg.types {
         let ty = pkg
             .type_names
@@ -311,6 +316,43 @@ pub(super) fn apply(root: &Path, table: &mut Table) -> Result<()> {
         }
         for node in doc.root_element().children().filter(|n| n.is_element()) {
             let (ty, name) = key(node)?;
+            if ty == "attr" {
+                if !normalized(q).is_empty() {
+                    return Err("Declare attributes in default values".into());
+                }
+                for child in node.children().filter(|n| n.is_element()) {
+                    let name = child.attribute("name").ok_or("Missing attribute symbol")?;
+                    res::ResourceName::try_new(name)?;
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        symbols.entry(format!("id/{name}"))
+                    {
+                        let id = res::ResourceId(allocate(pkg, "id")?);
+                        e.insert(id.0);
+                        let spec = pkg
+                            .types
+                            .iter_mut()
+                            .find(|s| s.id == id.type_id())
+                            .ok_or("Missing ID spec")?;
+                        let pos = spec
+                            .configurations
+                            .iter()
+                            .position(|c| normalized(&c.qualifiers).is_empty())
+                            .unwrap_or_else(|| {
+                                spec.configurations.push(Config {
+                                    qualifiers: q.clone(),
+                                    entries: vec![],
+                                });
+                                spec.configurations.len() - 1
+                            });
+                        spec.configurations[pos].entries.push(Entry {
+                            slot: id.0 as u16,
+                            name: name.into(),
+                            flags: 0,
+                            value: Value::Boolean(false),
+                        });
+                    }
+                }
+            }
             if let std::collections::btree_map::Entry::Vacant(e) =
                 symbols.entry(format!("{ty}/{name}"))
             {
@@ -433,4 +475,59 @@ pub(super) fn export(root: &Path, model: &mut Table) -> Result<()> {
         fs::write(folder.join("strings.xml"), xml)?;
     }
     Ok(())
+}
+
+// An attr is an Android map with a format mask followed by symbol ID/value pairs.
+fn attribute(node: Node<'_, '_>, symbols: &Symbols) -> Result<Value> {
+    let mut mask = 0u32;
+    if let Some(formats) = node.attribute("format") {
+        for format in formats.split('|') {
+            mask |= match format.trim() {
+                "reference" => 1,
+                "string" => 2,
+                "integer" => 4,
+                "boolean" => 8,
+                "color" => 16,
+                "float" => 32,
+                "dimension" => 64,
+                "fraction" => 128,
+                "enum" => 65536,
+                "flags" => 131072,
+                _ => return Err(format!("Unknown attribute format {format}").into()),
+            };
+        }
+    }
+    let mut members = BTreeMap::new();
+    for child in node.children().filter(|n| n.is_element()) {
+        mask |= match child.tag_name().name() {
+            "enum" => 65536,
+            "flag" => 131072,
+            _ => return Err("Expected enum or flag".into()),
+        };
+        let key = reference(
+            &format!(
+                "id/{}",
+                child.attribute("name").ok_or("Missing attribute symbol")?
+            ),
+            symbols,
+        )?;
+        let s = child.attribute("value").ok_or("Missing symbol value")?;
+        let value = if let Some(hex) = s.strip_prefix("0x") {
+            Value::Hex(u32::from_str_radix(hex, 16)?)
+        } else {
+            Value::Integer(s.parse()?)
+        };
+        if members.insert(key, value).is_some() {
+            return Err("Duplicate attribute symbol".into());
+        }
+    }
+    if mask == 0 || mask & 0x30000 == 0x30000 {
+        return Err("Invalid attribute format".into());
+    }
+    let mut items = vec![Item {
+        key: 0x01000000,
+        value: Value::Integer(mask as i32),
+    }];
+    items.extend(members.into_iter().map(|(key, value)| Item { key, value }));
+    Ok(Value::Bag { parent: 0, items })
 }

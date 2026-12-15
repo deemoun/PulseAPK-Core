@@ -1,5 +1,5 @@
 // Native projects are deliberately distinct from Apktool projects.
-use apk::xml::Document;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
+mod link;
 mod strings;
 mod table;
 pub const MARKER: &str = "pulse-project.json";
@@ -54,6 +55,27 @@ fn safe(name: &str) -> Result<()> {
         return Err(format!("Unsafe archive path {name:?}").into());
     }
     Ok(())
+}
+// Android ZIP names are case-sensitive even on case-insensitive hosts.
+#[derive(Default)]
+struct Paths {
+    exact: BTreeSet<String>,
+    counts: std::collections::BTreeMap<String, usize>,
+}
+impl Paths {
+    fn next(&mut self, root: &Path, name: &str) -> Result<PathBuf> {
+        if !self.exact.insert(name.to_owned()) {
+            return Err("Duplicate ZIP entry".into());
+        }
+        let n = self.counts.entry(name.to_lowercase()).or_default();
+        *n += 1;
+        let dir = if *n == 1 {
+            root.join("files")
+        } else {
+            root.join("case-variants").join(n.to_string())
+        };
+        Ok(dir.join(name))
+    }
 }
 fn signature(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
@@ -119,7 +141,7 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
     let scratch = tempfile::tempdir_in(root)?;
     let mut entries = vec![];
     let mut total = 0u64;
-    let mut names = BTreeSet::new();
+    let mut paths = Paths::default();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
         if f.is_dir() {
@@ -130,8 +152,8 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
         if signature(&name) {
             continue;
         }
-        if f.is_symlink() || !names.insert(name.to_lowercase()) {
-            return Err("Archive link or colliding filenames".into());
+        if f.is_symlink() {
+            return Err("Archive links are unsupported".into());
         }
         let stored = f.compression() == Method::Stored;
         let size = f.size();
@@ -139,7 +161,7 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
         if size > 512 * 1024 * 1024 || total > 2 * 1024 * 1024 * 1024 {
             return Err("APK extraction limit exceeded".into());
         }
-        let dest = root.join("files").join(&name);
+        let dest = paths.next(root, &name)?;
         fs::create_dir_all(dest.parent().unwrap())?;
         let kind = if sources && dex(&name) {
             let path = scratch.path().join(&name);
@@ -162,7 +184,7 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
                 table::decode(&data, root)?;
                 Kind::Table
             } else if data.starts_with(&[3, 0, 8, 0]) {
-                let xml = Document::decode(&data)?.to_string();
+                let xml = link::decode(&data).map_err(|e| format!("{name} decode: {e}"))?;
                 File::create_new(dest)?.write_all(xml.as_bytes())?;
                 Kind::Xml
             } else if name == "AndroidManifest.xml" {
@@ -202,8 +224,9 @@ fn build(root: &Path, output: &Path) -> Result<()> {
         return Err("Invalid native project".into());
     }
     let scratch = tempfile::tempdir_in(output.parent().unwrap())?;
+    let mut linker = link::Linker::new()?;
     let compiled = if p.entries.iter().any(|e| matches!(e.kind, Kind::Table)) {
-        Some(table::build(root)?)
+        Some(table::build(root, &linker)?)
     } else {
         None
     };
@@ -211,14 +234,17 @@ fn build(root: &Path, output: &Path) -> Result<()> {
         .as_deref()
         .map(apk::res::ResourceTable::parse)
         .transpose()?;
+    if let Some(table) = lookup.as_ref() {
+        linker.app(table)?;
+    }
     let mut zip = ZipWriter::new(io::BufWriter::new(File::create_new(output)?));
-    let mut names = BTreeSet::new();
+    let mut paths = Paths::default();
     for Entry { name, stored, kind } in p.entries {
         safe(&name)?;
-        if signature(&name) || !names.insert(name.to_lowercase()) {
-            return Err("Duplicate or signature entry".into());
+        if signature(&name) {
+            return Err("Unexpected signature entry".into());
         }
-        let path = root.join("files").join(&name);
+        let path = paths.next(root, &name)?;
         let options = if stored {
             SimpleFileOptions::default()
                 .compression_method(Method::Stored)
@@ -236,11 +262,9 @@ fn build(root: &Path, output: &Path) -> Result<()> {
                 io::copy(&mut File::open(path)?, &mut zip)?;
             }
             Kind::Xml => {
-                let xml = Document::parse(&fs::read_to_string(path)?)?;
-                let binary = match &lookup {
-                    Some(table) => xml.encode(table)?,
-                    None => xml.encode(&())?,
-                };
+                let binary = linker
+                    .compile(&fs::read_to_string(path)?)
+                    .map_err(|e| format!("{name}: {e}"))?;
                 zip.write_all(&binary)?;
             }
             Kind::Table if name == "resources.arsc" => {
@@ -405,6 +429,9 @@ fn resource_fixture() -> Result<()> {
 
       <string name="new_alias">@string/new_title</string>
       <string name="new_title">New title</string>
+      <attr name="badgeMode"><enum name="largeBadge" value="9"/></attr>
+      <attr name="badgeFlags"><flag name="topBadge" value="1"/><flag name="redBadge" value="4"/></attr>
+      <attr name="badgeColor" format="reference|color"/>
       <string name="decorated">A 🎶 <b>bold <i>word</i></b></string>
       <style name="ThemeChild" parent="@style/ThemeExample"><item name="itemColor">#ff123456</item></style>
       <integer name="delta">99</integer><bool name="active">false</bool>
@@ -433,6 +460,17 @@ fn resource_fixture() -> Result<()> {
         .next()
         .unwrap();
     fs::write(&manifest, text.replace(label, "@string/new_title"))?;
+    let layout = root.join("files/res/layout/sample.xml");
+    let original = fs::read_to_string(&layout)?;
+    let edited = original.replace(
+        "<TextView",
+        r#"<TextView xmlns:local="http://schemas.android.com/apk/res/org.pulse.resources"
+       local:badgeMode="largeBadge" local:badgeFlags="topBadge|redBadge"
+       local:badgeColor="@android:color/white" "#,
+    );
+    fs::write(&layout, &edited)?;
     build(&root, &out.with_extension("edited.apk"))?;
+    fs::write(&layout, edited.replace("largeBadge", "bogusOption"))?;
+    assert!(build(&root, &out.with_extension("invalid.apk")).is_err());
     Ok(())
 }

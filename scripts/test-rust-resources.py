@@ -30,6 +30,14 @@ def main():
               <fraction name="scale">25%</fraction><dimen name="space">12.5dp</dimen>
               <color name="accent">#ffab3456</color>
               <attr name="itemColor" format="color"/>
+              <attr name="caption" format="string"/>
+              <attr name="mode"><enum name="compact" value="1"/><enum name="normal" value="2"/></attr>
+              <attr name="features"><flag name="first" value="1"/><flag name="second" value="2"/></attr>
+              <attr name="gap" format="dimension"/>
+              <attr name="visible" format="boolean"/>
+              <attr name="ratio" format="fraction"/>
+              <attr name="highlight" format="reference"/>
+              <attr name="tintChoice" format="reference"/>
               <style name="ThemeExample"><item name="itemColor">@color/accent</item></style>
               <plurals name="items"><item quantity="one">one</item><item quantity="other">many</item></plurals>
               <string-array name="words"><item>one</item><item>@string/title</item></string-array>
@@ -40,6 +48,10 @@ def main():
             "values-land-v28": '<resources><dimen name="space">8dp</dimen></resources>',
             "layout": '''<TextView xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="wrap_content"
+              xmlns:ui="http://schemas.android.com/apk/res-auto"
+              ui:itemColor="#ff001122" ui:caption="A &amp; B" ui:mode="compact"
+              ui:features="first|second" ui:gap="16dp" ui:visible="true" ui:ratio="50%"
+              ui:highlight="@android:color/white" ui:tintChoice="?android:attr/textColorPrimary"
               android:text="@string/title"/>''',
         }
         for directory, contents in files.items():
@@ -60,7 +72,7 @@ def main():
                             "-o", apk, *flags, archive], check=True)
             subprocess.run(["cargo", "test", "--locked", "-p", "pulse-platform",
                             "project::resource_fixture", "--", "--ignored"], cwd=ROOT, check=True,
-                           env=dict(os.environ, PULSE_RESOURCE_INPUT=str(apk), PULSE_RESOURCE_OUTPUT=str(out)))
+                           env=dict(os.environ, PULSE_FRAMEWORK_APK=str(android), PULSE_RESOURCE_INPUT=str(apk), PULSE_RESOURCE_OUTPUT=str(out)))
             for args in [["resources"], ["badging"], ["xmltree", "--file", "res/layout/sample.xml"]]:
                 def dump(path):
                     text = subprocess.check_output([aapt, "dump", *args, path]).decode()
@@ -81,6 +93,10 @@ def main():
             assert "Café" not in resources
             labels = subprocess.check_output([aapt, "dump", "badging", edited]).decode()
             assert "application-label:'New title'" in labels and "application-label-es:'Nuevo'" in labels, labels
+            layout = subprocess.check_output([aapt, "dump", "xmltree", "--file",
+                                              "res/layout/sample.xml", edited]).decode()
+            for key, value in [("badgeMode", "9"), ("badgeFlags", "0x00000005"), ("badgeColor", "@0x01")]:
+                assert any(key in line and "=" + value in line for line in layout.splitlines()), layout
             print(encoding, "verified including XML additions and overrides", flush=True)
 
 

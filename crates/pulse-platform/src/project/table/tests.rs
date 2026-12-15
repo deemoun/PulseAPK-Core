@@ -39,9 +39,9 @@ fn fresh_table_and_external_strings() -> Result<()> {
     let path = root.join("res/values/strings.xml");
     let xml = fs::read_to_string(&path)?;
     assert!(xml.contains("A &amp; B &lt; C &gt; D"));
-    assert_eq!(read::table(&build(root)?)?, model);
+    assert_eq!(read::table(&build(root, &Default::default())?)?, model);
     fs::write(&path, "<resources/>")?;
-    assert!(build(root).is_err());
+    assert!(build(root, &Default::default()).is_err());
     fs::write(
         &path,
         xml.replace(
@@ -49,7 +49,7 @@ fn fresh_table_and_external_strings() -> Result<()> {
             "<string name=\"example\">duplicate</string></resources>",
         ),
     )?;
-    assert!(build(root).is_err());
+    assert!(build(root, &Default::default()).is_err());
     fs::write(
         &path,
         xml.replace(
@@ -57,7 +57,7 @@ fn fresh_table_and_external_strings() -> Result<()> {
             "<bool name=\"available\">true</bool><string name=\"more\">new</string></resources>",
         ),
     )?;
-    let compiled = build(root)?;
+    let compiled = build(root, &Default::default())?;
     let t = apk::res::ResourceTable::parse(&compiled)?;
     assert_eq!(
         t.find(127, apk::res::ResourceType::String, "example")

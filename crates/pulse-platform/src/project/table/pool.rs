@@ -37,7 +37,8 @@ impl Text {
         let len = text.encode_utf16().count();
         if spans
             .iter()
-            .any(|s| s.first > s.last || s.last as usize >= len || s.tag.is_empty())
+            .any(|s| // AAPT can emit an empty span with first == last + 1.
+            s.first as usize>len || s.first > s.last.saturating_add(1) || s.last as usize >= len || s.tag.is_empty())
         {
             return Err("Style span outside UTF-16 text".into());
         }

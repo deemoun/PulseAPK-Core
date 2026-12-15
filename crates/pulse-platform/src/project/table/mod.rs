@@ -167,13 +167,13 @@ pub(super) fn decode(data: &[u8], root: &Path) -> Result<()> {
     fs::write(root.join(FILE), json)?;
     Ok(())
 }
-pub(super) fn build(root: &Path) -> Result<Vec<u8>> {
+pub(super) fn build(root: &Path, linker: &super::link::Linker) -> Result<Vec<u8>> {
     let file = root.join(FILE);
     if fs::metadata(&file)?.len() > 256 * 1024 * 1024 {
         return Err("Resource project too large".into());
     }
     let mut table: Table = serde_json::from_slice(&fs::read(file)?)?;
-    values::apply(root, &mut table)?;
+    values::apply(root, &mut table, linker)?;
     let bytes = write::table(&table)?;
     // Re-read the serialized chunks before allowing publication.
     if read::table(&bytes)? != table {

@@ -14,13 +14,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Result<Vec<_>, _>>()?;
     assert!(!files.is_empty());
     println!("round,fixture,backend,decode_ms,build_ms");
-    for round in 0..=10 {
+    let rounds = env::var("PULSE_BENCH_ROUNDS")
+        .unwrap_or_else(|_| "10".into())
+        .parse::<usize>()?;
+    let resources_only = env::var_os("PULSE_BENCH_RESOURCES").is_some();
+    for round in 0..=rounds {
         for j in 0..files.len() {
             let i = (j + round) % files.len();
             for native in [round % 2 == 0, round % 2 != 0] {
                 let backend = if native { "rust" } else { "apktool" };
                 let settings = Settings {
                     native_apk: native,
+                    decode_sources: !resources_only,
                     apktool_path: jar.display().to_string(),
                     sign_apk: false,
                     ..Settings::default()
