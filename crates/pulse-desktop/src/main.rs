@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod devices;
 mod i18n;
 mod table;
 use iced::widget::{Column, pick_list};
@@ -22,7 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
-        .title("PulseAPK • Rust preview")
+        .title(|app: &App| format!("PulseAPK • {}", app.tr("Preview")))
         .theme(|app: &App| {
             if app.settings.theme_mode == "light_mode" {
                 Theme::Light
@@ -39,6 +40,7 @@ fn main() -> iced::Result {
 #[derive(Clone, Copy, Debug)]
 enum Field {
     Input(Job),
+    DeviceApk,
     Output,
     Java,
     Apktool,
@@ -52,6 +54,7 @@ enum Msg {
     Locale(&'static str),
     Serial(String),
     Screenshot,
+    Device(devices::Event),
     ExtractBeside(bool),
     SignBuild(bool),
     Name(String),
@@ -94,6 +97,7 @@ struct App {
     page: Page,
     closing: bool,
     devices: Vec<String>,
+    device: devices::Devices,
     serial: String,
     report: Option<Arc<Report>>,
     table: table::Table,
@@ -118,12 +122,21 @@ impl App {
         let (settings, status) = profile::root()
             .and_then(|root| profile::load(&root, legacy.as_deref()))
             .unwrap_or_else(|e| (Settings::default(), format!("Settings error: {e}")));
+        let lang = i18n::language(&settings.selected_language);
+        let status = if let Some(path) = status.strip_prefix("Loaded ") {
+            format!("{} • {path}", i18n::label(lang, "Loaded"))
+        } else if status.starts_with("Settings error:") {
+            i18n::error(lang, &status)
+        } else {
+            i18n::label(lang, "Default").into()
+        };
         Self {
             settings,
             status,
             page: Tool(Job::Decode),
             closing: false,
             devices: Vec::new(),
+            device: Default::default(),
             serial: String::new(),
             report: None,
             table: Default::default(),
@@ -175,13 +188,32 @@ impl App {
                 self.closing = true;
                 return self.update(Msg::Cancel);
             }
-            Msg::Tick => self.drain(),
+            Msg::Device(event) => return self.device_event(event),
+            Msg::Tick => {
+                self.drain();
+                if let Some(start) = self.device.recording {
+                    let seconds = start.elapsed().as_secs();
+                    self.status = if seconds >= pulse_platform::device::recording::SECONDS
+                        || self.running.as_ref().is_some_and(|r| r.stop.is_none())
+                    {
+                        self.tr("Saving").into()
+                    } else {
+                        format!(
+                            "● {}  {:02}:{:02} / 03:00  •  {}",
+                            self.tr("Recording"),
+                            seconds / 60,
+                            seconds % 60,
+                            self.serial
+                        )
+                    };
+                }
+            }
             Msg::ConsoleFilter(value) => self.console_filter = value,
             Msg::Copy => return iced::clipboard::write(self.visible_log()),
             Msg::Cancel => {
                 if let Some(stop) = self.running.as_mut().and_then(|r| r.stop.take()) {
                     let _ = stop.send(());
-                    self.status = "Cancelling…".into()
+                    self.status = self.tr("Cancelling").into()
                 }
             }
             Msg::Installed(tool, result) => {
@@ -194,9 +226,9 @@ impl App {
                             Jar::Signer => &mut self.settings.ubersign_path,
                         };
                         *target = path.display().to_string();
-                        "Verified. Save settings to keep this path.".into()
+                        self.tr("Verified").into()
                     }
-                    Err(e) => e,
+                    Err(e) => self.tr_error(&e),
                 }
             }
             Msg::Built(result) => {
@@ -208,22 +240,32 @@ impl App {
                         self.reveal = result.unsigned.parent().map(|p| p.to_owned());
                         match result.signed {
                             Ok(Some(path)) => {
-                                format!("Built {}\nSigned {}", self.unsigned, path.display())
+                                format!(
+                                    "{} • {}\n{} • {}",
+                                    self.tr("Built"),
+                                    self.unsigned,
+                                    self.tr("Signed"),
+                                    path.display()
+                                )
                             }
-                            Ok(None) => format!("Built {}", self.unsigned),
+                            Ok(None) => format!("{} • {}", self.tr("Built"), self.unsigned),
                             Err(e) => format!(
-                                "Unsigned APK saved at {}. Signing failed: {e}",
-                                self.unsigned
+                                "{} • {} • {}",
+                                self.tr("SigningFailed"),
+                                self.unsigned,
+                                self.tr_error(&e)
                             ),
                         }
                     }
-                    Err(e) => e,
+                    Err(e) => self.tr_error(&e),
                 };
                 self.console.push_str(&format!("\n{}\n", self.status));
             }
             Msg::Done(job, result) => {
+                self.device.recording = None;
                 self.drain();
                 if job == Some(Job::Devices) {
+                    self.reset_device();
                     self.devices = if result.is_ok() {
                         pulse_workflows::online_serials(&self.console)
                     } else {
@@ -250,11 +292,11 @@ impl App {
                             Tool(Job::Build) => self.unsigned = value.clone(),
                             _ => (),
                         }
-                        format!("Saved to {value}")
+                        format!("{} • {value}", self.tr("Saved"))
                     }
                     Ok(None) if job.is_none() => String::new(),
-                    Ok(None) => "Complete. See the console for details.".into(),
-                    Err(e) => e,
+                    Ok(None) => self.tr("Complete").into(),
+                    Err(e) => self.tr_error(&e),
                 };
                 self.console.push_str(&format!("\n{}\n", self.status));
             }
@@ -267,7 +309,7 @@ impl App {
                         self.status.clear()
                     }
                     Ok(None) => self.status.clear(),
-                    Err(e) => self.status = e,
+                    Err(e) => self.status = self.tr_error(&e),
                 }
             }
             _ if self.running.is_some() => (),
@@ -278,10 +320,11 @@ impl App {
                 if let Some(dir) = &self.reveal
                     && let Err(e) = pulse_platform::show_folder(dir)
                 {
-                    self.status = e.to_string();
+                    self.status = self.tr_error(&e.to_string());
                 }
             }
             Msg::Page(page) => {
+                self.device.pending = None;
                 self.reveal = None;
                 self.page = page;
                 self.status.clear()
@@ -299,7 +342,11 @@ impl App {
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
                 {
-                    if self.page == Tool(Job::Sign) {
+                    if self.page == Tool(Job::Devices) {
+                        self.device.apk = value;
+                        self.device.package.clear();
+                        self.device.pending = None;
+                    } else if self.page == Tool(Job::Sign) {
                         self.unsigned = value
                     } else {
                         self.page = Tool(Job::Decode);
@@ -341,12 +388,19 @@ impl App {
                     |result| Msg::Done(None, result),
                 );
             }
-            Msg::Serial(value) => self.serial = value,
+            Msg::Serial(value) => {
+                self.reset_device();
+                self.serial = value
+            }
             Msg::Sources(on) => self.settings.decode_sources = on,
             Msg::Resources(on) => self.settings.decode_resources = on,
             Msg::Locale(name) => {
                 if let Some((code, _)) = i18n::LANGUAGES.iter().find(|(_, n)| *n == name) {
-                    self.settings.selected_language = (*code).into()
+                    self.settings.selected_language = (*code).into();
+                    if let Some(report) = &self.report {
+                        self.table.filter(report, self.lang());
+                    }
+                    self.status.clear()
                 }
             }
             Msg::Filter(_) | Msg::Level(_) | Msg::Category(_) | Msg::ResetFilters => {
@@ -357,7 +411,7 @@ impl App {
                         Msg::Category(c) => self.table.category = Some(c),
                         _ => self.table = table::Table::new(report),
                     }
-                    self.table.filter(report)
+                    self.table.filter(report, self.lang())
                 }
             }
             Msg::Offset(start) => self.table.offset = start,
@@ -374,7 +428,7 @@ impl App {
                     log,
                     stop: Some(stop),
                 });
-                self.status = "Reading…".into();
+                self.status = self.tr("Reading").into();
                 return Task::perform(
                     async move {
                         let path = if open {
@@ -413,13 +467,14 @@ impl App {
                 );
             }
             Msg::Export(plain) => {
+                let language = self.lang();
                 self.reveal = None;
                 let Some(report) = self.report.clone() else {
                     return Task::none();
                 };
                 let (_tx, log) = mpsc::channel(1);
                 self.running = Some(Running { log, stop: None });
-                self.status = "Saving…".into();
+                self.status = self.tr("Saving").into();
                 return Task::perform(
                     async move {
                         let ext = if plain { "txt" } else { "json" };
@@ -432,7 +487,12 @@ impl App {
                         let path = file.path().to_owned();
                         tokio::task::spawn_blocking(move || {
                             report
-                                .export(&path, plain)
+                                .export_with(
+                                    &path,
+                                    plain,
+                                    |r| i18n::summary(language, r),
+                                    |f| i18n::finding(language, f),
+                                )
                                 .map(|_| Some(path))
                                 .map_err(|e| e.to_string())
                         })
@@ -443,15 +503,22 @@ impl App {
                 );
             }
 
-            Msg::Devices(on) => self.settings.is_device_tools_enabled = on,
+            Msg::Devices(on) => {
+                self.settings.is_device_tools_enabled = on;
+                if !on {
+                    self.devices.clear();
+                    self.serial.clear();
+                    self.reset_device();
+                }
+            }
             Msg::Light(on) => {
                 self.settings.theme_mode = if on { "light_mode" } else { "dark_mode" }.into()
             }
             Msg::Save => {
                 self.status =
                     match profile::root().and_then(|root| profile::save(&root, &self.settings)) {
-                        Ok(()) => "Preview settings saved.".into(),
-                        Err(e) => e.to_string(),
+                        Ok(()) => self.tr("SettingsSaved").into(),
+                        Err(e) => self.tr_error(&e.to_string()),
                     }
             }
             Msg::Edit(field, value) => match field {
@@ -459,6 +526,11 @@ impl App {
                 Field::Input(Job::Build) => self.project = value,
                 Field::Input(Job::Sign) => self.unsigned = value,
                 Field::Input(_) => (),
+                Field::DeviceApk => {
+                    self.device.apk = value;
+                    self.device.package.clear();
+                    self.device.activity.clear()
+                }
                 Field::Output => self.folder = value,
                 Field::Java => self.settings.java_path = value,
                 Field::Apktool => self.settings.apktool_path = value,
@@ -475,11 +547,8 @@ impl App {
                         let picker = rfd::AsyncFileDialog::new();
                         let handle = match field {
                             Field::Input(Job::Build) | Field::Output => picker.pick_folder().await,
-                            Field::Input(_) => {
-                                picker
-                                    .add_filter("Android package", &["apk"])
-                                    .pick_file()
-                                    .await
+                            Field::Input(_) | Field::DeviceApk => {
+                                picker.add_filter("APK", &["apk"]).pick_file().await
                             }
                             _ => picker.pick_file().await,
                         };
@@ -524,7 +593,7 @@ impl App {
                 });
                 self.console.clear();
                 self.console_filter.clear();
-                self.status = "Running…".into();
+                self.status = self.tr("Running").into();
                 self.reveal = None;
                 if job == Job::Build {
                     return Task::perform(
@@ -567,6 +636,10 @@ impl App {
             _ => "",
         }
     }
+    fn tr_error(&self, error: &str) -> String {
+        i18n::error(self.lang(), error)
+    }
+
     fn lang(&self) -> usize {
         i18n::language(&self.settings.selected_language)
     }
@@ -616,7 +689,7 @@ impl App {
             return body;
         };
         let table = &self.table;
-        body = body.push(text(report.summary()).size(15));
+        body = body.push(text(i18n::summary(self.lang(), report)).size(15));
         if report.findings.is_empty() {
             return body.push(
                 row![
@@ -629,13 +702,39 @@ impl App {
         body = body
             .push(
                 row![
-                    pick_list(table.levels.as_slice(), table.level.as_ref(), Msg::Level)
-                        .placeholder(self.tr("Severity"))
-                        .width(Fill),
                     pick_list(
-                        table.categories.as_slice(),
-                        table.category.as_ref(),
-                        Msg::Category
+                        table
+                            .levels
+                            .iter()
+                            .map(|s| i18n::term(self.lang(), s))
+                            .collect::<Vec<_>>(),
+                        table.level.as_ref().map(|s| i18n::term(self.lang(), s)),
+                        |s| Msg::Level(
+                            table
+                                .levels
+                                .iter()
+                                .find(|k| i18n::term(self.lang(), k) == s)
+                                .cloned()
+                                .unwrap_or(s)
+                        )
+                    )
+                    .placeholder(self.tr("Severity"))
+                    .width(Fill),
+                    pick_list(
+                        table
+                            .categories
+                            .iter()
+                            .map(|s| i18n::term(self.lang(), s))
+                            .collect::<Vec<_>>(),
+                        table.category.as_ref().map(|s| i18n::term(self.lang(), s)),
+                        |s| Msg::Category(
+                            table
+                                .categories
+                                .iter()
+                                .find(|k| i18n::term(self.lang(), k) == s)
+                                .cloned()
+                                .unwrap_or(s)
+                        )
                     )
                     .placeholder(self.tr("Category"))
                     .width(Fill),
@@ -661,7 +760,8 @@ impl App {
         let total = table.rows.len();
         let mut results = column![].spacing(6);
         for &idx in &table.rows[start..end] {
-            results = results.push(text(report.findings[idx].label()).size(14));
+            results =
+                results.push(text(i18n::finding(self.lang(), &report.findings[idx])).size(14));
         }
         body.push(
             row![
@@ -696,7 +796,7 @@ impl App {
         let idle = self.running.is_none();
         let mut nav = column![
             text("PulseAPK").size(27),
-            text("RUST PREVIEW").size(11).font(Font::MONOSPACE),
+            text(self.tr("Preview")).size(11).font(Font::MONOSPACE),
             space().height(22)
         ]
         .spacing(8);
@@ -760,7 +860,7 @@ impl App {
                     )
                     .push(self.field("Java", Field::Java, &s.java_path))
                     .push(self.field("Apktool", Field::Apktool, &s.apktool_path))
-                    .push(self.field("APK Signer", Field::Signer, &s.ubersign_path))
+                    .push(self.field("Uber APK Signer", Field::Signer, &s.ubersign_path))
                     .push(self.field("ADB", Field::Adb, &s.adb_path))
                     .push(
                         row![
@@ -790,45 +890,7 @@ impl App {
                         .spacing(10),
                     );
             }
-            Tool(Job::Devices | Job::DeviceInfo) => {
-                body = body
-                    .push(
-                        button(self.tr("DeviceToolsRefreshDevices"))
-                            .on_press_maybe(idle.then_some(Msg::Start(Job::Devices))),
-                    )
-                    .push(
-                        row![
-                            pick_list(
-                                self.devices.as_slice(),
-                                (!self.serial.is_empty()).then_some(&self.serial),
-                                Msg::Serial
-                            )
-                            .placeholder(self.tr("Serial"))
-                            .width(Fill)
-                            .padding(8),
-                            button(self.tr("Info")).on_press_maybe(
-                                (idle && !self.serial.trim().is_empty())
-                                    .then_some(Msg::Start(Job::DeviceInfo))
-                            ),
-                            button(self.tr("DeviceToolsScreenshot"))
-                                .style(button::secondary)
-                                .on_press_maybe(
-                                    (idle && !self.serial.is_empty()).then_some(Msg::Screenshot)
-                                )
-                        ]
-                        .spacing(12),
-                    )
-                    .push(text(
-                        [
-                            "DeviceToolsPresetModel",
-                            "DeviceToolsPresetAndroidRelease",
-                            "DeviceToolsPresetSdk",
-                            "DeviceToolsPresetCpuAbi",
-                        ]
-                        .map(|key| self.tr(key))
-                        .join(" · "),
-                    ));
-            }
+            Tool(Job::Devices | Job::DeviceInfo) => body = body.push(self.devices_view()),
             Tool(job) => {
                 body = body.push(self.field(
                     if job == Job::Build {
@@ -899,9 +961,13 @@ impl App {
         let mut content = column![scrollable(body).height(Fill)].spacing(12);
         if self.running.as_ref().is_some_and(|j| j.stop.is_some()) {
             content = content.push(
-                button(self.tr("Cancel"))
-                    .style(button::danger)
-                    .on_press(Msg::Cancel),
+                button(self.tr(if self.device.recording.is_some() {
+                    "StopRecord"
+                } else {
+                    "Cancel"
+                }))
+                .style(button::danger)
+                .on_press(Msg::Cancel),
             )
         }
         if !self.status.is_empty() {

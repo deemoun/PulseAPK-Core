@@ -35,7 +35,7 @@ listed in [.github/workflows/rust-preview.yml](.github/workflows/rust-preview.ym
    directly to the computer. Offline and unauthorized devices stay in the
    console. Copy copies the filtered console tail, which can contain local
    paths and device identifiers.
-5. Drop an APK on Decompile or Sign APK, or drop a project directory on
+5. Drop an APK on Decompile, Device Tools or Sign APK, or drop a project directory on
    Build APK or APK Analyser. Decode Resources and Decode Sources default
    to enabled. Keep resources enabled for resource review.
 
@@ -43,8 +43,45 @@ The preview reads its own settings first, then per-user PulseAPK settings,
 then settings beside the executable. Preview writes go under
 `PulseAPK/rust-preview` inside the user's local data directory. Original
 settings are left in place. Settings offers all nine languages from the existing
-resource catalogs. The Rust build embeds the catalogs directly. Some status
-messages, errors, report text and upstream tool output remain in English.
+resource catalogs. The Rust build embeds the catalogs directly.
+
+## Device Tools
+
+Use a test device you own or are authorized to manage. Enable Device Tools in
+Settings, choose **Refresh devices** and verify the serial before each action.
+
+- Choose an APK or drop it into Device Tools. **Detect package** reads the
+  local manifest using Android SDK build-tools (`aapt2` on PATH or under the
+  configured SDK). It does not require installation. **Install APK** asks
+  for confirmation and uses a normal install without automatic permission grants.
+- **All apps** and **Third-party apps** populate the package selector. Type
+  part of the name to filter, then pick an app. Alternatively, enter the
+  complete package name directly. Launch the app, open its Android settings,
+  or view its path. Launch activity accepts a class such as `.MainActivity`.
+- Force stop, clear data, uninstall and restart require a separate confirmation
+  showing the target device. Clearing data and uninstalling can permanently
+  remove local app data. Cancelling an ADB operation cannot reverse work the
+  device already performed.
+- **Record screen** asks for a new MP4 filename. Recording starts after
+  choosing the destination. **Stop and save** requests finalization early.
+  The recording is video only, limited to 180 seconds and subject to Android
+  screen capture restrictions. Closing the preview requests a stop and waits
+  for the transfer. Keep the device connected. A temporary device copy is
+  removed after transfer. If disconnected, check the console for cleanup
+  warnings. Existing local files are never replaced.
+
+## Languages and reports
+
+Select a language in Settings to switch immediately. Save to retain it on
+restart. English, Russian, Ukrainian, Spanish, Simplified Chinese, German,
+French, Brazilian Portuguese and Arabic cover the desktop controls, device
+actions, prompts, common status messages and built-in report labels.
+Arabic uses a right-hand sidebar. TXT reports follow the selected language.
+JSON retains the existing schema and machine-readable identifiers. External
+tool output, technical diagnostics, imported free text, names and license
+text retain their original language. Native dialogs follow the host system.
+The build checks `crates/pulse-desktop/desktop.txt` for duplicate keys and
+missing language values.
 
 ## APK Analyser
 
@@ -106,8 +143,8 @@ termination and cleanup on all target platforms still need testing.
 | --- | --- |
 | Build and decode | Existing outputs require a new name. The legacy manifest and AAPT2 switches are absent from the pinned Apktool 3.0.2 help. |
 | Analyser and patching | Project structure checks and report review only. No Smali security rules, binary patching or runtime injection. |
-| Device Tools | Device selection, basic information and screenshots are available. App management, recording and command consoles are absent. |
-| Desktop | Some English messages remain. Accessibility and full right-to-left behavior need further verification. |
+| Device Tools | Live device behavior still needs hardware testing. No arbitrary shell, ADB root, remount, APK extraction, live logs or foreground activity inspection. |
+| Desktop | Technical diagnostics can be in English. Accessibility, translation quality and full right-to-left behavior need further verification. |
 | Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |
 
 The .NET app remains the stable release.

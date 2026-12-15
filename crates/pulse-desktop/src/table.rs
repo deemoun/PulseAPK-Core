@@ -27,7 +27,7 @@ impl Table {
             ..Default::default()
         }
     }
-    pub fn filter(&mut self, report: &Report) {
+    pub fn filter(&mut self, report: &Report, language: usize) {
         self.offset = 0;
         self.rows.clear();
         let query = self.query.to_lowercase();
@@ -37,7 +37,11 @@ impl Table {
             {
                 continue;
             }
-            if query.is_empty() || f.label().to_lowercase().contains(&query) {
+            if query.is_empty()
+                || super::i18n::finding(language, f)
+                    .to_lowercase()
+                    .contains(&query)
+            {
                 self.rows.push(idx)
             }
         }
@@ -58,10 +62,10 @@ fn filters_combine_and_reset_the_page() {
     table.query = "EXAMPLE".into();
     table.category = Some("demo".into());
     table.level = Some("info".into());
-    table.filter(&report);
+    table.filter(&report, 0);
     assert_eq!(table.rows, vec![1]);
     assert_eq!(table.offset, 0);
     table.query = "other".into();
-    table.filter(&report);
+    table.filter(&report, 0);
     assert!(table.rows.is_empty());
 }

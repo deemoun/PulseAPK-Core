@@ -275,3 +275,123 @@ fn embedded_catalogs() {
     }
     assert_eq!(language("ar"), 8);
 }
+
+pub fn error(index: usize, e: &str) -> String {
+    let key = match e {
+        "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
+        | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"
+        | "NewVideo" => return lookup(LANGUAGES[index].0, e).unwrap_or(e).into(),
+        "Choose an existing APK file." | "Select an APK file." => "InvalidApk",
+        "Choose a valid APK filename without a directory." => "BadName",
+        "Choose an existing output folder."
+        | "Choose an output folder outside the project."
+        | "Choose a destination." => "OutputError",
+        "Select an online device." | "Enter a device serial from the device list." => "NoDevice",
+        _ if e.contains("already exists") => "Conflict",
+        _ if e.contains("Choose a new PNG") => "NewPng",
+        _ if e.contains("screenshot") || e.contains("Screenshot") => "InvalidImage",
+        _ if e.contains("size limit") => "SizeLimit",
+        _ if e.contains("SHA-256") || e.contains("download size") => "DownloadError",
+        _ if e.contains("Could not start") || e.contains("Check tool paths") => "ToolError",
+        _ if e.contains("project") || e.contains("apktool.yml") || e.contains("res/values") => {
+            "ProjectError"
+        }
+        _ if e.ends_with("Cancelled") => "Cancelled",
+        _ => return format!("{} • {e}", label(index, "Failed")),
+    };
+    label(index, key).into()
+}
+
+pub fn summary(i: usize, r: &pulse_workflows::reports::Report) -> String {
+    let tr = |key| label(i, key);
+    let kind = match r.status.as_str() {
+        "Project structure" => tr("Structure").into(),
+        "Partial project structure" => format!("{} · {}", tr("Structure"), tr("Partial")),
+        "Resource review" => tr("Resources").into(),
+        "Partial resource review" => format!("{} · {}", tr("Resources"), tr("Partial")),
+        other => other.to_owned(),
+    };
+    let c = &r.coverage;
+    let mut text = format!(
+        "{} • {kind} • {} {}\n",
+        r.project,
+        tr("Findings"),
+        r.findings.len()
+    );
+    text.push_str(
+        &[
+            ("Scanned", c.scanned),
+            ("Excluded", c.excluded),
+            ("Unreadable", c.unreadable),
+            ("Inaccessible", c.inaccessible_directories),
+            ("Timeouts", c.timed_out_patterns),
+            ("Warnings", c.rule_warnings),
+        ]
+        .iter()
+        .map(|(key, n)| format!("{} {n}", tr(key)))
+        .collect::<Vec<_>>()
+        .join(" · "),
+    );
+    if let Some(info) = &r.details {
+        text.push_str(&format!(
+            "\nSmali {} · {} {} · {} {}",
+            info.source_files,
+            tr("Classes"),
+            info.classes,
+            tr("Methods"),
+            info.methods
+        ));
+        if !info.package.is_empty() {
+            text.push_str(&format!(
+                "\n{} {} · minSdk {} · targetSdk {}",
+                info.package, info.version, info.min_sdk, info.target_sdk
+            ));
+        }
+    }
+    text
+}
+
+pub fn term(i: usize, s: &str) -> String {
+    match s {
+        "structure" => label(i, "Structure").into(),
+        "error" | "warning" | "info" | "duplicate_string" | "translation_fallback" => {
+            lookup(LANGUAGES[i].0, s).unwrap_or(s).into()
+        }
+        _ => s.to_owned(),
+    }
+}
+
+pub fn finding(i: usize, f: &pulse_workflows::reports::Finding) -> String {
+    let desc = match f.description.as_str() {
+        "No decoded manifest found" => label(i, "ManifestMissing").into(),
+        "Manifest unreadable"
+        | "Expected a decoded XML manifest"
+        | "Missing manifest root or package name" => label(i, "ManifestBad").into(),
+        "Nested method declaration" => label(i, "Nested").into(),
+        "Unexpected method terminator" => label(i, "Terminator").into(),
+        "Unclosed method declaration" => label(i, "Unclosed").into(),
+        "Expected one class declaration" => label(i, "ClassCount").into(),
+        "Invalid or unsupported resource XML" => label(i, "InvalidXml").into(),
+        other
+            if f.category == "translation_fallback"
+                && other.contains(" missing in this configuration, including ") =>
+        {
+            let (count, key) = other
+                .split_once(" missing in this configuration, including ")
+                .unwrap();
+            format!("{} · {key}", count.split_whitespace().next().unwrap_or(""))
+        }
+        other => other.to_owned(),
+    };
+    let line = if f.line > 0 {
+        format!(":{}", f.line)
+    } else {
+        String::new()
+    };
+    format!(
+        "[{}] {}{line} • {} • {desc}",
+        term(i, &f.severity),
+        f.path,
+        term(i, &f.category)
+    )
+}

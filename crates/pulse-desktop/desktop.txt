@@ -1,0 +1,80 @@
+# key|en-US|ru-RU|uk-UA|es-ES|zh-CN|de-DE|fr-FR|pt-BR|ar-SA
+Preview|Rust preview|Предварительная версия Rust|Попередня версія Rust|Vista previa de Rust|Rust 预览版|Rust-Vorschau|Aperçu Rust|Prévia Rust|معاينة Rust
+DeviceToolsScreenshot|Screenshot|Снимок экрана|Знімок екрана|Captura|截图|Bildschirmfoto|Capture|Captura|لقطة شاشة
+DeviceToolsClear|Reset|Сбросить|Скинути|Restablecer|重置|Zurücksetzen|Réinitialiser|Redefinir|إعادة ضبط
+Record|Record screen|Запись экрана|Запис екрана|Grabar pantalla|录制屏幕|Bildschirm aufnehmen|Filmer l’écran|Gravar tela|تسجيل الشاشة
+StopRecord|Stop and save|Остановить и сохранить|Зупинити та зберегти|Detener y guardar|停止并保存|Stoppen und speichern|Arrêter et enregistrer|Parar e salvar|إيقاف وحفظ
+Recording|Recording|Идёт запись|Триває запис|Grabando|正在录制|Aufnahme läuft|Enregistrement en cours|Gravando|جارٍ التسجيل
+Detect|Detect package|Определить пакет|Визначити пакет|Detectar paquete|检测包名|Paket erkennen|Détecter le paquet|Detectar pacote|تحديد الحزمة
+InstallApp|Install APK|Установить APK|Встановити APK|Instalar APK|安装 APK|APK installieren|Installer l’APK|Instalar APK|تثبيت APK
+Package|Choose an app|Выберите приложение|Виберіть застосунок|Elegir aplicación|选择应用|App auswählen|Choisir une application|Escolher aplicativo|اختيار تطبيق
+AllApps|All apps|Все приложения|Усі застосунки|Todas las apps|所有应用|Alle Apps|Toutes les applis|Todos os apps|كل التطبيقات
+UserApps|Third-party apps|Сторонние приложения|Сторонні застосунки|Apps de terceros|第三方应用|Drittanbieter-Apps|Applis tierces|Apps de terceiros|تطبيقات خارجية
+Launch|Launch|Запустить|Запустити|Iniciar|启动|Starten|Lancer|Iniciar|تشغيل
+StartActivity|Launch activity|Запустить Activity|Запустити Activity|Iniciar actividad|启动活动|Aktivität starten|Lancer l’activité|Iniciar atividade|تشغيل النشاط
+AppSettings|App settings|Настройки приложения|Налаштування застосунку|Ajustes de la app|应用设置|App-Einstellungen|Réglages de l’appli|Configurações do app|إعدادات التطبيق
+ForceStop|Force stop|Остановить|Зупинити|Forzar cierre|强行停止|Stopp erzwingen|Forcer l’arrêt|Forçar parada|فرض الإيقاف
+ClearData|Clear data|Очистить данные|Очистити дані|Borrar datos|清除数据|Daten löschen|Effacer les données|Limpar dados|مسح البيانات
+Uninstall|Uninstall|Удалить|Видалити|Desinstalar|卸载|Deinstallieren|Désinstaller|Desinstalar|إلغاء التثبيت
+Reboot|Restart device|Перезагрузить|Перезавантажити|Reiniciar|重启设备|Neu starten|Redémarrer|Reiniciar|إعادة التشغيل
+AppPath|App path|Путь к APK|Шлях до APK|Ruta de la app|应用路径|App-Pfad|Chemin de l’appli|Caminho do app|مسار التطبيق
+Confirm|Confirm|Подтвердить|Підтвердити|Confirmar|确认|Bestätigen|Confirmer|Confirmar|تأكيد
+EraseWarning|This permanently deletes this app’s local data. Continue?|Локальные данные приложения будут удалены навсегда. Продолжить?|Локальні дані застосунку буде видалено назавжди. Продовжити?|Los datos locales de la app se eliminarán de forma permanente. ¿Continuar?|将永久删除此应用的本地数据。是否继续？|Lokale App-Daten werden dauerhaft gelöscht. Fortfahren?|Les données locales de l’appli seront définitivement supprimées. Continuer ?|Os dados locais do app serão excluídos permanentemente. Continuar?|سيتم حذف بيانات التطبيق المحلية نهائيًا. هل تريد المتابعة؟
+InstallWarning|Install this APK on the selected device only if you trust its source.|Установите APK на выбранное устройство, только если доверяете источнику.|Встановлюйте APK на вибраний пристрій, лише якщо довіряєте джерелу.|Instala este APK solo si confías en su origen.|仅在信任来源时才将此 APK 安装到所选设备。|Installiere die APK nur aus einer vertrauenswürdigen Quelle.|N’installez cet APK que si sa source est fiable.|Instale o APK apenas se confiar na origem.|ثبّت ملف APK على الجهاز المحدد فقط إذا كنت تثق بمصدره.
+ConfirmWarning|Unsaved work on the selected device may be lost. Continue?|Несохранённые данные могут быть потеряны. Продолжить?|Незбережені дані може бути втрачено. Продовжити?|Podrías perder cambios sin guardar. ¿Continuar?|可能会丢失未保存的内容。是否继续？|Ungespeicherte Änderungen können verloren gehen. Fortfahren?|Les modifications non enregistrées risquent d’être perdues. Continuer ?|As alterações não salvas podem ser perdidas. Continuar?|قد تفقد تغييرات غير محفوظة. هل تريد المتابعة؟
+NoDevice|Select an online device.|Выберите подключённое устройство.|Виберіть підключений пристрій.|Elige un dispositivo conectado.|请选择在线设备。|Verbundenes Gerät auswählen.|Sélectionnez un appareil connecté.|Escolha um dispositivo conectado.|اختر جهازًا متصلًا.
+InvalidPackage|Enter a valid package name.|Введите корректное имя пакета.|Введіть правильну назву пакета.|Introduce un nombre de paquete válido.|请输入有效的包名。|Gültigen Paketnamen eingeben.|Saisissez un nom de paquet valide.|Digite um nome de pacote válido.|أدخل اسم حزمة صالحًا.
+InvalidActivity|Enter an activity class name.|Укажите класс Activity.|Укажіть клас Activity.|Introduce una clase de actividad.|输入活动类名。|Aktivitätsklasse eingeben.|Indiquez la classe de l’activité.|Digite a classe da atividade.|أدخل اسم فئة النشاط.
+InvalidApk|Choose an existing APK file.|Выберите существующий APK.|Виберіть наявний APK.|Elige un APK existente.|请选择现有的 APK 文件。|Vorhandene APK auswählen.|Choisissez un APK existant.|Escolha um APK existente.|اختر ملف APK موجودًا.
+DetectFailed|Check the APK and Android SDK build-tools (aapt2).|Проверьте APK и Android SDK (aapt2).|Перевірте APK і Android SDK (aapt2).|Comprueba el APK y Android SDK (aapt2).|请检查 APK 和 Android SDK (aapt2)。|APK und Android SDK (aapt2) prüfen.|Vérifiez l’APK et le SDK Android (aapt2).|Verifique o APK e o Android SDK (aapt2).|تحقق من APK وأدوات Android SDK ‏(aapt2).
+Timeout|Operation timed out.|Время ожидания истекло.|Час очікування вичерпано.|Tiempo agotado.|操作超时。|Zeitlimit überschritten.|Délai dépassé.|Tempo esgotado.|انتهت المهلة.
+DeviceFailed|Device action failed. Check the console.|Ошибка устройства. Проверьте консоль.|Помилка пристрою. Перевірте консоль.|Error del dispositivo. Consulta la consola.|设备操作失败。请查看控制台。|Gerätefehler. Konsole prüfen.|Échec de l’opération. Consultez la console.|Falha no dispositivo. Veja o console.|فشلت العملية. راجع وحدة التحكم.
+RecordingFailed|Recording failed. Check the device and storage.|Сбой записи. Проверьте устройство и место на диске.|Помилка запису. Перевірте пристрій і вільне місце.|Error de grabación. Revisa el dispositivo y el espacio.|录制失败。请检查设备和存储空间。|Aufnahme fehlgeschlagen. Gerät und Speicher prüfen.|Échec de l’enregistrement. Vérifiez l’appareil et l’espace disponible.|Falha na gravação. Confira o dispositivo e o espaço.|فشل التسجيل. تحقق من الجهاز ومساحة التخزين.
+InvalidVideo|Incomplete MP4. No file saved.|Неполный MP4. Файл не сохранён.|Неповний MP4. Файл не збережено.|MP4 incompleto. No se guardó.|MP4 不完整，未保存。|MP4 unvollständig. Keine Datei gespeichert.|MP4 incomplet. Aucun fichier enregistré.|MP4 incompleto. Não foi salvo.|ملف MP4 غير مكتمل ولم يُحفظ.
+NewVideo|Choose a new MP4 filename.|Укажите новое имя MP4.|Укажіть нову назву MP4.|Elige un nombre nuevo para el MP4.|请选择新的 MP4 文件名。|Neuen MP4-Dateinamen wählen.|Choisissez un nouveau nom de fichier MP4.|Escolha um novo nome de arquivo MP4.|اختر اسمًا جديدًا لملف MP4.
+Complete|Complete|Готово|Готово|Completado|完成|Abgeschlossen|Terminé|Concluído|اكتمل
+Running|Running…|Выполнение…|Виконання…|En curso…|运行中…|Wird ausgeführt…|En cours…|Em execução…|جارٍ التنفيذ…
+Reading|Reading…|Чтение…|Читання…|Leyendo…|读取中…|Lesen…|Lecture…|Lendo…|جارٍ القراءة…
+Saving|Saving…|Сохранение…|Збереження…|Guardando…|保存中…|Speichern…|Enregistrement…|Salvando…|جارٍ الحفظ…
+Cancelling|Cancelling…|Отмена…|Скасування…|Cancelando…|正在取消…|Abbruch…|Annulation…|Cancelando…|جارٍ الإلغاء…
+Cancelled|Cancelled|Отменено|Скасовано|Cancelado|已取消|Abgebrochen|Annulé|Cancelado|أُلغي
+Saved|Saved|Сохранено|Збережено|Guardado|已保存|Gespeichert|Enregistré|Salvo|تم الحفظ
+SettingsSaved|Settings saved.|Настройки сохранены.|Налаштування збережено.|Ajustes guardados.|设置已保存。|Einstellungen gespeichert.|Paramètres enregistrés.|Configurações salvas.|تم حفظ الإعدادات.
+Loaded|Settings loaded|Настройки загружены|Налаштування завантажено|Ajustes cargados|已加载设置|Einstellungen geladen|Paramètres chargés|Configurações carregadas|تم تحميل الإعدادات
+Default|Default settings|Настройки по умолчанию|Типові налаштування|Ajustes predeterminados|默认设置|Standardeinstellungen|Paramètres par défaut|Configurações padrão|الإعدادات الافتراضية
+Verified|Verified. Save settings to keep this path.|Проверено. Сохраните настройки для этого пути.|Перевірено. Збережіть налаштування для цього шляху.|Verificado. Guarda los ajustes para conservar la ruta.|验证成功。请保存设置以保留此路径。|Geprüft. Einstellungen speichern, um den Pfad zu behalten.|Vérifié. Enregistrez les paramètres pour conserver le chemin.|Verificado. Salve as configurações para manter o caminho.|تم التحقق. احفظ الإعدادات للاحتفاظ بالمسار.
+Built|Built|Собрано|Зібрано|Compilado|已构建|Erstellt|Compilé|Compilado|تم البناء
+Signed|Signed|Подписано|Підписано|Firmado|已签名|Signiert|Signé|Assinado|تم التوقيع
+SigningFailed|Signing failed. Unsigned APK saved|Подписать не удалось. Неподписанный APK сохранён|Не вдалося підписати. Непідписаний APK збережено|Error al firmar. APK sin firmar guardado|签名失败。未签名的 APK 已保存|Signieren fehlgeschlagen. Unsignierte APK gespeichert|Échec de la signature. APK non signé enregistré|Falha ao assinar. APK sem assinatura salvo|فشل التوقيع. تم حفظ ملف APK غير الموقع
+Failed|Operation failed|Ошибка операции|Помилка операції|Error de operación|操作失败|Vorgang fehlgeschlagen|Échec de l’opération|Falha na operação|فشلت العملية
+OutputError|Choose an existing output folder outside the project.|Выберите существующую папку вне проекта.|Виберіть наявну папку поза проєктом.|Elige una carpeta existente fuera del proyecto.|请选择项目外的现有文件夹。|Vorhandenen Ordner außerhalb des Projekts wählen.|Choisissez un dossier existant hors du projet.|Escolha uma pasta existente fora do projeto.|اختر مجلدًا موجودًا خارج المشروع.
+ProjectError|Choose a decoded project folder.|Выберите папку разобранного проекта.|Виберіть папку декодованого проєкту.|Elige una carpeta de proyecto decodificado.|请选择已解码的项目文件夹。|Dekodierten Projektordner auswählen.|Choisissez un projet décodé.|Escolha uma pasta de projeto decodificado.|اختر مجلد مشروع مفكوكًا.
+Conflict|File exists. Choose a new filename.|Файл существует. Укажите другое имя.|Файл існує. Виберіть іншу назву.|El archivo existe. Elige otro nombre.|文件已存在。请更改文件名。|Datei vorhanden. Anderen Namen wählen.|Fichier existant. Choisissez un autre nom.|O arquivo existe. Escolha outro nome.|الملف موجود. اختر اسمًا آخر.
+BadName|Enter a valid APK filename.|Укажите допустимое имя APK.|Укажіть правильну назву APK.|Introduce un nombre de APK válido.|请输入有效的 APK 文件名。|Gültigen APK-Dateinamen eingeben.|Entrez un nom de fichier APK valide.|Digite um nome de APK válido.|أدخل اسم ملف APK صالحًا.
+ToolError|Check tool paths in Settings.|Проверьте пути в настройках.|Перевірте шляхи в налаштуваннях.|Revisa las rutas en Ajustes.|请在设置中检查工具路径。|Werkzeugpfade in den Einstellungen prüfen.|Vérifiez les chemins dans les paramètres.|Confira os caminhos nas configurações.|تحقق من مسارات الأدوات في الإعدادات.
+Findings|Findings|Результаты|Результати|Resultados|结果|Ergebnisse|Résultats|Resultados|النتائج
+Scanned|Scanned|Проверено|Перевірено|Analizados|已扫描|Geprüft|Analysés|Analisados|تم الفحص
+Excluded|Excluded|Исключено|Виключено|Excluidos|已排除|Ausgeschlossen|Exclus|Excluídos|مستبعد
+Unreadable|Unreadable|Не прочитано|Не прочитано|Ilegibles|无法读取|Unlesbar|Illisibles|Ilegíveis|تعذرت القراءة
+Inaccessible|Inaccessible folders|Недоступные папки|Недоступні папки|Carpetas inaccesibles|无法访问的目录|Unzugängliche Ordner|Dossiers inaccessibles|Pastas inacessíveis|مجلدات يتعذر الوصول إليها
+Timeouts|Timeouts|Тайм-ауты|Тайм-аути|Tiempos agotados|超时|Zeitüberschreitungen|Délais dépassés|Tempos esgotados|انتهاء المهلة
+Warnings|Rule warnings|Предупреждения правил|Попередження правил|Avisos de reglas|规则警告|Regelwarnungen|Alertes de règles|Avisos de regras|تحذيرات القواعد
+Classes|Classes|Классы|Класи|Clases|类|Klassen|Classes|Classes|الفئات
+Methods|Methods|Методы|Методи|Métodos|方法|Methoden|Méthodes|Métodos|الطرق
+Partial|Partial|Частично|Частково|Parcial|部分|Teilweise|Partiel|Parcial|جزئي
+warning|Warning|Предупреждение|Попередження|Advertencia|警告|Warnung|Avertissement|Aviso|تحذير
+error|Error|Ошибка|Помилка|Error|错误|Fehler|Erreur|Erro|خطأ
+info|Information|Информация|Інформація|Información|信息|Information|Information|Informação|معلومات
+duplicate_string|Duplicate string|Повтор строки|Повтор рядка|Cadena duplicada|重复字符串|Doppelte Zeichenfolge|Chaîne en double|Texto duplicado|نص مكرر
+translation_fallback|Missing translations|Нет перевода|Немає перекладу|Traducciones ausentes|缺失翻译|Fehlende Übersetzungen|Traductions manquantes|Traduções ausentes|ترجمات مفقودة
+ManifestMissing|No decoded manifest found|Нет декодированного манифеста|Немає декодованого маніфесту|No se encontró un manifiesto decodificado|找不到已解码的清单|Kein dekodiertes Manifest gefunden|Manifeste décodé introuvable|Manifesto decodificado não encontrado|لم يتم العثور على بيان مفكوك
+ManifestBad|Invalid or unreadable manifest|Манифест повреждён или недоступен|Маніфест пошкоджений або недоступний|Manifiesto no válido o ilegible|清单无效或无法读取|Manifest ungültig oder unlesbar|Manifeste invalide ou illisible|Manifesto inválido ou ilegível|بيان غير صالح أو غير قابل للقراءة
+Nested|Nested method declaration|Вложенное объявление метода|Вкладене оголошення методу|Declaración de método anidada|嵌套方法声明|Verschachtelte Methodendeklaration|Déclaration de méthode imbriquée|Declaração de método aninhada|تعريف طريقة متداخل
+Terminator|Unexpected method terminator|Неожиданный конец метода|Неочікуваний кінець методу|Final de método inesperado|意外的方法结束标记|Unerwartetes Methodenende|Fin de méthode inattendue|Fim de método inesperado|نهاية طريقة غير متوقعة
+Unclosed|Unclosed method declaration|Незакрытый метод|Незакритий метод|Método sin cerrar|方法声明未结束|Nicht abgeschlossene Methode|Méthode non terminée|Método não fechado|تعريف طريقة غير مغلق
+ClassCount|Expected one class declaration|Ожидается одно объявление класса|Очікується одне оголошення класу|Se esperaba una declaración de clase|应包含一个类声明|Eine Klassendeklaration erwartet|Une seule déclaration de classe attendue|Esperava-se uma declaração de classe|يجب تعريف فئة واحدة
+InvalidXml|Invalid or unsupported resource XML|Некорректный XML ресурсов|Неправильний XML ресурсів|XML de recursos no válido|资源 XML 无效|Ungültiges Ressourcen-XML|XML de ressources invalide|XML de recursos inválido|ملف XML للموارد غير صالح
+NewPng|Choose a new PNG file.|Выберите новый файл PNG.|Виберіть новий файл PNG.|Elige un PNG nuevo.|请选择新 PNG 文件。|Neue PNG-Datei wählen.|Choisissez un nouveau PNG.|Escolha um novo PNG.|اختر ملف PNG جديدًا.
+SizeLimit|File exceeds the size limit.|Файл слишком большой.|Файл завеликий.|El archivo supera el límite.|文件过大。|Datei zu groß.|Fichier trop volumineux.|Arquivo muito grande.|الملف يتجاوز حد الحجم.
+InvalidImage|Screenshot failed or image incomplete.|Сбой снимка экрана или неполное изображение.|Не вдалося створити знімок екрана.|Error de captura o imagen incompleta.|截图失败或图像不完整。|Bildschirmfoto fehlgeschlagen oder unvollständig.|Échec de capture ou image incomplète.|Falha na captura ou imagem incompleta.|فشل التقاط الشاشة أو الصورة غير مكتملة.
+DownloadError|Could not verify download.|Не удалось проверить загрузку.|Не вдалося перевірити завантаження.|No se pudo verificar la descarga.|无法验证下载。|Download konnte nicht geprüft werden.|Impossible de vérifier le téléchargement.|Não foi possível verificar o download.|تعذر التحقق من التنزيل.

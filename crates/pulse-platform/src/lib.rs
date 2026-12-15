@@ -198,4 +198,5 @@ pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
     });
     Ok(())
 }
+pub mod device;
 pub mod screenshot;

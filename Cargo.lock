@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-core"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-desktop"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 dependencies = [
  "iced",
  "pulse-core",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-platform"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 dependencies = [
  "dirs",
  "nix",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-workflows"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 dependencies = [
  "pulse-core",
  "pulse-platform",

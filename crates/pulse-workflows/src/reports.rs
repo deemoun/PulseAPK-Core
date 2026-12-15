@@ -112,14 +112,24 @@ impl Report {
     }
 
     pub fn export(&self, path: &Path, plain: bool) -> io::Result<()> {
+        self.export_with(path, plain, Self::summary, Finding::label)
+    }
+
+    pub fn export_with(
+        &self,
+        path: &Path,
+        plain: bool,
+        summary: impl FnOnce(&Self) -> String,
+        line: impl Fn(&Finding) -> String,
+    ) -> io::Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(
             path.parent()
                 .ok_or_else(|| io::Error::other("Choose a destination."))?,
         )?;
         if plain {
-            writeln!(tmp, "{}", self.summary())?;
+            writeln!(tmp, "{}", summary(self))?;
             for f in &self.findings {
-                writeln!(tmp, "{}", f.label())?;
+                writeln!(tmp, "{}", line(f))?;
             }
         } else {
             serde_json::to_writer_pretty(&mut tmp, self)?

@@ -39,6 +39,11 @@ def main():
         subprocess.run([aapt, "link", "-I", android, "--manifest", manifest,
                         "-o", apk, archive], check=True)
         subprocess.run(
+            ["cargo", "test", "--locked", "-p", "pulse-platform", "fixture_package", "--", "--ignored"],
+            cwd=ROOT, check=True,
+            env=dict(os.environ, PULSE_TEST_APK=str(apk))
+        )
+        subprocess.run(
             ["cargo", "test", "--locked", "-p", "pulse-workflows", "--test",
              "roundtrip", "--", "--ignored", "--exact", "roundtrip"],
             cwd=ROOT, check=True,
