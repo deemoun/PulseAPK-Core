@@ -1,0 +1,14 @@
+[package]
+name = "pulse-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulse-core.workspace = true
+pulse-workflows.workspace = true
+pulse-platform.workspace = true
+tokio.workspace = true
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping"] }
+rfd = "0.15"

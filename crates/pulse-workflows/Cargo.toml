@@ -1,0 +1,12 @@
+[package]
+name = "pulse-workflows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulse-core.workspace = true
+pulse-platform.workspace = true
+tokio.workspace = true
+tempfile.workspace = true

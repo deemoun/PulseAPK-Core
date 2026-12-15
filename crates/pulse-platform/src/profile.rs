@@ -1,0 +1,110 @@
+use pulse_core::Settings;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub fn root() -> io::Result<PathBuf> {
+    dirs::data_local_dir()
+        .map(|p| p.join("PulseAPK"))
+        .ok_or_else(|| io::Error::other("No user data directory available"))
+}
+
+pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)> {
+    let preview = root.join("rust-preview/settings.json");
+    let stable = root.join("settings.json");
+    let mut prefs = Settings::default();
+    let mut source = "Using default settings.".to_owned();
+    for file in [Some(preview.as_path()), Some(stable.as_path()), legacy]
+        .into_iter()
+        .flatten()
+    {
+        if !file.try_exists()? {
+            continue;
+        }
+        let bytes = fs::read(file)?;
+        prefs = serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes))
+            .map_err(|e| io::Error::other(format!("{}: {e}", file.display())))?;
+        source = format!("Loaded {}", file.display());
+        break;
+    }
+    for (value, name) in [
+        (&mut prefs.apktool_path, "apktool.jar"),
+        (&mut prefs.ubersign_path, "ubersigner.jar"),
+    ] {
+        let jar = root.join("tools").join(name);
+        if (value.is_empty() || value == name) && jar.is_file() {
+            *value = jar.display().to_string()
+        }
+    }
+    if prefs.adb_path.is_empty() {
+        let sdk = std::env::var_os("ANDROID_HOME")
+            .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
+            .map(PathBuf::from)
+            .or_else(|| {
+                if cfg!(windows) {
+                    dirs::data_local_dir().map(|p| p.join("Android/Sdk"))
+                } else {
+                    dirs::home_dir().map(|p| {
+                        p.join(if cfg!(target_os = "macos") {
+                            "Library/Android/sdk"
+                        } else {
+                            "Android/Sdk"
+                        })
+                    })
+                }
+            });
+        if let Some(p) = sdk
+            .map(|p| {
+                p.join("platform-tools")
+                    .join(if cfg!(windows) { "adb.exe" } else { "adb" })
+            })
+            .filter(|p| p.is_file())
+        {
+            prefs.adb_path = p.display().to_string()
+        }
+    }
+    Ok((prefs, source))
+}
+
+pub fn save(root: &Path, prefs: &Settings) -> io::Result<()> {
+    let folder = root.join("rust-preview");
+    fs::create_dir_all(&folder)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&folder)?;
+    serde_json::to_writer_pretty(&mut temp, prefs)?;
+    temp.as_file().sync_all()?;
+    temp.persist(folder.join("settings.json"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_preserves_legacy_data_and_unknown_keys() {
+        let root = tempfile::tempdir().unwrap();
+        let stable = root.path().join("settings.json");
+        let original=br#"{"SelectedLanguage":"ar","Future":42,"IsDeviceToolsEnabled":true,"ApktoolPath":"tools/custom.jar"}"#;
+        fs::write(&stable, original).unwrap();
+        let (mut settings, _) = load(root.path(), None).unwrap();
+        assert!(settings.is_device_tools_enabled);
+        assert_eq!(settings.apktool_path, "tools/custom.jar");
+        settings.is_device_tools_enabled = false;
+        save(root.path(), &settings).unwrap();
+        let (preview, _) = load(root.path(), None).unwrap();
+        assert!(!preview.is_device_tools_enabled);
+        assert_eq!(preview.extra["Future"], 42);
+        assert_eq!(preview.extra["SelectedLanguage"], "ar");
+        assert_eq!(fs::read(stable).unwrap(), original);
+    }
+
+    #[test]
+    fn malformed_profile_is_reported_and_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("settings.json");
+        fs::write(&file, b"{").unwrap();
+        assert!(load(root.path(), None).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"{");
+    }
+}

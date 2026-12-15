@@ -1,0 +1,110 @@
+use pulse_core::{Job, Settings};
+use pulse_workflows::run;
+use std::path::PathBuf;
+use tokio::sync::{mpsc, oneshot};
+
+async fn invoke(
+    prefs: Settings,
+    job: Job,
+    input: PathBuf,
+    out: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
+    let (tx, mut rx) = mpsc::channel(128);
+    let (_stop, cancel) = oneshot::channel();
+    let result = run(prefs, job, input, out.into(), tx, cancel).await;
+    while let Some(line) = rx.recv().await {
+        print!("{line}")
+    }
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires an owned fixture and local Android tools"]
+async fn roundtrip() {
+    let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+    let root = pulse_platform::profile::root().unwrap();
+    let (prefs, _) = pulse_platform::profile::load(&root, None).unwrap();
+    let folder = tempfile::Builder::new()
+        .prefix("Pulse test 中文 ")
+        .tempdir()
+        .unwrap();
+    let out = folder.path();
+    invoke(prefs.clone(), Job::Check, PathBuf::new(), out)
+        .await
+        .unwrap();
+    let project = invoke(prefs.clone(), Job::Decode, apk, out)
+        .await
+        .unwrap()
+        .unwrap();
+    let rebuilt = invoke(prefs.clone(), Job::Build, project, out)
+        .await
+        .unwrap()
+        .unwrap();
+    let signed = invoke(prefs, Job::Sign, rebuilt, out)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(signed.is_dir());
+}
+
+#[tokio::test]
+async fn failure_removes_only_job_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("keep.apk");
+    std::fs::write(&input, b"original").unwrap();
+    let prefs = Settings {
+        apktool_path: dir.path().join("absent").display().to_string(),
+        ..Settings::default()
+    };
+    assert!(
+        invoke(prefs, Job::Decode, input.clone(), dir.path())
+            .await
+            .unwrap_err()
+            .contains("Could not start")
+    );
+    assert_eq!(std::fs::read(&input).unwrap(), b"original");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn device_tools_are_opt_in() {
+    let prefs = Settings::default();
+    let path = std::path::Path::new("");
+    assert!(pulse_workflows::plan(&prefs, Job::Devices, path, path).is_err());
+    assert_eq!(
+        pulse_workflows::plan(&prefs, Job::Check, path, path)
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn jar_and_paths_are_separate_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let apk = dir.path().join("a & b 中文.apk");
+    std::fs::write(&apk, []).unwrap();
+    let prefs = Settings {
+        apktool_path: "my tools/apktool.jar".into(),
+        ..Settings::default()
+    };
+    let steps = pulse_workflows::plan(&prefs, Job::Decode, &apk, dir.path()).unwrap();
+    let cmd = &steps[0].command;
+    assert_eq!(cmd.program, PathBuf::from("java"));
+    assert_eq!(cmd.args[0], "-jar");
+    assert_eq!(cmd.args[1], "my tools/apktool.jar");
+    assert_eq!(cmd.args[3], apk);
+}
+
+#[tokio::test]
+async fn build_rejects_nested_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    std::fs::write(project.join("apktool.yml"), []).unwrap();
+    assert!(
+        invoke(Settings::default(), Job::Build, project.into(), project)
+            .await
+            .unwrap_err()
+            .contains("outside")
+    );
+}

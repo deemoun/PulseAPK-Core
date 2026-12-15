@@ -1,0 +1,47 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Settings {
+    pub apktool_path: String,
+    pub ubersign_path: String,
+    pub adb_path: String,
+    pub java_path: String,
+    pub is_device_tools_enabled: bool,
+    pub theme_mode: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            apktool_path: String::new(),
+            ubersign_path: String::new(),
+            adb_path: String::new(),
+            java_path: String::new(),
+            is_device_tools_enabled: false,
+            theme_mode: "dark_mode".into(),
+            extra: Default::default(),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Decode,
+    Build,
+    Sign,
+    Devices,
+    Check,
+}
+#[derive(Debug)]
+pub struct CommandSpec {
+    pub program: PathBuf,
+    pub args: Vec<std::ffi::OsString>,
+}
+#[derive(Debug)]
+pub struct Step {
+    pub name: &'static str,
+    pub command: CommandSpec,
+    pub expected: Option<PathBuf>,
+}

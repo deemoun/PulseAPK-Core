@@ -1,0 +1,183 @@
+use pulse_core::{CommandSpec, Job, Settings, Step};
+use std::path::{Path, PathBuf};
+
+fn executable(value: &str, default: &str) -> PathBuf {
+    if value.trim().is_empty() {
+        default.into()
+    } else {
+        value.into()
+    }
+}
+
+pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Vec<Step>, String> {
+    let java = executable(&s.java_path, "java");
+    let adb = executable(&s.adb_path, "adb");
+    let apktool = executable(&s.apktool_path, "apktool");
+    let signer = executable(&s.ubersign_path, "uber-apk-signer");
+    let step = |name, tool: &Path, args: &[&std::ffi::OsStr], expected| {
+        let mut command = CommandSpec {
+            program: tool.into(),
+            args: vec![],
+        };
+        if tool
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
+        {
+            command.program = java.clone();
+            command.args.extend(["-jar".into(), tool.into()]);
+        }
+        command.args.extend(args.iter().map(|a| a.to_os_string()));
+        Step {
+            name,
+            command,
+            expected,
+        }
+    };
+    if job == Job::Check {
+        let mut checks = vec![
+            step("Java", &java, &["-version".as_ref()], None),
+            step("Apktool", &apktool, &["--version".as_ref()], None),
+            step("Uber APK Signer", &signer, &["--version".as_ref()], None),
+        ];
+        if s.is_device_tools_enabled {
+            checks.push(step("ADB", &adb, &["version".as_ref()], None));
+        }
+        return Ok(checks);
+    }
+    if job == Job::Devices {
+        if !s.is_device_tools_enabled {
+            return Err("Enable Device Tools in Settings first.".into());
+        }
+        return Ok(vec![step(
+            "ADB",
+            &adb,
+            &["devices".as_ref(), "-l".as_ref()],
+            None,
+        )]);
+    }
+    if !input.is_absolute() {
+        return Err("Choose an absolute input path.".into());
+    }
+    let output = workspace.join(match job {
+        Job::Decode => "project",
+        Job::Build => "rebuilt.apk",
+        _ => "signed",
+    });
+    let dest = output.as_os_str();
+    let src = input.as_os_str();
+    let action = match job {
+        Job::Build => {
+            if !input.join("apktool.yml").is_file() {
+                return Err("Choose a project containing apktool.yml.".into());
+            }
+            step(
+                "Build",
+                &apktool,
+                &["b".as_ref(), src, "-o".as_ref(), dest],
+                Some(output.clone()),
+            )
+        }
+        Job::Decode | Job::Sign => {
+            if !input.is_file()
+                || !input
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+            {
+                return Err("Choose an existing APK file.".into());
+            }
+            if job == Job::Decode {
+                step(
+                    "Decompile",
+                    &apktool,
+                    &["d".as_ref(), src, "-o".as_ref(), dest],
+                    Some(output.clone()),
+                )
+            } else {
+                step(
+                    "Sign",
+                    &signer,
+                    &["-a".as_ref(), src, "-o".as_ref(), dest],
+                    Some(output.clone()),
+                )
+            }
+        }
+        _ => unreachable!(),
+    };
+    Ok(vec![action])
+}
+
+use tokio::sync::{mpsc, oneshot};
+
+pub async fn run(
+    settings: Settings,
+    job: Job,
+    input: PathBuf,
+    folder: PathBuf,
+    log: mpsc::Sender<String>,
+    mut cancel: oneshot::Receiver<()>,
+) -> Result<Option<PathBuf>, String> {
+    let staging = if matches!(job, Job::Check | Job::Devices) {
+        None
+    } else {
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err("Choose an existing output folder.".into());
+        }
+        if job == Job::Build
+            && folder
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+                .starts_with(input.canonicalize().map_err(|e| e.to_string())?)
+        {
+            return Err("Choose an output folder outside the project.".into());
+        }
+        Some(
+            tempfile::Builder::new()
+                .prefix("PulseAPK-")
+                .tempdir_in(folder)
+                .map_err(|e| e.to_string())?,
+        )
+    };
+    let workspace = staging.as_ref().map(|d| d.path()).unwrap_or(Path::new(""));
+    let mut output = None;
+    let mut failures = vec![];
+    for step in plan(&settings, job, &input, workspace)? {
+        let _ = log.try_send(format!("\n• {}\n", step.name));
+        if let Err(err) = pulse_platform::execute(&step.command, &log, &mut cancel).await {
+            if err == "Cancelled" {
+                return Err(err);
+            }
+            let message = format!("{}: {err}", step.name);
+            if job != Job::Check {
+                return Err(message);
+            }
+            let _ = log.try_send(format!("{message}\n"));
+            failures.push(step.name);
+        }
+        if let Some(path) = step.expected {
+            let valid = match job {
+                Job::Decode => path.join("apktool.yml").is_file(),
+                Job::Build => path.is_file() && path.metadata().is_ok_and(|m| m.len() > 0),
+                Job::Sign => path.read_dir().is_ok_and(|entries| {
+                    entries.flatten().any(|e| {
+                        e.path().is_file() && e.path().extension().is_some_and(|x| x == "apk")
+                    })
+                }),
+                _ => false,
+            };
+            if !valid {
+                return Err(format!(
+                    "{} finished without the expected output.",
+                    step.name
+                ));
+            }
+            output = Some(path);
+        }
+    }
+    if !failures.is_empty() {
+        return Err(format!("Check tool paths for {}", failures.join(", ")));
+    }
+    if let Some(dir) = staging {
+        let _ = dir.keep();
+    }
+    Ok(output)
+}
