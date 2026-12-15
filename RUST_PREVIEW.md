@@ -21,10 +21,14 @@ projects still use Apktool, which remains the default for new decodes.
 - `files/` contains the manifest, assets, libraries and other original entries.
   Supported compiled XML becomes editable text with numeric resource references.
   Edit existing paths. The project index controls which files are rebuilt.
-- `strings.json` exposes simple default strings. The native builder retains
-  the original compiled table and resource IDs. Shared values, styles, complex
-  tables and adding or removing resource IDs require Apktool. Leave
-  `files/resources.arsc` intact.
+- `res/values/strings.xml` contains ordinary default strings for single-package
+  apps. Edit them in place. Add XML files under `res/values/` or qualified
+  directories such as `res/values-fr/`. These sources are separate from the
+  compiled file resources under `files/res/`.
+- `resources.json` defines the resource IDs, configurations and typed values.
+  The builder generates a fresh `resources.arsc` and verifies the resulting
+  model. Older Preview 5 projects retain their original `strings.json` workflow.
+  Decode the APK again to use the new compiler.
 - `smali/` and `smali_classesN/` hold indexed class files. Preserve their
   numeric prefixes and dex-version files. Disabling source decoding keeps DEX
   files intact and removes the helper requirement. Disabling resource decoding
@@ -39,10 +43,46 @@ and set PULSE_DEX_TOOL to the absolute path of the resulting executable.
 The local Mac preview built with `PULSE_LOCAL_DEX=1 python3 scripts/package-rust-preview.py`
 includes the helper and its source. Default CI packages omit it.
 
-The native backend is experimental. Complex resource edits, custom XML
-attributes and general Smali fidelity are still limited. For unsupported inputs,
-disable native mode and decode the original APK again with Apktool.
-See [measurements and test coverage](benchmarks/apk-preview5/README.md).
+### Native resource editing
+
+A new file such as `res/values/changes.xml` can contain the following entries.
+For an existing default string, edit its exported declaration directly. Duplicate
+declarations for the same configuration cause a build error.
+
+```xml
+<resources>
+    <string name="welcome_title">Welcome to <b>Pulse</b></string>
+    <string name="home_label">@string/welcome_title</string>
+    <color name="accent">#3366ff</color>
+    <dimen name="margin">12dp</dimen>
+    <plurals name="results">
+        <item quantity="one">One result</item>
+        <item quantity="other">Many results</item>
+    </plurals>
+</resources>
+```
+
+Use the same names in `res/values-fr/strings.xml` to supply French translations.
+Supported declarations include strings, bools, integers, colors, dimensions,
+fractions, string and integer arrays, plurals and styles. Styles replace a
+whole bag. Use resource references for enum values and unsupported literals.
+Named references such as `@string/home_label` work in supported manifest and
+layout XML. New names receive slots after existing IDs. File resources
+still follow the project index. Adding a new drawable or layout file requires
+additional linking support.
+
+The JSON model keeps original IDs stable through package IDs, one-based type
+IDs and zero-based entry slots. Each type's masks include unused slots.
+Configurations store the Android qualifier bytes. A value marked `XmlString`
+must have a declaration in the default values XML. Other typed values can
+be edited in JSON, including references, attribute bags and styled text
+with inclusive UTF-16 span indices. XML definitions take precedence. Leave
+package metadata and qualifiers intact unless you understand the binary format.
+
+Use Apktool for full Android values syntax, framework-dependent attributes,
+custom binary XML, resource shrinking or complex split projects. Native mode
+is experimental. For unsupported inputs, disable it and decode the original
+APK again. See [measurements and coverage](benchmarks/apk-preview6/README.md).
 
 ## Native debug signing
 

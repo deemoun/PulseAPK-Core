@@ -1,5 +1,7 @@
 """Verify the Preview 3 synthetic fixtures outside the timed decode/build loops."""
 import csv
+import json
+import xml.etree.ElementTree as ET
 import hashlib
 import re
 import statistics
@@ -29,7 +31,23 @@ def inspect(tools, apk):
                 classes=dump.count(b"Class descriptor"), magic=magic)
 
 
-def main(tools, outputs, timings, *inputs):
+def verify_project(folder, apk):
+    project, = folder.glob("PulseAPK-*/project")
+    assert not list(project.rglob("resources.arsc")), project
+    index = json.loads((project / "pulse-project.json").read_text())
+    assert index["version"] == 2
+    assert any(e["name"] == "resources.arsc" and e["kind"] == "Table" for e in index["entries"])
+    model = json.loads((project / "resources.json").read_text(encoding="utf-8"))
+    assert model["packages"][0]["type_names"] == ["string"]
+    xml = ET.parse(project / "res/values/strings.xml")
+    size = {"small": 50, "medium": 1200, "large": 4500}[apk.parent.name]
+    assert len(xml.getroot()) == size
+    assert {s.get("name"): s.text for s in xml.findall("string")} == {
+        f"item_{i}": f"Entry {i} for {apk.parent.name}" for i in range(size)
+    }
+
+
+def main(tools, outputs, timings, *inputs, compiled=False):
     with timings.open() as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 22 * len(inputs)
@@ -42,6 +60,8 @@ def main(tools, outputs, timings, *inputs):
             assert sorted(int(r["round"]) for r in samples) == list(range(11))
             for row in samples:
                 path = outputs / f'{row["round"]}-{i}-{backend}' / "rebuilt.apk"
+                if compiled and backend == "rust":
+                    verify_project(path.parent, apk)
                 result = inspect(tools, path)
                 for key in baseline:
                     if key == "magic" and backend == "apktool":
@@ -54,9 +74,12 @@ def main(tools, outputs, timings, *inputs):
                 print(backend, phase, "median", statistics.median(values),
                       "min", min(values), "max", max(values), flush=True)
     print(len(rows), "verified outputs")
+    if compiled:
+        print(len(rows) // 2, "native projects verified with XML sources and no original resources.arsc")
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run verification without -O")
-    main(*map(Path, sys.argv[1:]))
+    compiled = sys.argv[1:2] == ["--compiled"]
+    main(*map(Path, sys.argv[2:] if compiled else sys.argv[1:]), compiled=compiled)

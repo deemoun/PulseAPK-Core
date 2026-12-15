@@ -1,0 +1,17 @@
+0 6010 6cb2745ee74e0df52c4b4504b3482c5cfa2432685958fb71b107a9129d38f11e 10 classes
+apktool decode_ms median 363.69555 min 346.7684 max 389.3377
+apktool build_ms median 321.53385000000003 min 311.6066 max 332.8855
+rust decode_ms median 3.4356999999999998 min 3.0858 max 3.933
+rust build_ms median 3.39215 min 3.2829 max 3.4636
+1 4309574 59e04c3f8d4c504f4fa0f5cb7541cfee4b7d10640ef4eb1e61c32b294a727568 300 classes
+apktool decode_ms median 384.29555 min 372.8567 max 397.9165
+apktool build_ms median 317.34295 min 303.969 max 327.368
+rust decode_ms median 27.06255 min 25.9599 max 28.6525
+rust build_ms median 27.44705 min 26.8896 max 30.9352
+2 25624994 7d7f9c0da3635279b211aeaf4fc427c346bf37942e4ed7a9c8337c057889f096 1500 classes
+apktool decode_ms median 444.63715 min 428.0349 max 469.1936
+apktool build_ms median 585.51915 min 554.2425 max 655.6421
+rust decode_ms median 129.3403 min 121.2487 max 150.423
+rust build_ms median 133.41035 min 129.5979 max 141.2325
+66 verified outputs
+33 native projects verified with XML sources and no original resources.arsc

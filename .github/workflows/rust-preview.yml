@@ -6,6 +6,7 @@ on:
       - 'Cargo.*'
       - 'scripts/package-rust-preview.py'
       - 'scripts/test-rust-android.py'
+      - 'scripts/test-rust-resources.py'
       - 'smali_analysis_rules.json'
       - 'src/PulseAPK.Core/Properties/*.resx'
       - 'Resources/PulseAPK.*'
@@ -43,6 +44,8 @@ jobs:
           packages: 'platforms;android-35 build-tools;35.0.0'
       - name: Exercise real Android tools with a generated fixture
         run: python scripts/test-rust-android.py
+      - name: Verify native resource table round trips with AAPT2
+        run: python scripts/test-rust-resources.py
       - name: Prepare AppImage tooling
         if: runner.os == 'Linux'
         run: |

@@ -17,13 +17,6 @@ fn entries(data: &[u8]) -> Result<Strings> {
     }
     Ok(strings)
 }
-pub(super) fn decode(data: &[u8], root: &Path) -> Result<()> {
-    fs::write(
-        root.join("strings.json"),
-        serde_json::to_vec_pretty(&entries(data)?)?,
-    )?;
-    Ok(())
-}
 fn word(d: &[u8], i: usize) -> Result<usize> {
     Ok(u32::from_le_bytes(
         d.get(i..i + 4)

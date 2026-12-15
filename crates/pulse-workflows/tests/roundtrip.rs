@@ -230,7 +230,7 @@ async fn native_signed_roundtrip() {
         .unwrap();
     let report = pulse_workflows::reports::Report::project(&project, true, || false).unwrap();
     assert!(!report.details.unwrap().package.is_empty());
-    let strings = project.join("strings.json");
+    let strings = project.join("res/values/strings.xml");
     std::fs::write(
         &strings,
         std::fs::read_to_string(&strings)
@@ -256,7 +256,7 @@ async fn native_signed_roundtrip() {
         .unwrap()
         .unwrap();
     assert!(
-        std::fs::read_to_string(decoded.join("strings.json"))
+        std::fs::read_to_string(decoded.join("res/values/strings.xml"))
             .unwrap()
             .contains("Native fixture")
     );

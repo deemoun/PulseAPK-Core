@@ -11,6 +11,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
 mod strings;
+mod table;
 pub const MARKER: &str = "pulse-project.json";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[derive(Serialize, Deserialize)]
@@ -28,7 +29,8 @@ struct Entry {
 enum Kind {
     Raw,
     Xml,
-    Strings,
+    Strings, // Preview 5
+    Table,
     Dex,
 }
 
@@ -157,9 +159,8 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
                 return Err("Wrong entry length".into());
             }
             if name == "resources.arsc" {
-                strings::decode(&data, root)?;
-                File::create_new(dest)?.write_all(&data)?;
-                Kind::Strings
+                table::decode(&data, root)?;
+                Kind::Table
             } else if data.starts_with(&[3, 0, 8, 0]) {
                 let xml = Document::decode(&data)?.to_string();
                 File::create_new(dest)?.write_all(xml.as_bytes())?;
@@ -182,7 +183,7 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
     fs::write(
         root.join(MARKER),
         serde_json::to_vec_pretty(&Project {
-            version: 1,
+            version: 2,
             entries,
         })?,
     )?;
@@ -197,10 +198,19 @@ fn extract(f: impl Read, path: &Path, size: u64) -> Result<()> {
 fn build(root: &Path, output: &Path) -> Result<()> {
     check_tree(root, 0)?;
     let p: Project = serde_json::from_reader(File::open(root.join(MARKER))?)?;
-    if p.version != 1 || !p.entries.iter().any(|e| e.name == "AndroidManifest.xml") {
+    if !matches!(p.version, 1 | 2) || !p.entries.iter().any(|e| e.name == "AndroidManifest.xml") {
         return Err("Invalid native project".into());
     }
     let scratch = tempfile::tempdir_in(output.parent().unwrap())?;
+    let compiled = if p.entries.iter().any(|e| matches!(e.kind, Kind::Table)) {
+        Some(table::build(root)?)
+    } else {
+        None
+    };
+    let lookup = compiled
+        .as_deref()
+        .map(apk::res::ResourceTable::parse)
+        .transpose()?;
     let mut zip = ZipWriter::new(io::BufWriter::new(File::create_new(output)?));
     let mut names = BTreeSet::new();
     for Entry { name, stored, kind } in p.entries {
@@ -227,7 +237,14 @@ fn build(root: &Path, output: &Path) -> Result<()> {
             }
             Kind::Xml => {
                 let xml = Document::parse(&fs::read_to_string(path)?)?;
-                zip.write_all(&xml.encode(&())?)?;
+                let binary = match &lookup {
+                    Some(table) => xml.encode(table)?,
+                    None => xml.encode(&())?,
+                };
+                zip.write_all(&binary)?;
+            }
+            Kind::Table if name == "resources.arsc" => {
+                zip.write_all(compiled.as_deref().ok_or("Missing compiled table")?)?
             }
             Kind::Strings if name == "resources.arsc" => {
                 zip.write_all(&strings::build(fs::read(path)?, root)?)?
@@ -335,7 +352,11 @@ mod tests {
                 "org.pulse.bench.small",
                 "org.pulse.bench.changed",
             ),
-            ("strings.json", "Entry 0 for small", "Edited resource 🎶"),
+            (
+                "res/values/strings.xml",
+                "Entry 0 for small",
+                "Edited resource 🎶",
+            ),
             (
                 "smali/000000_org_pulse_bench_Item0.smali",
                 "mul-int/lit8 p1, p1, 2",
@@ -356,4 +377,62 @@ mod tests {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires Android SDK resource fixture"]
+fn resource_fixture() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("project");
+    let input = PathBuf::from(std::env::var_os("PULSE_RESOURCE_INPUT").unwrap());
+    let out = PathBuf::from(std::env::var_os("PULSE_RESOURCE_OUTPUT").unwrap());
+    decode(&input, &root, true, false)?;
+    assert!(!root.join("files/resources.arsc").exists());
+    build(&root, &out)?;
+    let res = root.join("res");
+    let strings = res.join("values/strings.xml");
+    fs::write(
+        &strings,
+        fs::read_to_string(&strings)?.replace("title\">Shared", "title\">Revised"),
+    )?;
+    fs::create_dir_all(res.join("values"))?;
+    fs::create_dir_all(res.join("values-fr"))?;
+    fs::create_dir_all(res.join("values-es"))?;
+    fs::write(
+        res.join("values/changes.xml"),
+        r##"<resources>
+
+      <string name="new_alias">@string/new_title</string>
+      <string name="new_title">New title</string>
+      <string name="decorated">A 🎶 <b>bold <i>word</i></b></string>
+      <style name="ThemeChild" parent="@style/ThemeExample"><item name="itemColor">#ff123456</item></style>
+      <integer name="delta">99</integer><bool name="active">false</bool>
+      <color name="accent">#ff112233</color><dimen name="space">20dp</dimen>
+      <fraction name="scale">75%</fraction>
+      <string-array name="words"><item>First</item><item>@string/title</item></string-array>
+      <integer-array name="counts"><item>17</item><item>23</item></integer-array>
+      <plurals name="items"><item quantity="one">Single</item><item quantity="other">Several</item></plurals>
+    </resources>"##,
+    )?;
+    fs::write(
+        res.join("values-fr/strings.xml"),
+        r#"<resources><string name="title">Bonjour</string></resources>"#,
+    )?;
+    fs::write(
+        res.join("values-es/strings.xml"),
+        r#"<resources><string name="new_title">Nuevo</string></resources>"#,
+    )?;
+    let manifest = root.join("files/AndroidManifest.xml");
+    let text = fs::read_to_string(&manifest)?;
+    let label = text
+        .split("android:label=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    fs::write(&manifest, text.replace(label, "@string/new_title"))?;
+    build(&root, &out.with_extension("edited.apk"))?;
+    Ok(())
 }
