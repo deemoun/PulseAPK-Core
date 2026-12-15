@@ -24,6 +24,18 @@ async fn roundtrip() {
     let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
     let tools = tempfile::tempdir().unwrap();
     let mut prefs = if std::env::var_os("PULSE_TEST_FRESH_TOOLS").is_some() {
+        // Optionally seed the isolated test cache. install() still checks both hashes.
+        if let Some(cache) = std::env::var_os("PULSE_TEST_JAR_DIR") {
+            let source = PathBuf::from(cache);
+            let dest = tools.path().join("rust-preview/tools");
+            std::fs::create_dir_all(&dest).unwrap();
+            for (name, pinned) in [
+                ("apktool.jar", "apktool-3.0.2.jar"),
+                ("ubersigner.jar", "uber-apk-signer-1.3.0.jar"),
+            ] {
+                std::fs::copy(source.join(name), dest.join(pinned)).unwrap();
+            }
+        }
         let (tx, _rx) = mpsc::channel(8);
         let (apktool, signer) = pulse_platform::tools::install(tools.path(), tx)
             .await
@@ -37,6 +49,7 @@ async fn roundtrip() {
         let root = pulse_platform::profile::root().unwrap();
         pulse_platform::profile::load(&root, None).unwrap().0
     };
+    prefs.native_apk = false;
     prefs.native_signing = true;
     prefs.extract_to_apk_folder = false;
     prefs.decode_resources = true;
@@ -196,5 +209,55 @@ fn only_online_devices_are_selectable() {
     assert_eq!(
         pulse_workflows::online_serials(output),
         ["abc", "emulator-5554"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Preview 3 small fixture and pulse-dex"]
+async fn native_signed_roundtrip() {
+    let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let out = folder.path();
+    let native = Settings {
+        native_apk: true,
+        java_path: "missing-java".into(),
+        apktool_path: "missing.jar".into(),
+        ..Settings::default()
+    };
+    let project = invoke(native.clone(), Job::Decode, apk, out)
+        .await
+        .unwrap()
+        .unwrap();
+    let report = pulse_workflows::reports::Report::project(&project, true, || false).unwrap();
+    assert!(!report.details.unwrap().package.is_empty());
+    let strings = project.join("strings.json");
+    std::fs::write(
+        &strings,
+        std::fs::read_to_string(&strings)
+            .unwrap()
+            .replace("Entry 0 for small", "Native fixture"),
+    )
+    .unwrap();
+    let (tx, _rx) = mpsc::channel(16);
+    let (_stop, cancel) = oneshot::channel();
+    let built = pulse_workflows::build::build(
+        native.clone(),
+        project,
+        out.into(),
+        "native".into(),
+        tx,
+        cancel,
+    )
+    .await
+    .unwrap();
+    let signed = built.signed.unwrap().unwrap();
+    let decoded = invoke(native, Job::Decode, signed, out)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(decoded.join("strings.json"))
+            .unwrap()
+            .contains("Native fixture")
     );
 }

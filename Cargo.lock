@@ -3092,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-core"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -3100,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-desktop"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "iced",
  "pulse-core",
@@ -3113,7 +3113,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-platform"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "dirs",
  "nix",
@@ -3123,6 +3123,7 @@ dependencies = [
  "reqwest",
  "rsa",
  "rust-apk",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -3133,7 +3134,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-workflows"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "pulse-core",
  "pulse-platform",
@@ -5419,6 +5420,7 @@ dependencies = [
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
+ "zopfli",
 ]
 
 [[package]]
@@ -5432,6 +5434,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
+]
 
 [[package]]
 name = "zvariant"

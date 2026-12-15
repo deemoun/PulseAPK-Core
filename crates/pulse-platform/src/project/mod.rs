@@ -1,0 +1,359 @@
+// Native projects are deliberately distinct from Apktool projects.
+use apk::xml::Document;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
+use tokio::sync::{mpsc, oneshot};
+use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
+mod strings;
+pub const MARKER: &str = "pulse-project.json";
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+#[derive(Serialize, Deserialize)]
+struct Project {
+    version: u8,
+    entries: Vec<Entry>,
+}
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    name: String,
+    stored: bool,
+    kind: Kind,
+}
+#[derive(Serialize, Deserialize)]
+enum Kind {
+    Raw,
+    Xml,
+    Strings,
+    Dex,
+}
+
+fn safe(name: &str) -> Result<()> {
+    if name.len() > 4096
+        || name.contains(['\\', ':', '\0'])
+        || name.split('/').any(|s| {
+            s.is_empty()
+                || s == "."
+                || s.ends_with(['.', ' '])
+                || matches!(
+                    s.split('.').next().unwrap().to_ascii_uppercase().as_str(),
+                    "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
+                )
+                || ["COM", "LPT"].iter().any(|p| {
+                    s.to_ascii_uppercase().starts_with(p)
+                        && s.chars().nth(3).is_some_and(char::is_numeric)
+                })
+        })
+    {
+        return Err(format!("Unsafe archive path {name:?}").into());
+    }
+    Ok(())
+}
+fn signature(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    n.starts_with("META-INF/")
+        && (n == "META-INF/MANIFEST.MF"
+            || n.starts_with("META-INF/SIG-")
+            || [".SF", ".RSA", ".DSA", ".EC"]
+                .iter()
+                .any(|s| n.ends_with(s)))
+}
+fn dex(name: &str) -> bool {
+    name.strip_prefix("classes")
+        .and_then(|s| s.strip_suffix(".dex"))
+        .is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
+}
+pub fn dex_tool() -> Result<PathBuf> {
+    let tool = std::env::var_os("PULSE_DEX_TOOL")
+        .map(PathBuf::from)
+        .unwrap_or(
+            std::env::current_exe()?
+                .with_file_name(format!("pulse-dex{}", std::env::consts::EXE_SUFFIX)),
+        );
+    if !tool.is_absolute() || !tool.is_file() {
+        return Err("Install pulse-dex beside PulseAPK or disable source decoding.".into());
+    }
+    Ok(tool)
+}
+fn helper(mode: &str, src: &Path, dst: &Path) -> Result<()> {
+    if !Command::new(dex_tool()?)
+        .arg(mode)
+        .arg(src)
+        .arg(dst)
+        .status()?
+        .success()
+    {
+        return Err("pulse-dex failed. Try Apktool.".into());
+    }
+    Ok(())
+}
+fn check_tree(root: &Path, depth: usize) -> Result<()> {
+    let info = root.symlink_metadata()?;
+    if info.is_file() {
+        return Ok(());
+    }
+    if !info.is_dir() || depth > 96 {
+        return Err("Unsupported project link, file or depth".into());
+    }
+    for e in root.read_dir()? {
+        check_tree(&e?.path(), depth + 1)?;
+    }
+    Ok(())
+}
+fn smali(root: &Path, name: &str) -> PathBuf {
+    root.join(if name == "classes.dex" {
+        "smali".into()
+    } else {
+        format!("smali_{}", name.trim_end_matches(".dex"))
+    })
+}
+fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<()> {
+    let mut zip = ZipArchive::new(File::open(input)?)?;
+    fs::create_dir(root)?;
+    let scratch = tempfile::tempdir_in(root)?;
+    let mut entries = vec![];
+    let mut total = 0u64;
+    let mut names = BTreeSet::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i)?;
+        if f.is_dir() {
+            continue;
+        }
+        let name = f.name()?.into_owned();
+        safe(&name)?;
+        if signature(&name) {
+            continue;
+        }
+        if f.is_symlink() || !names.insert(name.to_lowercase()) {
+            return Err("Archive link or colliding filenames".into());
+        }
+        let stored = f.compression() == Method::Stored;
+        let size = f.size();
+        total = total.saturating_add(size);
+        if size > 512 * 1024 * 1024 || total > 2 * 1024 * 1024 * 1024 {
+            return Err("APK extraction limit exceeded".into());
+        }
+        let dest = root.join("files").join(&name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        let kind = if sources && dex(&name) {
+            let path = scratch.path().join(&name);
+            extract(&mut f, &path, size)?;
+            helper("decode", &path, &smali(root, &name))?;
+            Kind::Dex
+        } else if resources
+            && (name == "resources.arsc"
+                || name == "AndroidManifest.xml"
+                || (name.starts_with("res/")
+                    && !name.starts_with("res/raw")
+                    && name.ends_with(".xml")))
+        {
+            let mut data = Vec::new();
+            f.take(size + 1).read_to_end(&mut data)?;
+            if data.len() as u64 != size {
+                return Err("Wrong entry length".into());
+            }
+            if name == "resources.arsc" {
+                strings::decode(&data, root)?;
+                File::create_new(dest)?.write_all(&data)?;
+                Kind::Strings
+            } else if data.starts_with(&[3, 0, 8, 0]) {
+                let xml = Document::decode(&data)?.to_string();
+                File::create_new(dest)?.write_all(xml.as_bytes())?;
+                Kind::Xml
+            } else if name == "AndroidManifest.xml" {
+                return Err("Expected binary Android manifest".into());
+            } else {
+                File::create_new(dest)?.write_all(&data)?;
+                Kind::Raw
+            }
+        } else {
+            extract(&mut f, &dest, size)?;
+            Kind::Raw
+        };
+        entries.push(Entry { name, stored, kind });
+    }
+    if !entries.iter().any(|e| e.name == "AndroidManifest.xml") {
+        return Err("Missing Android manifest".into());
+    }
+    fs::write(
+        root.join(MARKER),
+        serde_json::to_vec_pretty(&Project {
+            version: 1,
+            entries,
+        })?,
+    )?;
+    Ok(())
+}
+fn extract(f: impl Read, path: &Path, size: u64) -> Result<()> {
+    if io::copy(&mut f.take(size + 1), &mut File::create_new(path)?)? != size {
+        return Err("Wrong entry length".into());
+    }
+    Ok(())
+}
+fn build(root: &Path, output: &Path) -> Result<()> {
+    check_tree(root, 0)?;
+    let p: Project = serde_json::from_reader(File::open(root.join(MARKER))?)?;
+    if p.version != 1 || !p.entries.iter().any(|e| e.name == "AndroidManifest.xml") {
+        return Err("Invalid native project".into());
+    }
+    let scratch = tempfile::tempdir_in(output.parent().unwrap())?;
+    let mut zip = ZipWriter::new(io::BufWriter::new(File::create_new(output)?));
+    let mut names = BTreeSet::new();
+    for Entry { name, stored, kind } in p.entries {
+        safe(&name)?;
+        if signature(&name) || !names.insert(name.to_lowercase()) {
+            return Err("Duplicate or signature entry".into());
+        }
+        let path = root.join("files").join(&name);
+        let options = if stored {
+            SimpleFileOptions::default()
+                .compression_method(Method::Stored)
+                .with_alignment(if name.starts_with("lib/") && name.ends_with(".so") {
+                    16384
+                } else {
+                    4
+                })
+        } else {
+            SimpleFileOptions::default().compression_method(Method::Deflated)
+        };
+        zip.start_file(&name, options)?;
+        match kind {
+            Kind::Raw => {
+                io::copy(&mut File::open(path)?, &mut zip)?;
+            }
+            Kind::Xml => {
+                let xml = Document::parse(&fs::read_to_string(path)?)?;
+                zip.write_all(&xml.encode(&())?)?;
+            }
+            Kind::Strings if name == "resources.arsc" => {
+                zip.write_all(&strings::build(fs::read(path)?, root)?)?
+            }
+            Kind::Dex if dex(&name) => {
+                let out = scratch.path().join(&name);
+                helper("build", &smali(root, &name), &out)?;
+                io::copy(&mut File::open(out)?, &mut zip)?;
+            }
+            _ => return Err("Invalid native entry type".into()),
+        }
+    }
+    zip.finish()?.flush()?;
+    Ok(())
+}
+pub async fn run(
+    input: PathBuf,
+    output: PathBuf,
+    options: Option<(bool, bool)>,
+    log: &mpsc::Sender<String>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> std::result::Result<(), String> {
+    let cancelled = |c: &mut oneshot::Receiver<()>| {
+        !matches!(c.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+    };
+    if cancelled(cancel) {
+        return Err("Cancelled".into());
+    }
+    let _ = log.try_send("• Native Rust APK\n".into());
+    let result = tokio::task::spawn_blocking(move || match options {
+        Some((res, src)) => decode(&input, &output, res, src),
+        None => build(&input, &output),
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if cancelled(cancel) {
+        return Err("Cancelled".into());
+    }
+    result.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unsafe_entries_and_signatures() {
+        for name in [
+            "../outside",
+            "/absolute",
+            "C:/a",
+            "a\\b",
+            "a/./b",
+            "a/../b",
+            "CON.txt",
+            "dir//name",
+        ] {
+            assert!(safe(name).is_err(), "{name}");
+        }
+        assert!(signature("META-INF/CERT.rSa"));
+        assert!(!signature("META-INF/services/example"));
+    }
+    #[test]
+    fn raw_roundtrip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("raw.apk");
+        let mut z = ZipWriter::new(File::create_new(&input)?);
+        for name in [
+            "AndroidManifest.xml",
+            "classes2.dex",
+            "assets/test",
+            "META-INF/CERT.SF",
+        ] {
+            z.start_file(name, SimpleFileOptions::default())?;
+            z.write_all(b"test")?;
+        }
+        z.finish()?;
+        let project = dir.path().join("project");
+        decode(&input, &project, false, false)?;
+        fs::write(project.join("files/assets/test"), b"edited")?;
+        let out = dir.path().join("output.apk");
+        build(&project, &out)?;
+        let mut z = ZipArchive::new(File::open(out)?)?;
+        assert_eq!(z.len(), 3);
+        assert_eq!(io::read_to_string(z.by_name("assets/test")?)?, "edited");
+        assert_eq!(io::read_to_string(z.by_name("classes2.dex")?)?, "test");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&input, project.join("link"))?;
+            assert!(build(&project, &dir.path().join("bad.apk")).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Preview 3 small fixture and pulse-dex"]
+    fn native_edit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project = dir.path().join("project");
+        let input = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let out = PathBuf::from(std::env::var_os("PULSE_TEST_SIGNED").unwrap());
+        decode(&input, &project, true, true)?;
+        let edits = [
+            (
+                "files/AndroidManifest.xml",
+                "org.pulse.bench.small",
+                "org.pulse.bench.changed",
+            ),
+            ("strings.json", "Entry 0 for small", "Edited resource 🎶"),
+            (
+                "smali/000000_org_pulse_bench_Item0.smali",
+                "mul-int/lit8 p1, p1, 2",
+                "mul-int/lit8 p1, p1, 7",
+            ),
+        ];
+        for (name, before, after) in edits {
+            let path = project.join(name);
+            let original = fs::read_to_string(&path)?;
+            assert!(original.contains(before));
+            fs::write(path, original.replace(before, after))?;
+        }
+        build(&project, &out)?;
+        let check = dir.path().join("check");
+        decode(&out, &check, true, true)?;
+        for (name, _, after) in edits {
+            assert!(fs::read_to_string(check.join(name))?.contains(after));
+        }
+        Ok(())
+    }
+}

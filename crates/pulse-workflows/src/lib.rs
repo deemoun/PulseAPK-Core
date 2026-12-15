@@ -34,10 +34,15 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
         }
     };
     if job == Job::Check {
-        let mut checks = vec![
-            step("Java", &java, &["-version".as_ref()], None),
-            step("Apktool", &apktool, &["--version".as_ref()], None),
-        ];
+        let mut checks = vec![];
+        if !s.native_apk || !s.native_signing {
+            checks.push(step("Java", &java, &["-version".as_ref()], None));
+        }
+        if !s.native_apk {
+            checks.push(step("Apktool", &apktool, &["--version".as_ref()], None));
+        } else if s.decode_sources {
+            pulse_platform::project::dex_tool().map_err(|e| e.to_string())?;
+        }
         if !s.native_signing {
             checks.push(step(
                 "Uber APK Signer",
@@ -189,6 +194,29 @@ pub async fn run(
         )
     };
     let workspace = staging.as_ref().map(|d| d.path()).unwrap_or(Path::new(""));
+    if (job == Job::Decode && settings.native_apk)
+        || (job == Job::Build && input.join(pulse_platform::project::MARKER).is_file())
+    {
+        if !input.is_absolute()
+            || (job == Job::Decode
+                && (!input.is_file()
+                    || !input
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("apk"))))
+        {
+            return Err("InvalidApk".into());
+        }
+        let output = workspace.join(if job == Job::Decode {
+            "project"
+        } else {
+            "rebuilt.apk"
+        });
+        let options =
+            (job == Job::Decode).then_some((settings.decode_resources, settings.decode_sources));
+        pulse_platform::project::run(input, output.clone(), options, &log, &mut cancel).await?;
+        let _ = staging.unwrap().keep();
+        return Ok(Some(output));
+    }
     if job == Job::Sign && settings.native_signing {
         if !input.is_absolute()
             || !input.is_file()

@@ -58,6 +58,7 @@ enum Msg {
     ExtractBeside(bool),
     SignBuild(bool),
     NativeSigning(bool),
+    NativeApk(bool),
     Name(String),
     Reveal,
     Built(Result<pulse_workflows::build::BuildResult, String>),
@@ -316,6 +317,7 @@ impl App {
             _ if self.running.is_some() => (),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
             Msg::NativeSigning(value) => self.settings.native_signing = value,
+            Msg::NativeApk(value) => self.settings.native_apk = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::Name(value) => self.name = value,
             Msg::Reveal => {
@@ -956,6 +958,11 @@ impl App {
                     }
                     Job::Decode => {
                         body = body
+                            .push(
+                                checkbox(s.native_apk)
+                                    .label(self.tr("NativeApk"))
+                                    .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
+                            )
                             .push(
                                 checkbox(s.extract_to_apk_folder)
                                     .label(self.tr("ExtractToApkFolder"))

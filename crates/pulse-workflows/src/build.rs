@@ -99,12 +99,18 @@ pub async fn build(
         .tempdir_in(&folder)
         .map_err(|e| e.to_string())?;
     let dir = staging.path();
-    let build = plan(&s, Job::Build, &project, dir)?.remove(0);
-    let _ = log.try_send("• Build\n".into());
-    pulse_platform::execute(&build.command, &log, &mut cancel)
-        .await
-        .map_err(|e| format!("Build: {e}"))?;
-    let apk = build.expected.ok_or("No build output configured.")?;
+    let apk = if project.join(pulse_platform::project::MARKER).is_file() {
+        let out = dir.join("rebuilt.apk");
+        pulse_platform::project::run(project, out.clone(), None, &log, &mut cancel).await?;
+        out
+    } else {
+        let build = plan(&s, Job::Build, &project, dir)?.remove(0);
+        let _ = log.try_send("• Build\n".into());
+        pulse_platform::execute(&build.command, &log, &mut cancel)
+            .await
+            .map_err(|e| format!("Build: {e}"))?;
+        build.expected.ok_or("No build output configured.")?
+    };
     publish(&apk, &unsigned)?;
     let _ = log.try_send(format!("\nSaved {}\n", unsigned.display()));
     let result = async {

@@ -11,6 +11,39 @@ The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
 Java is required for JARs. ADB is optional. Linux build dependencies are
 listed in [.github/workflows/rust-preview.yml](.github/workflows/rust-preview.yml).
 
+## Experimental native decode and rebuild
+
+On **Decompile**, enable **Native Rust** for a trusted APK. Leave both decode
+options enabled to edit sources and resources. Build recognizes native projects
+by `pulse-project.json` even after the setting changes. Existing Apktool
+projects still use Apktool, which remains the default for new decodes.
+
+- `files/` contains the manifest, assets, libraries and other original entries.
+  Supported compiled XML becomes editable text with numeric resource references.
+  Edit existing paths. The project index controls which files are rebuilt.
+- `strings.json` exposes simple default strings. The native builder retains
+  the original compiled table and resource IDs. Shared values, styles, complex
+  tables and adding or removing resource IDs require Apktool. Leave
+  `files/resources.arsc` intact.
+- `smali/` and `smali_classesN/` hold indexed class files. Preserve their
+  numeric prefixes and dex-version files. Disabling source decoding keeps DEX
+  files intact and removes the helper requirement. Disabling resource decoding
+  keeps binary XML and resource tables intact.
+- Previous signatures are removed. Enable signing on Build for a debug APK.
+  Cancelling discards staged results after the worker finishes.
+
+Source decoding uses [pulse-dex](tools/pulse-dex/README.md), an optional
+GPL-3.0-only executable with a separate Cargo workspace. For development run
+`cargo build --release --locked --manifest-path tools/pulse-dex/Cargo.toml`
+and set PULSE_DEX_TOOL to the absolute path of the resulting executable.
+The local Mac preview built with `PULSE_LOCAL_DEX=1 python3 scripts/package-rust-preview.py`
+includes the helper and its source. Default CI packages omit it.
+
+The native backend is experimental. Complex resource edits, custom XML
+attributes and general Smali fidelity are still limited. For unsupported inputs,
+disable native mode and decode the original APK again with Apktool.
+See [measurements and test coverage](benchmarks/apk-preview5/README.md).
+
 ## Native debug signing
 
 Sign APK and automatic signing after Build APK use Rust by default. Standalone

@@ -24,6 +24,15 @@ def macos(binary, work, version):
     resources.mkdir(parents=True)
     (contents / "MacOS").mkdir()
     shutil.copy2(binary, contents / "MacOS/PulseAPK")
+    # Optional local preview only. CI packages the Apache workspace alone.
+    if os.environ.get("PULSE_LOCAL_DEX") == "1":
+        tool = ROOT / "tools/pulse-dex"
+        run("cargo", "build", "--release", "--locked", "--manifest-path", tool / "Cargo.toml",
+            env=dict(os.environ, MACOSX_DEPLOYMENT_TARGET="11.0", CARGO_TARGET_DIR=str(tool / "target")))
+        helper = contents / "MacOS/pulse-dex"
+        shutil.copy2(tool / "target/release/pulse-dex", helper)
+        run("codesign", "--force", "--sign", "-", helper)
+        shutil.copytree(tool, resources / "pulse-dex", ignore=shutil.ignore_patterns("target", ".gitignore"))
     shutil.copy2(ROOT / "Resources/PulseAPK.icns", resources)
     for filename in ("LICENSE.md", "NOTICE"):
         shutil.copy2(ROOT / filename, resources)

@@ -176,8 +176,17 @@ impl Report {
                 dirs.push(entry.path())
             }
         }
+        let native_files = project.join("files");
+        let files = if project.join(pulse_platform::project::MARKER).is_file() {
+            if !native_files.symlink_metadata()?.is_dir() {
+                return Err(io::Error::other("Invalid native project files"));
+            }
+            native_files.as_path()
+        } else {
+            project
+        };
         if dirs.is_empty()
-            && !project.join("AndroidManifest.xml").is_file()
+            && !files.join("AndroidManifest.xml").is_file()
             && !project.join("apktool.yml").is_file()
         {
             return Err(io::Error::other(
@@ -185,7 +194,7 @@ impl Report {
             ));
         }
         let mut info = ProjectInfo::default();
-        manifest(project, &mut info, &mut report);
+        manifest(files, &mut info, &mut report);
         while let Some(dir) = dirs.pop() {
             if cancelled() {
                 return Err(io::Error::other("Cancelled"));

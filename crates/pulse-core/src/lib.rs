@@ -15,6 +15,7 @@ pub struct Settings {
     pub extract_to_apk_folder: bool,
     pub sign_apk: bool,
     pub native_signing: bool,
+    pub native_apk: bool,
     pub theme_mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -33,6 +34,7 @@ impl Default for Settings {
             extract_to_apk_folder: false,
             sign_apk: true,
             native_signing: true,
+            native_apk: false,
             theme_mode: "dark_mode".into(),
             extra: Default::default(),
         }
