@@ -52,3 +52,52 @@ fn ordered_parallel_roundtrip() {
     assert!(!run("build", &input, &root.join("broken.dex"), false));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn worker_count_preserves_debug_offsets_and_utf16_order() {
+    use smali::{dex::builder::build_dex_file_bytes, types::SmaliClass};
+    let classes: Vec<_> = (1..=64)
+        .map(|line| {
+            SmaliClass::from_smali(&format!(
+                r#".class public LFixture{line};
+.super Ljava/lang/Object;
+
+.method public static run()V
+    .registers 1
+    .line {line}
+    const-string v0, "prefix{bmp}"
+    const-string v0, "prefix🎶"
+    return-void
+.end method
+"#,
+                bmp = '\u{e000}'
+            ))
+            .unwrap()
+        })
+        .collect();
+    let build = |workers| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap()
+            .install(|| build_dex_file_bytes(&classes).unwrap())
+    };
+    let serial = build(1);
+    assert_eq!(serial, build(4));
+    let dex = smali::dex::DexFile::from_bytes(&serial).unwrap();
+    let strings: Vec<_> = dex.strings.iter().map(|s| s.to_string().unwrap()).collect();
+    assert_eq!(
+        strings.iter().filter(|v| v.starts_with("prefix")).count(),
+        2
+    );
+    assert!(
+        strings
+            .windows(2)
+            .all(|pair| pair[0].encode_utf16().lt(pair[1].encode_utf16()))
+    );
+    for c in dex.to_smali().unwrap() {
+        let name = c.name.as_jni_type();
+        let line = name.trim_start_matches("LFixture").trim_end_matches(';');
+        assert!(c.to_smali().contains(&format!(".line {line}\n")));
+    }
+}

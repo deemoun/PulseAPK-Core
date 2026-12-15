@@ -21,3 +21,18 @@ timings on stderr. Unset these variables to disable the options.
 
 Run `cargo test --locked` in this directory to exercise deterministic assembly,
 strict read-back, malformed input and protection of existing output files.
+
+## Preview 9 assembly
+
+This helper uses a local GPL-3.0-only fork of
+[smali 0.7.0](https://github.com/azw413/smali), kept under vendor/smali.
+It includes the crate's library sources, tests, license, original manifest
+with Rayon added and README with trailing whitespace normalized. The desktop
+workspace still communicates with the helper through the CLI.
+
+Changes on 2026-12-15 in src/dex/builder.rs deduplicate strings before
+sorting in DEX UTF-16 order. Classes share immutable index pools. Workers
+assemble local chunks, then the writer combines them in topological order
+and rebases code and debug references before computing final offsets.
+The parallel path uses additional temporary storage for pending chunks.
+See [timings and checks](../../benchmarks/apk-preview9/README.md).

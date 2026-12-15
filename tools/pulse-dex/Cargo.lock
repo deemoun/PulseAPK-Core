@@ -305,8 +305,6 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "smali"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb388562656e39a62fcd1ebfb9fdfe1074f643eef95d7c7f59d734161681420a"
 dependencies = [
  "adler",
  "bitflags",
@@ -319,6 +317,7 @@ dependencies = [
  "once_cell",
  "quick-xml",
  "rangemap",
+ "rayon",
  "serde",
  "sha1",
  "zip",

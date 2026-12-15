@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/smali"]
 
 [package]
 name = "pulse-dex"
@@ -8,7 +9,7 @@ publish = false
 license = "GPL-3.0-only"
 
 [dependencies]
-smali = "=0.7.0"
+smali = { path = "vendor/smali" }
 rayon = "1.12"
 
 [profile.release]
