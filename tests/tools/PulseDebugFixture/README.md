@@ -97,3 +97,36 @@ The script checks the installed APK digest, force-stops and launches only
 the rendered button text, live PID and fixture step file, saving XML, PNG and JSON
 evidence. The original shows **Pulse debug fixture** and 1 → 2. The edit shows
 **Pulse editor test** and 3 → 6. Each new process starts with a fresh counter.
+
+## In-place upgrade regression
+
+The optional custom-store mode of `edit_restart_build` exercises the desktop
+Settings messages, incorrect passwords, Smali editing, native signing and the
+Patch APK version bump. Use only disposable fixture credentials. Start with the
+environment variables from the Smali runtime regression and a fresh emulator.
+The Android SDK build tools and JDK below are independent test tools.
+
+```sh
+work=$(mktemp -d)
+export PULSE_FIXTURE_STORE="$work/JKS.store"
+keytool -genkeypair -alias pulse-test -keystore "$PULSE_FIXTURE_STORE" -storetype JKS \
+  -storepass fixture-only -keypass distinct-fixture -dname "CN=PulseAPK disposable fixture" \
+  -keyalg RSA -keysize 2048 -validity 30
+apksigner sign --ks "$PULSE_FIXTURE_STORE" --ks-key-alias pulse-test \
+  --ks-pass pass:fixture-only --key-pass pass:distinct-fixture \
+  --out "$work/base.apk" "$PULSE_TEST_APK"
+export PULSE_TEST_APK="$work/base.apk" PULSE_EDIT_OUT="$work"
+cargo test --locked -p pulse-desktop explorer::tests::edit_restart_build -- --ignored --exact
+apksigner verify --verbose --print-certs "$work/upgrade_signed.apk"
+adb -s "$SERIAL" install "$work/base.apk"
+python3 scripts/test-smali-upgrade.py "$SERIAL" "$work/base.apk" "$work/upgrade_signed.apk" "$work/report"
+```
+
+For PKCS#12, repeat with a fresh workspace and emulator, `PKCS12.store`,
+`-storetype PKCS12` and `fixture-only` for both passwords. The script verifies
+the installed baseline, seeds unique private file and preference data, then
+runs `adb install -r` and checks version 2, UID, first installation time,
+data digests and behavior across three cold starts. To check rejection on
+another emulator, install the original differently signed fixture, pass that
+APK as the baseline and add `--expect-mismatch`. Neither path uninstalls
+the fixture or clears its data.

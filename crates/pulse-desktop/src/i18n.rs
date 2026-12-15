@@ -303,6 +303,16 @@ fn embedded_catalogs() {
             "NextMatch",
             "Rescan",
             "NoDex",
+            "CustomKey",
+            "StorePath",
+            "StoreAlias",
+            "StorePassword",
+            "KeyPassword",
+            "KeyHint",
+            "StorePathError",
+            "StoreOpenError",
+            "StoreAliasError",
+            "StoreKeyError",
             "FixtureDebug",
             "FixtureConnect",
             "FixtureDisconnect",
@@ -340,7 +350,8 @@ fn embedded_catalogs() {
 
 pub fn error(index: usize, e: &str) -> String {
     let key = match e {
-        "FixtureUnavailable" | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid"
+        "StorePathError" | "StoreOpenError" | "StoreAliasError" | "StoreKeyError"
+        | "FixtureUnavailable" | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid"
         | "UpdateKeyMismatch" | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned"
         | "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
         | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"

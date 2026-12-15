@@ -644,7 +644,9 @@ impl App {
             right = right.push(error());
         }
         let can_build = idle && (!e.edits.is_empty() || e.dirty);
-        let signer = if self.settings.use_uber_signer {
+        let signer = if self.settings.custom_keystore.is_some() {
+            self.tr("CustomKey")
+        } else if self.settings.use_uber_signer {
             "Uber APK Signer"
         } else if self.settings.use_uber_debug_key {
             self.tr("UberDebugKey")
@@ -661,7 +663,13 @@ impl App {
                         e.edits.len() + usize::from(e.dirty && !changed)
                     ))
                     .size(14),
-                    text(signer).size(12).style(design::muted)
+                    text(if let Some(k) = &self.settings.custom_keystore {
+                        format!("{signer} • {}", short(&k.alias, 26))
+                    } else {
+                        signer.to_string()
+                    })
+                    .size(12)
+                    .style(design::muted)
                 ]
                 .width(Fill),
                 button(self.tr("MenuBuild"))
@@ -743,16 +751,33 @@ mod tests {
         let edits = app.explorer.edits.clone();
         let (tx, _rx) = mpsc::channel(64);
         let (_stop, cancel) = oneshot::channel();
-        let settings = Settings {
-            sign_apk: true,
-            ..Default::default()
-        };
+        app.settings = Settings::default();
+        // Optional disposable test stores generated with keytool, never user credentials.
+        if let Some(path) = std::env::var_os("PULSE_FIXTURE_STORE") {
+            let path = PathBuf::from(path);
+            let _ = app.update(Msg::CustomKey(true));
+            let _ = app.update(Msg::Edit(Field::Keystore, path.display().to_string()));
+            let _ = app.update(Msg::Alias("pulse-test".into()));
+            let _ = app.update(Msg::StorePassword("wrong".to_string().into()));
+            let check = |app: &App| {
+                pulse_platform::signing::check_keystore(
+                    app.settings.custom_keystore.as_ref().unwrap(),
+                )
+            };
+            assert!(check(&app).is_err());
+            let _ = app.update(Msg::StorePassword("fixture-only".to_string().into()));
+            if path.ends_with("JKS.store") {
+                assert!(check(&app).is_err());
+                let _ = app.update(Msg::KeyPassword("distinct-fixture".to_string().into()));
+            }
+            assert_eq!(check(&app).unwrap().len(), 64);
+        }
         let built = edit::assemble(
             index.clone(),
             edits.clone(),
             apk.clone(),
-            settings,
-            out,
+            app.settings.clone(),
+            out.clone(),
             "edited.apk".into(),
             tx,
             cancel,
@@ -761,6 +786,21 @@ mod tests {
         .unwrap();
         let signed = built.signed.unwrap().unwrap();
         assert!(built.unsigned.is_file());
+        if app.settings.custom_keystore.is_some() {
+            let (tx, _rx) = mpsc::channel(64);
+            let (_stop, cancel) = oneshot::channel();
+            let upgrade = pulse_workflows::patch::patch(
+                app.settings.clone(),
+                signed.clone(),
+                out,
+                "upgrade.apk".into(),
+                tx,
+                cancel,
+            )
+            .await
+            .unwrap();
+            assert!(upgrade.signed.unwrap().unwrap().is_file());
+        }
         let result = Index::open(&signed).unwrap();
         let selected = app.explorer.selected.unwrap();
         assert!(

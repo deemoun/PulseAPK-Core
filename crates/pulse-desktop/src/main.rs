@@ -47,6 +47,7 @@ enum Field {
     Java,
     Apktool,
     Signer,
+    Keystore,
     Adb,
 }
 #[derive(Clone, Debug)]
@@ -68,6 +69,10 @@ enum Msg {
     Fixture(fixture::Event),
     Debugger(debugger::Event),
     PatchName(String),
+    CustomKey(bool),
+    Alias(String),
+    StorePassword(pulse_core::Password),
+    KeyPassword(pulse_core::Password),
     UberSigner(bool),
     UberDebugKey(bool),
     Apktool(bool),
@@ -405,15 +410,43 @@ impl App {
             _ if self.running.is_some() => (),
             Msg::Shortcut(action) => return self.shortcut(action),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
+            Msg::CustomKey(on) => {
+                if on {
+                    self.settings.use_uber_signer = false;
+                    self.settings.use_uber_debug_key = false;
+                    self.settings
+                        .custom_keystore
+                        .get_or_insert_with(Default::default);
+                } else {
+                    self.settings.custom_keystore = None
+                }
+            }
+            Msg::Alias(value) => {
+                if let Some(k) = &mut self.settings.custom_keystore {
+                    k.alias = value
+                }
+            }
+            Msg::StorePassword(value) => {
+                if let Some(k) = &mut self.settings.custom_keystore {
+                    k.store_password = value
+                }
+            }
+            Msg::KeyPassword(value) => {
+                if let Some(k) = &mut self.settings.custom_keystore {
+                    k.key_password = value
+                }
+            }
             Msg::UberSigner(value) => {
                 self.settings.use_uber_signer = value;
                 if value {
+                    self.settings.custom_keystore = None;
                     self.settings.use_uber_debug_key = false;
                 }
             }
             Msg::UberDebugKey(value) => {
                 self.settings.use_uber_debug_key = value;
                 if value {
+                    self.settings.custom_keystore = None;
                     self.settings.use_uber_signer = false;
                 }
             }
@@ -624,6 +657,16 @@ impl App {
                 Field::Java => self.settings.java_path = value,
                 Field::Apktool => self.settings.apktool_path = value,
                 Field::Signer => self.settings.ubersign_path = value,
+                Field::Keystore => {
+                    if let Some(k) = &mut self.settings.custom_keystore
+                        && k.path != value
+                    {
+                        *k = pulse_core::CustomKeystore {
+                            path: value,
+                            ..Default::default()
+                        };
+                    }
+                }
                 Field::Adb => {
                     self.settings.adb_path = value;
                     self.serial.clear();
@@ -942,6 +985,15 @@ impl App {
     }
 
     fn sign_controls(&self) -> Column<'_, Msg> {
+        if let Some(k) = &self.settings.custom_keystore {
+            return column![
+                text(format!("{} • {}", self.tr("CustomKey"), k.alias)).font(MEDIUM),
+                button(self.tr("MenuSettings"))
+                    .style(design::secondary)
+                    .on_press(Msg::Page(Tool(Job::Check)))
+            ]
+            .spacing(7);
+        }
         if self.settings.use_uber_debug_key {
             return column![
                 text(self.tr("UberDebugKey")).font(MEDIUM),
@@ -1010,7 +1062,40 @@ impl App {
                 .on_toggle_maybe(idle.then_some(Msg::UberSigner))
         ]
         .spacing(12);
-        if !s.use_uber_signer {
+        tools = tools.push(
+            checkbox(s.custom_keystore.is_some())
+                .style(design::checkbox)
+                .label(self.tr("CustomKey"))
+                .on_toggle_maybe(idle.then_some(Msg::CustomKey)),
+        );
+        if let Some(k) = &s.custom_keystore {
+            tools = tools
+                .push(self.field("StorePath", Field::Keystore, &k.path))
+                .push(
+                    text_input(self.tr("StoreAlias"), &k.alias)
+                        .style(design::input)
+                        .padding(9)
+                        .on_input_maybe(idle.then_some(Msg::Alias)),
+                )
+                .push(
+                    row![
+                        text_input(self.tr("StorePassword"), k.store_password.expose())
+                            .secure(true)
+                            .padding(9)
+                            .style(design::input)
+                            .on_input_maybe(
+                                idle.then_some(|v: String| Msg::StorePassword(v.into()))
+                            ),
+                        text_input(self.tr("KeyPassword"), k.key_password.expose())
+                            .secure(true)
+                            .padding(9)
+                            .style(design::input)
+                            .on_input_maybe(idle.then_some(|v: String| Msg::KeyPassword(v.into())))
+                    ]
+                    .spacing(10),
+                )
+                .push(text(self.tr("KeyHint")).size(13).style(design::muted));
+        } else if !s.use_uber_signer {
             tools = tools.push(
                 checkbox(s.use_uber_debug_key)
                     .style(design::checkbox)
@@ -1549,6 +1634,30 @@ mod tests {
         let _ = app.update(Msg::FridaDiagnostics(false));
         assert!(!app.settings.frida_diagnostics);
     }
+    #[test]
+    fn custom_signing_is_exclusive_and_changing_path_clears_secrets() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        app.page = Tool(Job::Check);
+        let _ = app.update(Msg::UberSigner(true));
+        let _ = app.update(Msg::CustomKey(true));
+        assert!(!app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
+        let _ = app.update(Msg::Edit(Field::Keystore, "one.jks".into()));
+        let _ = app.update(Msg::Alias("first".into()));
+        let _ = app.update(Msg::StorePassword("password".to_string().into()));
+        let _ = app.update(Msg::KeyPassword("private".to_string().into()));
+        let _ = app.view();
+        let _ = app.update(Msg::Edit(Field::Keystore, "two.p12".into()));
+        let k = app.settings.custom_keystore.as_ref().unwrap();
+        assert!(
+            k.alias.is_empty()
+                && k.store_password.expose().is_empty()
+                && k.key_password.expose().is_empty()
+        );
+        let _ = app.update(Msg::UberDebugKey(true));
+        assert!(app.settings.custom_keystore.is_none());
+    }
+
     #[test]
     fn shared_key_is_opt_in_and_exclusive() {
         let mut app = App::new();

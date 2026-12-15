@@ -35,6 +35,10 @@ pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)
         break;
     }
     // An imported compatibility preference must never activate Java.
+    if prefs.custom_keystore.is_some() {
+        prefs.use_uber_signer = false;
+        prefs.use_uber_debug_key = false;
+    }
     if prefs.use_uber_debug_key {
         prefs.use_uber_signer = false;
     }

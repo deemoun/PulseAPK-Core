@@ -132,7 +132,7 @@ Choose language and theme in
 [Settings](images/rust-settings.png). The console retains filtering
 and copying. New file hints and console text use the nine desktop locales.
 
-## Native debug signing
+## Native signing
 
 Sign APK and automatic signing after Build APK use Rust by default. Standalone
 signing accepts unsigned APKs and works without Java or the Android SDK.
@@ -140,12 +140,32 @@ Apktool still requires Java for decoding and rebuilding. Rust aligns stored
 native libraries to 16 KiB and other stored entries to four bytes, then checks
 alignment and the signing certificate before publishing the output.
 
-Rust looks for its current debug identity, then the existing identity under
+By default, Rust looks for its current debug identity, then the existing identity under
 `rust-preview/`, then the standard
 `~/.android/debug.keystore`. If none exists, it creates an unencrypted
 debug key in `rust/debug-identity.pem` under the PulseAPK profile.
 Keep that file private. An unreadable keystore causes an error. These keys
 are for debugging only.
+
+### Signing with your own keystore
+
+1. In **Settings**, enable **Custom keystore** and browse to a JKS or PKCS#12
+   file (up to 16 MiB). Select the file first. Changing it clears the alias and passwords.
+2. Enter the key alias exactly as stored and the keystore password. For a JKS
+   entry with a separate key password, enter it in the second password field.
+   Leave that field blank to use the store password. PKCS#12 uses one password.
+3. **Check tools** prints the SHA-256 certificate fingerprint in the console.
+   Compare it with the installed app's signing certificate before an upgrade.
+   **Save** keeps the path and alias. Re-enter passwords after restarting.
+4. Use **Sign APK**, **Build APK**, **Patch APK** or **Rebuild & sign** in
+   the Smali explorer. All four use the same native signing configuration.
+   Errors stop signing without selecting another key. A successful build
+   remains available as an unsigned APK if signing fails.
+
+The Java signer and shared debug key are mutually exclusive with a custom
+keystore. The tested configuration uses RSA-2048 and Android API 37. Keep
+your signing identity backed up separately. A new key with the same alias
+cannot replace an existing app signed by an unrelated key.
 
 ### Updating apps previously signed with Uber's debug key
 
@@ -268,7 +288,7 @@ press Enter for the first match. Find text in the code or copy the class.
    for a second click before discarding all edits to the current class.
 3. Choose **Build APK** for unsigned output or **Rebuild & sign** for both.
    Pick a new unsigned filename, such as `edited.apk`. Signing also creates
-   `edited_signed.apk` using the configured debug signer. Neither output
+   `edited_signed.apk` using the configured signer. Neither output
    overwrites existing files. An unsigned build survives signing failure.
 
 The explorer uses a temporary native project and reassembles only the

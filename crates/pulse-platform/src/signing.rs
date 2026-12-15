@@ -1,4 +1,4 @@
-// Local debug signing only. No release credentials or private key bytes in logs.
+// Native signing. Never log credentials or private key bytes.
 use apk::{
     archive::ApkLayout,
     sign::{Keystore, Signer, SigningIdentity, verify},
@@ -129,6 +129,37 @@ fn identity(profile: &Path, android: &Path) -> Result<SigningIdentity> {
     Ok(SigningIdentity::from_pem_file(pem)?)
 }
 
+fn custom_identity(config: &pulse_core::CustomKeystore) -> Result<SigningIdentity> {
+    let path = Path::new(&config.path);
+    if !path.is_absolute() || !path.is_file() {
+        return Err("StorePathError".into());
+    }
+    if config.alias.trim().is_empty() {
+        return Err("StoreAliasError".into());
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    const MAX: u64 = 16 * 1024 * 1024;
+    File::open(path)?.take(MAX + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX {
+        return Err("Keystore exceeds the 16 MiB size limit".into());
+    }
+    let store = Keystore::from_bytes(&bytes, config.store_password.expose())
+        .map_err(|_| "StoreOpenError")?;
+    if !store.aliases().contains(&config.alias) {
+        return Err("StoreAliasError".into());
+    }
+    let pass = config.key_password.expose();
+    store
+        .identity(&config.alias, (!pass.is_empty()).then_some(pass))
+        .map_err(|_| "StoreKeyError".into())
+}
+
+pub fn check_keystore(config: &pulse_core::CustomKeystore) -> std::result::Result<String, String> {
+    custom_identity(config)
+        .map(|key| hex_digest(&key.certificate().sha256_fingerprint()))
+        .map_err(|e| e.to_string())
+}
+
 fn unsigned(input: &Path) -> Result<()> {
     let mut file = File::open(input)?;
     if ApkLayout::read(&mut file)?.signing_block.is_some() {
@@ -177,11 +208,13 @@ fn perform(
     profile: &Path,
     android: &Path,
     compatibility: Option<&Path>,
+    custom: Option<&pulse_core::CustomKeystore>,
 ) -> Result<String> {
     unsigned(input)?;
-    let id = match compatibility {
-        Some(path) => compatible_identity(profile, path)?,
-        None => identity(profile, android)?,
+    let id = match (custom, compatibility) {
+        (Some(config), _) => custom_identity(config)?,
+        (None, Some(path)) => compatible_identity(profile, path)?,
+        (None, None) => identity(profile, android)?,
     };
     let digest = id.certificate().sha256_fingerprint();
     let signer = Signer::new(id).native_library_page_size(apk::native::PageSize::SixteenKiB);
@@ -207,6 +240,7 @@ pub async fn sign(
     if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
         return Err("Cancelled".into());
     }
+    let custom = settings.custom_keystore.clone();
     let compatibility = settings
         .use_uber_debug_key
         .then(|| PathBuf::from(&settings.ubersign_path));
@@ -220,6 +254,7 @@ pub async fn sign(
             &crate::profile::root()?,
             &android,
             compatibility.as_deref(),
+            custom.as_ref(),
         )
     })
     .await
@@ -329,12 +364,52 @@ mod tests {
     }
 
     #[test]
+    fn invalid_custom_store_cannot_fall_back_to_debug() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("input.apk");
+        let output = root.path().join("output.apk");
+        let mut zip = zip::ZipWriter::new(File::create(&input).unwrap());
+        zip.start_file(
+            "AndroidManifest.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"fixture").unwrap();
+        zip.finish().unwrap();
+        let store = pulse_core::CustomKeystore {
+            path: root.path().join("missing.jks").display().to_string(),
+            ..Default::default()
+        };
+        let err = perform(
+            &input,
+            &output,
+            root.path(),
+            &root.path().join("none"),
+            None,
+            Some(&store),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "StorePathError");
+        assert!(!output.exists() && !root.path().join("rust").exists());
+    }
+
+    #[test]
     fn invalid_input_creates_no_key_or_output() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("bad.apk");
         let dest = root.path().join("output.apk");
         fs::write(&path, b"broken").unwrap();
-        assert!(perform(&path, &dest, root.path(), &root.path().join("none"), None).is_err());
+        assert!(
+            perform(
+                &path,
+                &dest,
+                root.path(),
+                &root.path().join("none"),
+                None,
+                None
+            )
+            .is_err()
+        );
         assert!(!dest.exists() && !root.path().join("rust").exists());
     }
 
@@ -346,7 +421,7 @@ mod tests {
         let output = PathBuf::from(std::env::var_os("PULSE_TEST_SIGNED").unwrap());
         assert!(!output.exists());
         let missing = root.path().join("missing");
-        perform(&input, &output, root.path(), &missing, None).unwrap();
+        perform(&input, &output, root.path(), &missing, None, None).unwrap();
         assert!(unsigned(&output).is_err());
         let tampered = root.path().join("tampered.apk");
         let mut data = fs::read(output).unwrap();

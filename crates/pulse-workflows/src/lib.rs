@@ -110,7 +110,7 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
     if matches!(job, Job::Decode | Job::Build) && !s.use_apktool {
         return Err("ApktoolDisabled".into());
     }
-    if job == Job::Sign && !s.use_uber_signer {
+    if job == Job::Sign && (s.custom_keystore.is_some() || !s.use_uber_signer) {
         return Err("SignerDisabled".into());
     }
     if !input.is_absolute() {
@@ -232,7 +232,7 @@ pub async fn run(
         let _ = staging.unwrap().keep();
         return Ok(Some(output));
     }
-    if job == Job::Sign && !settings.use_uber_signer {
+    if job == Job::Sign && (settings.custom_keystore.is_some() || !settings.use_uber_signer) {
         if !input.is_absolute()
             || !input.is_file()
             || !input
@@ -246,7 +246,11 @@ pub async fn run(
         pulse_platform::signing::sign(
             &settings,
             input,
-            dir.join("debug-signed.apk"),
+            dir.join(if settings.custom_keystore.is_some() {
+                "signed.apk"
+            } else {
+                "debug-signed.apk"
+            }),
             &log,
             &mut cancel,
         )
@@ -255,6 +259,15 @@ pub async fn run(
         return Ok(Some(dir));
     }
     let mut output = None;
+    if job == Job::Check
+        && let Some(config) = settings.custom_keystore.clone()
+    {
+        let digest =
+            tokio::task::spawn_blocking(move || pulse_platform::signing::check_keystore(&config))
+                .await
+                .map_err(|e| e.to_string())??;
+        let _ = log.try_send(format!("• SHA-256 {digest}\n"));
+    }
     let mut failures = vec![];
     for step in plan(&settings, job, &input, workspace)? {
         let _ = log.try_send(format!("\n• {}\n", step.name));

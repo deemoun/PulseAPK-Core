@@ -120,7 +120,7 @@ pub async fn build(
         if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
             return Err("Cancelled".into());
         }
-        if !s.use_uber_signer {
+        if s.custom_keystore.is_some() || !s.use_uber_signer {
             let staged = dir.join("debug-signed.apk");
             pulse_platform::signing::sign(&s, unsigned.clone(), staged.clone(), &log, &mut cancel)
                 .await?;

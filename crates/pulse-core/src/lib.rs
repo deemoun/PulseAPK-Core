@@ -17,6 +17,7 @@ pub struct Settings {
     pub sign_apk: bool,
     pub use_uber_signer: bool,
     pub use_uber_debug_key: bool,
+    pub custom_keystore: Option<CustomKeystore>,
     pub use_apktool: bool,
     pub frida_diagnostics: bool,
     pub frida_fixture_debug: bool,
@@ -40,6 +41,7 @@ impl Default for Settings {
             sign_apk: true,
             use_uber_signer: false,
             use_uber_debug_key: false,
+            custom_keystore: None,
             use_apktool: false,
             frida_diagnostics: false,
             frida_fixture_debug: false,
@@ -69,4 +71,54 @@ pub struct Step {
     pub name: &'static str,
     pub command: CommandSpec,
     pub expected: Option<PathBuf>,
+}
+
+// A settings snapshot is cloned into async jobs. Keep one zeroizing copy
+// of each credential, including while a signing job is running.
+#[derive(Clone, Default)]
+pub struct Password(std::sync::Arc<zeroize::Zeroizing<String>>);
+impl From<String> for Password {
+    fn from(value: String) -> Self {
+        Self(std::sync::Arc::new(zeroize::Zeroizing::new(value)))
+    }
+}
+impl Password {
+    pub fn expose(&self) -> &str {
+        self.0.as_str()
+    }
+}
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CustomKeystore {
+    pub path: String,
+    pub alias: String,
+    #[serde(skip)]
+    pub store_password: Password,
+    #[serde(skip)]
+    pub key_password: Password,
+}
+
+#[test]
+fn credentials_are_session_only() {
+    let cfg = Settings {
+        custom_keystore: Some(CustomKeystore {
+            path: "test.jks".into(),
+            alias: "test".into(),
+            store_password: "store-secret".to_string().into(),
+            key_password: "key-secret".to_string().into(),
+        }),
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&cfg).unwrap();
+    assert!(!json.contains("secret") && !format!("{cfg:?}").contains("secret"));
+    let restored: Settings = serde_json::from_str(&json).unwrap();
+    let k = restored.custom_keystore.unwrap();
+    assert_eq!(k.alias, "test");
+    assert!(k.store_password.expose().is_empty() && k.key_password.expose().is_empty());
 }
