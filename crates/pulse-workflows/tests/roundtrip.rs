@@ -315,3 +315,30 @@ fn tool_checks_follow_enabled_engines() {
         assert_eq!(checks.iter().map(|s| s.name).collect::<Vec<_>>(), expected);
     }
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated user profile, unsigned APK and pinned signer JAR"]
+async fn standalone_shared_debug_key() {
+    let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+    let out = tempfile::tempdir().unwrap();
+    let mut settings = Settings {
+        use_uber_debug_key: true,
+        ubersign_path: std::env::var("PULSE_TEST_UBER_DEBUG").unwrap(),
+        java_path: "missing-java".into(),
+        decode_sources: false,
+        ..Default::default()
+    };
+    invoke(settings.clone(), Job::Check, apk.clone(), out.path())
+        .await
+        .unwrap();
+    settings.ubersign_path = "absent.jar".into();
+    let result = invoke(settings, Job::Sign, apk, out.path())
+        .await
+        .unwrap()
+        .unwrap();
+    std::fs::copy(
+        result.join("debug-signed.apk"),
+        std::env::var_os("PULSE_TEST_SIGNED").unwrap(),
+    )
+    .unwrap();
+}

@@ -148,11 +148,32 @@ debug key in `rust/debug-identity.pem` under the PulseAPK profile.
 Keep that file private. An unreadable keystore causes an error. These keys
 are for debugging only.
 
-Android updates require a matching signing identity. Rust uses the local
-debug key. Uber APK Signer may instead use its own embedded debug key. For
-an app previously signed with that key, enable **Uber APK Signer** in
-Settings to use it again. Switching engines alone cannot recover a missing
-private key. See [upgrade results](benchmarks/apk-2.0.6/upgrades/README.md).
+### Updating apps previously signed with Uber's debug key
+
+Android requires matching signing identities for these updates. Keep the
+default local key for new development. For a test app previously signed
+with the embedded Uber APK Signer 1.3.0 key, use the following steps.
+
+1. In [Settings](images/rust-uber-compatibility.png), leave **Uber APK Signer
+   (Java)** off. Select **Rust signing with Uber’s shared debug key**.
+2. Select the pinned Uber APK Signer 1.3.0 JAR or use **Get Ubersigner** once.
+   PulseAPK reads this archive as data and never invokes Java for this mode.
+3. Choose **Check tools** to verify and cache the key, then **Save**. The
+   first signature can also initialize the cache. Both **Sign APK** and
+   **Build APK** with signing enabled use the selection.
+4. Turn the option off to return to your local identity. The shared test
+   key is publicly available, so anyone can sign with it. Never use it for
+   production or for installations that must authenticate their publisher.
+
+Rust verifies the archive digest before parsing, then pins both the keystore
+and signing certificate. Only the test keystore is cached in the PulseAPK
+profile at `rust/uber-1.3.0-debug.keystore`. Once cached, signing needs
+neither the JAR nor a JVM. A damaged cache stops signing. To recover, move
+only that cache file aside and repeat the import. Existing SDK and local
+debug identities remain untouched.
+
+This option cannot replace a custom signing key or the original publisher's
+key. See [emulator evidence](benchmarks/apk-2.0.6/upgrades/README.md).
 
 ## First run
 
@@ -271,7 +292,7 @@ python3 scripts/test-rust-android.py
 # Optional network test, downloads to a temporary directory
 cargo test -p pulse-platform tools::tests::downloads -- --ignored
 # Optional local test, requires Java, both tools and an owned APK
-PULSE_TEST_APK=/absolute/path/to/fixture.apk cargo test -p pulse-workflows --test roundtrip -- --ignored
+PULSE_TEST_APK=/absolute/path/to/fixture.apk cargo test -p pulse-workflows --test roundtrip -- --ignored --exact roundtrip
 ```
 
 ## Remaining work

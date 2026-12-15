@@ -11,6 +11,41 @@ publishers' signing keys were never needed. No production keys were tested.
 | Fossify Calculator | 10 | 11 | 12 |
 | Simple Keyboard | 150 | 151 | 152 |
 
+## Native Uber compatibility
+
+[All three apps](compatibility.txt) upgraded twice on the same disposable
+Android 17 configuration. Initial installs were locally rebuilt with Apktool
+and signed by Uber APK Signer 1.3.0 with its embedded debug key. Android
+rejected a different local key first and retained the starting version.
+The first accepted update came from a Rust run with the pinned JAR available
+as a data file. The second came from a new Rust process with a nonexistent
+JAR path and only the previously cached debug identity. Both runs used
+an isolated HOME, no Java or Android environment variables and an empty
+executable search path. Only the bundled Rust DEX helper was addressed
+explicitly. Android SDK tools were used separately for verification and
+emulator control.
+
+All six updates reached the foreground and retained their UID and original
+install timestamp. The full SHA-256 certificate fingerprint matched the
+initial install every time. This does not establish app-specific data
+integrity or compatibility with other signing keys.
+
+To repeat, use the same ordered APKs and legacy starting builds as below.
+Use an empty test profile, an absolute path to the pinned JAR and a fresh
+output directory for each run. Run this after preparing the legacy inputs.
+
+```sh
+mkdir "$work/compat-home"
+(
+    unset ANDROID_HOME ANDROID_SDK_ROOT JAVA_HOME PULSE_FRAMEWORK_APK
+    export HOME="$work/compat-home"
+    PATH=/nonexistent PULSE_TEST_UBER_DEBUG="$signer" target/release/examples/upgrade_fixture "$work/compat" "$@"
+    PATH=/nonexistent PULSE_TEST_UBER_DEBUG="$work/absent.jar" target/release/examples/upgrade_fixture "$work/offline" "$@"
+    PATH=/nonexistent target/release/examples/upgrade_fixture "$work/local" "$@"
+)
+python3 scripts/test-emulator-upgrades.py "$work" "$serial" --compat
+```
+
 ## Observations
 
 - **Different keys.** Uber APK Signer 1.3.0 selected its embedded certificate

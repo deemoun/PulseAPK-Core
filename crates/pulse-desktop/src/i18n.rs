@@ -277,6 +277,11 @@ fn embedded_catalogs() {
             "Appearance",
             "Toolchain",
             "ToolHint",
+            "UberDebugKey",
+            "SharedDebug",
+            "UberImport",
+            "UberKeyMissing",
+            "UberKeyInvalid",
             "GetJava",
             "GetAdb",
             "SignerDisabled",
@@ -300,10 +305,10 @@ fn embedded_catalogs() {
 
 pub fn error(index: usize, e: &str) -> String {
     let key = match e {
-        "UpdateKeyMismatch" | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned"
-        | "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
-        | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"
-        | "NewVideo" => {
+        "UberKeyMissing" | "UberKeyInvalid" | "UpdateKeyMismatch" | "ApktoolDisabled"
+        | "SignerDisabled" | "AlreadySigned" | "NoDevice" | "InvalidActivity"
+        | "InvalidPackage" | "InvalidApk" | "DetectFailed" | "Timeout" | "DeviceFailed"
+        | "Cancelled" | "RecordingFailed" | "InvalidVideo" | "NewVideo" => {
             return lookup(LANGUAGES[index].0, e).unwrap_or(e).into();
         }
         "Choose an existing APK file." | "Select an APK file." => "InvalidApk",

@@ -1,0 +1,15 @@
+17
+37
+16384
+net.gsantner.markor Uber/native SHA-256 1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953
+net.gsantner.markor mismatch INSTALL_FAILED_UPDATE_INCOMPATIBLE version 164 same UID and first install time original retained
+net.gsantner.markor compat Success version 165 same UID and first install time foreground
+net.gsantner.markor offline Success version 166 same UID and first install time foreground
+org.fossify.math Uber/native SHA-256 1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953
+org.fossify.math mismatch INSTALL_FAILED_UPDATE_INCOMPATIBLE version 10 same UID and first install time original retained
+org.fossify.math compat Success version 11 same UID and first install time foreground
+org.fossify.math offline Success version 12 same UID and first install time foreground
+rkr.simplekeyboard.inputmethod Uber/native SHA-256 1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953
+rkr.simplekeyboard.inputmethod mismatch INSTALL_FAILED_UPDATE_INCOMPATIBLE version 150 same UID and first install time original retained
+rkr.simplekeyboard.inputmethod compat Success version 151 same UID and first install time foreground
+rkr.simplekeyboard.inputmethod offline Success version 152 same UID and first install time foreground

@@ -29,6 +29,10 @@ const SIGNER: Asset = Asset {
     digest: "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835",
 };
 
+pub(crate) fn is_pinned_signer(bytes: &[u8]) -> bool {
+    format!("{:x}", Sha256::digest(bytes)) == SIGNER.digest
+}
+
 fn publish(path: &Path, bytes: &[u8], digest: &str) -> io::Result<()> {
     if format!("{:x}", Sha256::digest(bytes)) != digest {
         return Err(io::Error::other("SHA-256 mismatch. Download discarded."));

@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 
 APPS = [
@@ -13,7 +12,7 @@ APPS = [
 ]
 
 
-def main(root, serial, clean_only=False):
+def main(root, serial, mode):
     sdk = Path(os.environ["ANDROID_HOME"])
     tools = sdk / "build-tools" / "36.0.0"
 
@@ -51,7 +50,18 @@ def main(root, serial, clean_only=False):
     for i, (pkg, v, activity) in enumerate(APPS):
         if adb("shell", "pm", "path", pkg, check=False).startswith("package:"):
             raise RuntimeError("Requires an empty emulator")
-        if clean_only:
+        if mode == "--compat":
+            base = next((root / f"legacy-{i}").glob("*.apk"))
+            wrong = root / "local" / f"{i}-1_signed.apk"
+            update = root / "compat" / f"{i}-1_signed.apk"
+            offline = root / "offline" / f"{i}-2_signed.apk"
+            fingerprint = cert(base)
+            if not (cert(wrong) != fingerprint == cert(update) == cert(offline)):
+                raise RuntimeError("Unexpected compatibility certificate")
+            print(pkg, "Uber/native SHA-256", fingerprint)
+            runs = [(base, v, [(wrong, v, "mismatch"), (update, v+1, "compat"),
+                               (offline, v+2, "offline")])]
+        elif mode == "--clean-only":
             base, update = [root / "clean" / f"{i}-{j}_signed.apk" for j in (1, 2)]
             fingerprint = cert(base)
             if cert(update) != fingerprint:
@@ -89,4 +99,12 @@ def main(root, serial, clean_only=False):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2], "--clean-only" in sys.argv[3:])
+    import argparse
+    args = argparse.ArgumentParser()
+    args.add_argument("root", type=Path)
+    args.add_argument("serial")
+    modes = args.add_mutually_exclusive_group()
+    for option in ("--clean-only", "--compat"):
+        modes.add_argument(option, dest="mode", action="store_const", const=option)
+    options = args.parse_args()
+    main(options.root, options.serial, options.mode)

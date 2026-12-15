@@ -34,6 +34,10 @@ pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)
         source = format!("Loaded {}", file.display());
         break;
     }
+    // An imported compatibility preference must never activate Java.
+    if prefs.use_uber_debug_key {
+        prefs.use_uber_signer = false;
+    }
     for (value, name) in [
         (&mut prefs.apktool_path, "apktool.jar"),
         (&mut prefs.ubersign_path, "ubersigner.jar"),

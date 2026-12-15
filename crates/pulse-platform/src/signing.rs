@@ -5,13 +5,89 @@ use apk::{
 };
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+// Public test identity distributed with Uber APK Signer 1.3.0. Never
+// substitute a local key when compatibility was explicitly requested.
+const UBER_CERT: &str = "1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953";
+const UBER_STORE: &str = "161a0018f33277e842534f5443fdd36683359b4950f4dc006c1648895cb073b2";
+const CACHE: &str = "rust/uber-1.3.0-debug.keystore";
+
+fn shared_identity(bytes: &[u8]) -> Result<SigningIdentity> {
+    use sha2::{Digest, Sha256};
+    if format!("{:x}", Sha256::digest(bytes)) != UBER_STORE {
+        return Err("UberKeyInvalid".into());
+    }
+    let store = Keystore::from_bytes(bytes, "android")?;
+    let alias = store
+        .aliases()
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case("androiddebugkey"))
+        .ok_or("UberKeyInvalid")?;
+    let key = store.identity(&alias, None)?;
+    let fingerprint = key.certificate().sha256_fingerprint();
+    if hex_digest(&fingerprint) != UBER_CERT {
+        return Err("UberKeyInvalid".into());
+    }
+    Ok(key)
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn cached_identity(path: &Path) -> Result<SigningIdentity> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    File::open(path)?.take(4097).read_to_end(&mut bytes)?;
+    shared_identity(&bytes)
+}
+
+fn compatible_identity(profile: &Path, source: &Path) -> Result<SigningIdentity> {
+    let cache = profile.join(CACHE);
+    if cache.try_exists()? {
+        return cached_identity(&cache);
+    }
+    if !source.is_absolute() || !source.is_file() {
+        return Err("UberKeyMissing".into());
+    }
+    // The JAR is read as data only. Check the exact same bytes we parse.
+    let mut jar = Zeroizing::new(Vec::new());
+    File::open(source)?
+        .take(32 * 1024 * 1024 + 1)
+        .read_to_end(&mut jar)?;
+    if !crate::tools::is_pinned_signer(&jar) {
+        return Err("UberKeyInvalid".into());
+    }
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(jar.as_slice()))?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    zip.by_name("debug.keystore")?
+        .take(4097)
+        .read_to_end(&mut bytes)?;
+    let key = shared_identity(&bytes)?;
+    let folder = profile.join("rust");
+    fs::create_dir_all(&folder)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    match tmp.persist_noclobber(&cache) {
+        Ok(_) => Ok(key),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => cached_identity(&cache),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn check_compatibility(source: &str) -> std::result::Result<(), String> {
+    let profile = crate::profile::root().map_err(|e| e.to_string())?;
+    compatible_identity(&profile, Path::new(source))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
 
 fn identity(profile: &Path, android: &Path) -> Result<SigningIdentity> {
     let dir = profile.join("rust");
@@ -95,9 +171,18 @@ fn aligned(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn perform(input: &Path, output: &Path, profile: &Path, android: &Path) -> Result<String> {
+fn perform(
+    input: &Path,
+    output: &Path,
+    profile: &Path,
+    android: &Path,
+    compatibility: Option<&Path>,
+) -> Result<String> {
     unsigned(input)?;
-    let id = identity(profile, android)?;
+    let id = match compatibility {
+        Some(path) => compatible_identity(profile, path)?,
+        None => identity(profile, android)?,
+    };
     let digest = id.certificate().sha256_fingerprint();
     let signer = Signer::new(id).native_library_page_size(apk::native::PageSize::SixteenKiB);
     signer.sign(input, output)?;
@@ -106,16 +191,14 @@ fn perform(input: &Path, output: &Path, profile: &Path, android: &Path) -> Resul
     if verified.certificate().sha256_fingerprint() != digest {
         return Err("Unexpected signing certificate".into());
     }
-    let hex = digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let hex = hex_digest(&digest);
     Ok(format!("Rust • {:?} • SHA-256 {hex}\n", verified.schemes))
 }
 
 /// Output belongs to an unpublished job directory. Await the worker even when
 /// cancelled to prevent a late write after directory cleanup.
 pub async fn sign(
+    settings: &pulse_core::Settings,
     input: PathBuf,
     output: PathBuf,
     log: &mpsc::Sender<String>,
@@ -124,11 +207,20 @@ pub async fn sign(
     if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
         return Err("Cancelled".into());
     }
+    let compatibility = settings
+        .use_uber_debug_key
+        .then(|| PathBuf::from(&settings.ubersign_path));
     let result = tokio::task::spawn_blocking(move || -> Result<String> {
         let android = dirs::home_dir()
             .ok_or("Home directory unavailable")?
             .join(".android/debug.keystore");
-        perform(&input, &output, &crate::profile::root()?, &android)
+        perform(
+            &input,
+            &output,
+            &crate::profile::root()?,
+            &android,
+            compatibility.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -142,6 +234,62 @@ pub async fn sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_compatibility_input_never_creates_a_key() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("signer.jar");
+        assert_eq!(
+            compatible_identity(root.path(), &archive)
+                .err()
+                .unwrap()
+                .to_string(),
+            "UberKeyMissing"
+        );
+        fs::write(&archive, b"not a pinned archive").unwrap();
+        assert_eq!(
+            compatible_identity(root.path(), &archive)
+                .err()
+                .unwrap()
+                .to_string(),
+            "UberKeyInvalid"
+        );
+        assert!(!root.path().join("rust").exists());
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Uber APK Signer 1.3.0 JAR"]
+    fn pinned_key_is_isolated_and_checked_on_reuse() {
+        let root = tempfile::tempdir().unwrap();
+        let source = PathBuf::from(std::env::var_os("PULSE_TEST_UBER_DEBUG").unwrap());
+        let missing = root.path().join("absent");
+        let local = identity(root.path(), &missing).unwrap();
+        let imported = compatible_identity(root.path(), &source).unwrap();
+        assert_ne!(imported.certificate().der(), local.certificate().der());
+        assert_eq!(
+            hex_digest(&imported.certificate().sha256_fingerprint()),
+            UBER_CERT
+        );
+        assert_eq!(
+            compatible_identity(root.path(), &missing)
+                .unwrap()
+                .certificate()
+                .der(),
+            imported.certificate().der()
+        );
+        fs::write(root.path().join(CACHE), b"corrupted").unwrap();
+        assert_eq!(
+            compatible_identity(root.path(), &source)
+                .err()
+                .unwrap()
+                .to_string(),
+            "UberKeyInvalid"
+        );
+        assert_eq!(
+            identity(root.path(), &missing).unwrap().certificate().der(),
+            local.certificate().der()
+        );
+    }
 
     #[test]
     fn stable_identity_and_no_silent_key_change() {
@@ -186,7 +334,7 @@ mod tests {
         let path = root.path().join("bad.apk");
         let dest = root.path().join("output.apk");
         fs::write(&path, b"broken").unwrap();
-        assert!(perform(&path, &dest, root.path(), &root.path().join("none")).is_err());
+        assert!(perform(&path, &dest, root.path(), &root.path().join("none"), None).is_err());
         assert!(!dest.exists() && !root.path().join("rust").exists());
     }
 
@@ -198,7 +346,7 @@ mod tests {
         let output = PathBuf::from(std::env::var_os("PULSE_TEST_SIGNED").unwrap());
         assert!(!output.exists());
         let missing = root.path().join("missing");
-        perform(&input, &output, root.path(), &missing).unwrap();
+        perform(&input, &output, root.path(), &missing, None).unwrap();
         assert!(unsigned(&output).is_err());
         let tampered = root.path().join("tampered.apk");
         let mut data = fs::read(output).unwrap();

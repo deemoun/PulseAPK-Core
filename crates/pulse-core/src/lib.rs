@@ -16,6 +16,7 @@ pub struct Settings {
     pub extract_to_apk_folder: bool,
     pub sign_apk: bool,
     pub use_uber_signer: bool,
+    pub use_uber_debug_key: bool,
     pub use_apktool: bool,
     pub theme_mode: String,
     #[serde(flatten)]
@@ -35,6 +36,7 @@ impl Default for Settings {
             extract_to_apk_folder: false,
             sign_apk: true,
             use_uber_signer: false,
+            use_uber_debug_key: false,
             use_apktool: false,
             theme_mode: "dark_mode".into(),
             extra: Default::default(),

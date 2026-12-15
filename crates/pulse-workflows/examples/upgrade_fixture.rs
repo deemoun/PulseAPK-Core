@@ -9,6 +9,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = args.next().ok_or("output directory required")?;
     fs::create_dir(&dir)?;
     let dir = dir.canonicalize()?;
+    let mut settings = Settings::default();
+    if let Some(source) = env::var_os("PULSE_TEST_UBER_DEBUG") {
+        settings.use_uber_debug_key = true;
+        settings.ubersign_path = source.into_string().map_err(|_| "non-UTF8 path")?;
+    }
     for (i, input) in args.enumerate() {
         let version = *[164, 10, 150].get(i).ok_or("unexpected fixture")?;
         let (tx, mut rx) = mpsc::channel(512);
@@ -37,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             fs::write(&manifest, xml.replace(&old, &new))?;
             let (_stop, stop) = oneshot::channel();
             let result = pulse_workflows::build::build(
-                Settings::default(),
+                settings.clone(),
                 project.clone(),
                 dir.clone(),
                 format!("{i}-{bump}.apk"),

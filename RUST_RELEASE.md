@@ -25,8 +25,10 @@ engines when both used the same key. Selecting the wrong key failed safely.
 | Java launcher and JAR downloads | Only used by compatible external engines. | Remove from runtime settings, downloads, checks and command construction after both compatibility paths retire. Keep independent reference tools in development and CI. |
 | SDK android.jar resource archive | Optional source for resolving Android framework attributes. | Use the existing framework-res.apk option and validate framework coverage on supported API levels. Removing the JVM does not require removing this data archive. |
 
-Keep both fallbacks opt-in. Before deleting Uber support, resolve the embedded
-debug key compatibility case for users who still need updates. Before deleting
+Keep both external engines opt-in. The native signer now supports the
+[shared Uber 1.3.0 debug identity](RUST_DESKTOP.md#updating-apps-previously-signed-with-ubers-debug-key)
+after a verified one-time import. Before removing the Java signer, validate
+other supported signing identities and Android versions. Before deleting
 Apktool, document migration for edited legacy projects. Re-decoding an original
 APK with Rust creates a new project and does not transfer existing edits.
 

@@ -51,6 +51,9 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
                 None,
             ))
         }
+        if s.use_uber_debug_key && !s.use_uber_signer {
+            pulse_platform::signing::check_compatibility(&s.ubersign_path)?;
+        }
         if s.is_device_tools_enabled {
             checks.push(step("ADB", &adb, &["version".as_ref()], None));
         }
@@ -236,8 +239,14 @@ pub async fn run(
         }
         let dir = workspace.join("signed");
         std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
-        pulse_platform::signing::sign(input, dir.join("debug-signed.apk"), &log, &mut cancel)
-            .await?;
+        pulse_platform::signing::sign(
+            &settings,
+            input,
+            dir.join("debug-signed.apk"),
+            &log,
+            &mut cancel,
+        )
+        .await?;
         let _ = staging.unwrap().keep();
         return Ok(Some(dir));
     }

@@ -56,6 +56,7 @@ enum Msg {
     ExtractBeside(bool),
     SignBuild(bool),
     UberSigner(bool),
+    UberDebugKey(bool),
     Apktool(bool),
     Name(String),
     Reveal,
@@ -314,7 +315,18 @@ impl App {
             }
             _ if self.running.is_some() => (),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
-            Msg::UberSigner(value) => self.settings.use_uber_signer = value,
+            Msg::UberSigner(value) => {
+                self.settings.use_uber_signer = value;
+                if value {
+                    self.settings.use_uber_debug_key = false;
+                }
+            }
+            Msg::UberDebugKey(value) => {
+                self.settings.use_uber_debug_key = value;
+                if value {
+                    self.settings.use_uber_signer = false;
+                }
+            }
             Msg::Apktool(value) => self.settings.use_apktool = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::Name(value) => self.name = value,
@@ -567,7 +579,9 @@ impl App {
             Msg::Install(tool) => {
                 let enabled = match tool {
                     Jar::Apktool => self.settings.use_apktool,
-                    Jar::Signer => self.settings.use_uber_signer,
+                    Jar::Signer => {
+                        self.settings.use_uber_signer || self.settings.use_uber_debug_key
+                    }
                 };
                 if !enabled || self.running.is_some() || self.page != Tool(Job::Check) {
                     return Task::none();
@@ -810,6 +824,13 @@ impl App {
     }
 
     fn sign_controls(&self) -> Column<'_, Msg> {
+        if self.settings.use_uber_debug_key {
+            return column![
+                text(self.tr("UberDebugKey")).font(MEDIUM),
+                text(self.tr("SharedDebug")).size(14),
+            ]
+            .spacing(7);
+        }
         let legacy = self.settings.use_uber_signer;
         column![
             text(if legacy {
@@ -867,10 +888,23 @@ impl App {
                 .on_toggle_maybe(idle.then_some(Msg::Apktool)),
             checkbox(s.use_uber_signer)
                 .style(design::checkbox)
-                .label("Uber APK Signer")
+                .label("Uber APK Signer (Java)")
                 .on_toggle_maybe(idle.then_some(Msg::UberSigner))
         ]
         .spacing(12);
+        if !s.use_uber_signer {
+            tools = tools.push(
+                checkbox(s.use_uber_debug_key)
+                    .style(design::checkbox)
+                    .label(self.tr("UberDebugKey"))
+                    .on_toggle_maybe(idle.then_some(Msg::UberDebugKey)),
+            );
+            if s.use_uber_debug_key {
+                tools = tools
+                    .push(text(self.tr("SharedDebug")).size(14))
+                    .push(text(self.tr("UberImport")).size(14).style(design::muted));
+            }
+        }
         if s.use_apktool || s.use_uber_signer {
             tools = tools.push(
                 row![
@@ -894,7 +928,7 @@ impl App {
                 Jar::Apktool,
             ),
             (
-                s.use_uber_signer,
+                s.use_uber_signer || s.use_uber_debug_key,
                 "UbersignPath",
                 Field::Signer,
                 &s.ubersign_path,
@@ -1306,6 +1340,19 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_key_is_opt_in_and_exclusive() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        assert!(!app.settings.use_uber_debug_key);
+        let _ = app.update(Msg::UberDebugKey(true));
+        assert!(app.settings.use_uber_debug_key && !app.settings.use_uber_signer);
+        let _ = app.update(Msg::UberSigner(true));
+        assert!(app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
+        let _ = app.update(Msg::UberSigner(false));
+        assert!(!app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
+    }
+
     #[test]
     fn download_requires_an_explicit_opt_in() {
         let mut app = App::new();
