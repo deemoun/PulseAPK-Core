@@ -105,3 +105,13 @@ FridaDiagnostics|Frida version and downloads|Версия и загрузки Fr
 GetFrida|Frida downloads ↗|Скачать Frida ↗|Завантажити Frida ↗|Descargar Frida ↗|下载 Frida ↗|Frida herunterladen ↗|Télécharger Frida ↗|Baixar Frida ↗|تنزيل Frida ↗
 FridaUnlinked|This build has no linked Frida Core library.|Эта сборка без библиотеки Frida Core.|Ця збірка без бібліотеки Frida Core.|Esta compilación no incluye Frida Core.|此版本未链接 Frida Core。|Dieser Build enthält kein Frida Core.|Cette version ne contient pas Frida Core.|Esta versão não inclui Frida Core.|لا يتضمن هذا الإصدار مكتبة Frida Core.
 InstallFrida|Install Frida Core SDK|Установить Frida Core SDK|Встановити Frida Core SDK|Instalar SDK de Frida Core|安装 Frida Core SDK|Frida Core SDK installieren|Installer le SDK Frida Core|Instalar SDK do Frida Core|تثبيت Frida Core SDK
+FixtureDebug|Frida debugging for org.pulse.fixture|Отладка Frida для org.pulse.fixture|Налагодження Frida для org.pulse.fixture|Depuración Frida de org.pulse.fixture|使用 Frida 调试 org.pulse.fixture|Frida-Debugging für org.pulse.fixture|Débogage Frida de org.pulse.fixture|Depuração Frida de org.pulse.fixture|تصحيح org.pulse.fixture باستخدام Frida
+FixtureConnect|Start debugging|Начать отладку|Почати налагодження|Iniciar depuración|开始调试|Debugging starten|Démarrer le débogage|Iniciar depuração|بدء التصحيح
+FixtureDisconnect|Disconnect|Отключиться|Від’єднатися|Desconectar|断开连接|Trennen|Déconnecter|Desconectar|قطع الاتصال
+FixtureConnecting|Connecting to fixture…|Подключение к тестовому приложению…|Підключення до тестової програми…|Conectando con la app de prueba…|正在连接测试应用…|Verbindung zur Test-App…|Connexion à l’application de test…|Conectando ao app de teste…|جارٍ الاتصال بتطبيق الاختبار…
+FixtureStep|Step|Шаг|Крок|Paso|单步|Schritt|Pas à pas|Passo|خطوة
+FixturePause|Pause|Пауза|Пауза|Pausar|暂停|Pause|Pause|Pausar|إيقاف مؤقت
+FixtureResume|Resume|Продолжить|Продовжити|Continuar|继续|Fortsetzen|Reprendre|Retomar|متابعة
+FixturePaused|Paused|Приостановлено|Призупинено|En pausa|已暂停|Pausiert|En pause|Pausado|متوقف مؤقتًا
+FixtureBreak|Run to|Выполнить до|Виконати до|Ejecutar hasta|运行至|Ausführen bis|Exécuter jusqu’à|Executar até|تشغيل حتى
+FixtureUnavailable|No live reply. Check the selected device and the Pulse debug fixture APK.|Нет ответа. Проверьте устройство и тестовый APK Pulse.|Немає відповіді. Перевірте пристрій і тестовий APK Pulse.|Sin respuesta. Comprueba el dispositivo y el APK de prueba Pulse.|无响应。请检查设备和 Pulse 测试 APK。|Keine Antwort. Gerät und Pulse-Test-APK prüfen.|Aucune réponse. Vérifiez l’appareil et l’APK de test Pulse.|Sem resposta. Confira o dispositivo e o APK de teste Pulse.|لا توجد استجابة. تحقق من الجهاز وتطبيق اختبار Pulse.

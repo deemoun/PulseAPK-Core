@@ -219,6 +219,26 @@ The existing `frida-diagnostics` feature instead lets the upstream build
 script download a devkit. See the [Android smoke test](tests/tools/PulseDebugFixture/README.md)
 for the separate, self-contained fixture and the scope of live testing.
 
+### Debug the Pulse fixture
+
+1. Install the current [Pulse debug fixture](tests/tools/PulseDebugFixture/README.md)
+   on a disposable ARM64 emulator. Use its dedicated test APK.
+2. In **Settings**, enable **Device Tools** and **Frida debugging for
+   org.pulse.fixture**, then save. The second switch is off by default and
+   independent of the desktop SDK download.
+3. In **Device Tools**, refresh the list, choose the emulator and select
+   **Start debugging**. PulseAPK launches the fixture and checks for a live
+   reply from its embedded Frida script.
+4. **Step** advances the counter once. **Resume** advances it repeatedly.
+   **Pause** stops automatic steps. Enter a higher counter value and choose
+   **Run to** to stop there. The console records transitions.
+5. **Disconnect** stops desktop requests and leaves the test app open.
+   If the process exits, start a new session.
+
+This fixture uses ADB and an app-owned script. Its controls apply only to
+the fixture's cooperative checkpoints. The standard desktop build requires
+no linked Frida library for this session.
+
 ## First run
 
 1. Native APK operations need no downloads. To use an external tool,

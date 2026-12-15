@@ -1,22 +1,39 @@
 # Pulse debug fixture
 
-This is the source of the disposable debug activity used for the Android 17
-smoke test. It uses the package name of the code-free Rust signing fixture.
-Use a clean, disposable emulator. It has no Internet permission, remote
-listener, external script input or access to other packages.
+PulseAPK's **Device Tools** panel can control the checkpoints of this
+specific debug activity. It uses a fixed, embedded Frida 17.9.5 script and
+two messages, inspect and step. The script grants a step at the current
+counter and acknowledges the next counter value from the activity. The
+desktop checks the request ID, runtime version and PID. It stops sending
+steps when disconnected. A step already granted may finish.
 
-The Android test build linked an embedded Frida 17.9.5 runtime for ARM64
-with a fixed local check script. The script reads a decimal counter in
-the fixture's own private directory and echoes the value with its process
-ID and runtime version. The activity only accepts an exact match.
-The native runtime and test signing material are excluded from this tree.
-These test sources are separate from the desktop SDK installer.
+This is cooperative debugging of the fixture's counter. A pause stops
+automatic steps. The Android UI continues to respond to taps. **Run to**
+stops at the first observed value at or above the requested number.
+The values shown as “previous → current” are the counter transition for
+MainActivity.checkpoint. No Java stack or arbitrary variable inspection
+is provided. There is no remote script editor, device-wide service, open
+port or third-party package support.
 
-## Observed on API 37, 16 KiB pages
+## Android 17 verification
 
-The signed fixture reached the foreground and displayed step 1. JDB paused
-the main thread in MainActivity.checkpoint on the first tap. Its argument
-was 1. After resuming, the app accepted step 2 and then step 3 on a second
-tap. All replies had PID 4629. Frida supplied the live replies. The Java
-breakpoint and local variable inspection used JDB. No desktop debugger
-connection to a device was tested.
+The debug-only ARM64 APK was built from these sources with Android SDK
+build-tools 36.0.0 and signed using the Rust fixture signer. The runtime
+was embedded in the test APK only. The desktop build uses the selected
+ADB device and the fixture's private debug mailbox. The earlier code-free
+org.pulse.fixture and the previous standalone counter do not implement
+this protocol. Use a fresh disposable emulator with the current debug APK.
+
+The ignored integration test executes the same Iced update, task and view
+code as the GUI. It requires a dedicated PulseTest emulator. Set
+`PULSE_DEBUG_ADB` to the SDK's adb executable and `PULSE_DEBUG_SERIAL`
+to the emulator serial. Run from the repository root.
+
+```sh
+cargo test --locked -p pulse-desktop fixture::tests::live -- --ignored --nocapture
+```
+
+The cold-start run on API 37 with 16 KiB pages paused at 1, stepped to 2,
+ran to 5, resumed and paused at 7. Disconnect and reconnect preserved both
+the value and the PID. The test uses relative targets so it also works
+when the activity is already running. Do not tap the device during this test.

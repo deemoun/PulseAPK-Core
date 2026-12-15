@@ -285,6 +285,16 @@ fn embedded_catalogs() {
             "MenuPatch",
             "PatchVersionHint",
             "PatchVersionError",
+            "FixtureDebug",
+            "FixtureConnect",
+            "FixtureDisconnect",
+            "FixtureConnecting",
+            "FixtureStep",
+            "FixturePause",
+            "FixtureResume",
+            "FixturePaused",
+            "FixtureBreak",
+            "FixtureUnavailable",
             "FridaDiagnostics",
             "GetFrida",
             "InstallFrida",
@@ -312,10 +322,11 @@ fn embedded_catalogs() {
 
 pub fn error(index: usize, e: &str) -> String {
     let key = match e {
-        "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid" | "UpdateKeyMismatch"
-        | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned" | "NoDevice"
-        | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed" | "Timeout"
-        | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo" | "NewVideo" => {
+        "FixtureUnavailable" | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid"
+        | "UpdateKeyMismatch" | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned"
+        | "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
+        | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"
+        | "NewVideo" => {
             return lookup(LANGUAGES[index].0, e).unwrap_or(e).into();
         }
         "Choose an existing APK file." | "Select an APK file." => "InvalidApk",

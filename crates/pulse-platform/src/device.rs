@@ -6,6 +6,7 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+pub mod fixture;
 pub mod recording;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

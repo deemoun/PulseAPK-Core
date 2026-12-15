@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod design;
 mod devices;
+mod fixture;
 use design::{BOLD, MEDIUM, icon};
 mod i18n;
 mod table;
@@ -56,6 +57,8 @@ enum Msg {
     ExtractBeside(bool),
     SignBuild(bool),
     FridaDiagnostics(bool),
+    FixtureEnabled(bool),
+    Fixture(fixture::Event),
     PatchName(String),
     UberSigner(bool),
     UberDebugKey(bool),
@@ -101,6 +104,7 @@ struct App {
     closing: bool,
     devices: Vec<String>,
     device: devices::Devices,
+    debug: Option<fixture::Live>,
     serial: String,
     report: Option<Arc<Report>>,
     table: table::Table,
@@ -141,6 +145,7 @@ impl App {
             closing: false,
             devices: Vec::new(),
             device: Default::default(),
+            debug: None,
             serial: String::new(),
             report: None,
             table: Default::default(),
@@ -193,9 +198,29 @@ impl App {
                 self.closing = true;
                 return self.update(Msg::Cancel);
             }
+            Msg::Fixture(event) => return self.fixture_event(event),
             Msg::Device(event) => return self.device_event(event),
             Msg::Tick => {
                 self.drain();
+                if self.debug.is_some() && self.running.as_ref().is_some_and(|r| r.stop.is_some()) {
+                    self.status = self
+                        .debug
+                        .as_ref()
+                        .and_then(|live| *live.frames.borrow())
+                        .map(|frame| {
+                            format!(
+                                "{} • PID {} • {}",
+                                self.serial,
+                                frame.pid,
+                                self.tr(if frame.playing {
+                                    "Running"
+                                } else {
+                                    "FixturePaused"
+                                })
+                            )
+                        })
+                        .unwrap_or_else(|| self.tr("FixtureConnecting").to_owned());
+                }
                 if let Some(start) = self.device.recording {
                     let seconds = start.elapsed().as_secs();
                     self.status = if seconds >= pulse_platform::device::recording::SECONDS
@@ -268,6 +293,7 @@ impl App {
                 self.console.push_str(&format!("\n{}\n", self.status));
             }
             Msg::Done(job, result) => {
+                self.debug = None;
                 self.device.recording = None;
                 self.drain();
                 if job == Some(Job::Devices) {
@@ -334,6 +360,7 @@ impl App {
             }
             Msg::Apktool(value) => self.settings.use_apktool = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
+            Msg::FixtureEnabled(on) => self.settings.frida_fixture_debug = on,
             Msg::FridaDiagnostics(value) => self.settings.frida_diagnostics = value,
             Msg::PatchName(value) => self.patch_name = value,
             Msg::Website(Website::FridaReleases) if !self.settings.frida_diagnostics => (),
@@ -1013,6 +1040,12 @@ impl App {
         .spacing(12);
         if s.is_device_tools_enabled {
             devices = devices.push(
+                checkbox(s.frida_fixture_debug)
+                    .style(design::checkbox)
+                    .label(self.tr("FixtureDebug"))
+                    .on_toggle_maybe(idle.then_some(Msg::FixtureEnabled)),
+            );
+            devices = devices.push(
                 row![
                     self.field("ADB", Field::Adb, &s.adb_path),
                     button(self.tr("GetAdb"))
@@ -1295,7 +1328,9 @@ impl App {
         let mut content = column![scrollable(body).height(Fill)].spacing(12);
         if self.running.as_ref().is_some_and(|j| j.stop.is_some()) {
             content = content.push(
-                button(self.tr(if self.device.recording.is_some() {
+                button(self.tr(if self.debug.is_some() {
+                    "FixtureDisconnect"
+                } else if self.device.recording.is_some() {
                     "StopRecord"
                 } else {
                     "Cancel"

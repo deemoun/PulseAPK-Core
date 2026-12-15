@@ -23,3 +23,6 @@ frida-local-sdk = ["dep:frida"]
 [dependencies.frida]
 version = "=0.17.2"
 optional = true
+
+[dev-dependencies]
+iced_runtime = "0.14"

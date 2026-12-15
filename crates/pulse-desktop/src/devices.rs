@@ -258,6 +258,12 @@ impl App {
             .spacing(9)
         ]
         .spacing(12);
+        if self.settings.frida_fixture_debug && self.settings.is_device_tools_enabled {
+            body = body.push(self.fixture_panel(selected));
+            if self.debug.is_some() {
+                return body;
+            }
+        }
         if dev.recording.is_some() {
             return body;
         }
