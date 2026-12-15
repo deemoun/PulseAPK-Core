@@ -10,7 +10,7 @@ pulse-core.workspace = true
 pulse-workflows.workspace = true
 pulse-platform.workspace = true
 tokio.workspace = true
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "svg"] }
 rfd = "0.15"
 
 [build-dependencies]

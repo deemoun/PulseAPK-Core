@@ -115,9 +115,19 @@ directories for the additional entries. Keep the project index in order.
 Native mode remains experimental. Use Apktool for vendor framework stacks,
 complex split projects, or Android values syntax outside these supported
 formats. Decode the original APK again after switching backend.
-See [Preview 8 timings and emulator checks](benchmarks/apk-preview8/README.md),
+See [Preview 9 DEX assembly and emulator tests](benchmarks/apk-preview9/README.md),
+[Preview 8 timings and emulator checks](benchmarks/apk-preview8/README.md),
 [Preview 7 results](benchmarks/apk-preview7/README.md) and
 [resource compiler tests](benchmarks/apk-preview6/README.md).
+
+## Preview 9 desktop
+
+[Decompilation](images/rust-preview9-decompile.png) and
+[Build APK](images/rust-preview9-build.png) place Browse and Run together.
+Drop an APK or project directory onto the window to fill the input.
+The sidebar highlights the active tool. Change light mode in
+[Settings](images/rust-preview9-settings.png). The console retains filtering
+and copying. New file hints and console text use the nine desktop locales.
 
 ## Native debug signing
 

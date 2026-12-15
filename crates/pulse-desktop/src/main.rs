@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod design;
 mod devices;
+use design::{BOLD, MEDIUM, icon};
 mod i18n;
 mod table;
 use iced::widget::{Column, pick_list};
@@ -24,16 +26,11 @@ use tokio::sync::{mpsc, oneshot};
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title(|app: &App| format!("PulseAPK • {}", app.tr("Preview")))
-        .theme(|app: &App| {
-            if app.settings.theme_mode == "light_mode" {
-                Theme::Light
-            } else {
-                Theme::TokyoNight
-            }
-        })
+        .theme(|app: &App| design::theme(app.settings.theme_mode == "light_mode"))
+        .default_font(design::UI)
         .subscription(App::subscription)
         .exit_on_close_request(false)
-        .window_size((1020., 740.))
+        .window_size((1060., 750.))
         .run()
 }
 
@@ -655,10 +652,11 @@ impl App {
         row![
             text(self.tr(label)).width(128).size(14),
             text_input("…", value)
+                .style(design::input)
                 .padding(9)
                 .on_input_maybe(enabled.then_some(move |v| Msg::Edit(field, v))),
             button(self.tr("Browse"))
-                .style(button::secondary)
+                .style(design::secondary)
                 .on_press_maybe(enabled.then_some(Msg::Browse(field)))
         ]
         .align_y(iced::Center)
@@ -677,10 +675,10 @@ impl App {
             row![
                 button(self.tr("Structure")).on_press_maybe(idle.then_some(Msg::Project)),
                 button(self.tr("Resources"))
-                    .style(button::secondary)
+                    .style(design::secondary)
                     .on_press_maybe(idle.then_some(Msg::Review)),
                 button(text(format!("{} JSON", self.tr("Open"))))
-                    .style(button::secondary)
+                    .style(design::secondary)
                     .on_press_maybe(idle.then_some(Msg::OpenReport))
             ]
             .spacing(10),
@@ -743,7 +741,7 @@ impl App {
                     .placeholder(self.tr("Category"))
                     .width(Fill),
                     button(self.tr("DeviceToolsClear"))
-                        .style(button::secondary)
+                        .style(design::secondary)
                         .on_press(Msg::ResetFilters)
                 ]
                 .spacing(10),
@@ -751,6 +749,7 @@ impl App {
             .push(
                 row![
                     text_input(self.tr("Filter"), &table.query)
+                        .style(design::input)
                         .on_input(Msg::Filter)
                         .padding(8),
                     button("↓ JSON").on_press_maybe(idle.then_some(Msg::Export(false))),
@@ -812,43 +811,76 @@ impl App {
     }
     fn view(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
+        let accent = design::theme(self.settings.theme_mode == "light_mode")
+            .palette()
+            .primary;
         let mut nav = column![
-            text("PulseAPK").size(27),
-            text(self.tr("Preview")).size(11).font(Font::MONOSPACE),
-            space().height(22)
+            row![
+                icon(design::PULSE).width(30).height(30).style(move |_, _| {
+                    iced::widget::svg::Style {
+                        color: Some(accent),
+                    }
+                }),
+                text("PulseAPK").font(BOLD).size(24).color(accent),
+            ]
+            .spacing(9)
+            .align_y(iced::Center)
+            .padding([8, 10]),
+            space().height(15)
         ]
-        .spacing(8);
+        .spacing(5);
         let pages = [
-            (Tool(Job::Decode), "MenuDecompile"),
-            (Tool(Job::Build), "MenuBuild"),
-            (Tool(Job::Sign), "SignApk"),
-            (Reports, "MenuAnalyser"),
-            (Tool(Job::Devices), "DeviceToolsHeader"),
-            (Tool(Job::Check), "MenuSettings"),
-            (About, "MenuAbout"),
+            (Tool(Job::Decode), "MenuDecompile", design::DECODE),
+            (Tool(Job::Build), "MenuBuild", design::BUILD),
+            (Tool(Job::Sign), "SignApk", design::SIGN),
+            (Reports, "MenuAnalyser", design::REPORT),
+            (Tool(Job::Devices), "DeviceToolsHeader", design::PHONE),
+            (Tool(Job::Check), "MenuSettings", design::SETTINGS),
+            (About, "MenuAbout", design::INFO),
         ];
         let mut title = "";
-        for (page, key) in pages {
+        for (page, key, glyph) in pages {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
             }
+            let active = page == self.page
+                || (page == Tool(Job::Devices) && self.page == Tool(Job::DeviceInfo));
             let name = self.tr(key);
-            if page == self.page {
-                title = name
+            if active {
+                title = self.tr(match page {
+                    Tool(Job::Decode) => "DecompileHeader",
+                    Tool(Job::Build) => "BuildHeader",
+                    Tool(Job::Check) => "SettingsHeader",
+                    Reports => "AnalyserHeader",
+                    _ => key,
+                });
+            }
+            if page == Tool(Job::Check) {
+                nav = nav.push(container(iced::widget::rule::horizontal(1)).padding([12, 10]));
             }
             nav = nav.push(
-                button(text(name).size(15))
-                    .padding(11)
-                    .width(Fill)
-                    .style(if page == self.page {
-                        button::primary
-                    } else {
-                        button::text
-                    })
-                    .on_press_maybe(idle.then_some(Msg::Page(page))),
+                button(
+                    row![
+                        icon(glyph).style(move |t: &Theme, _| iced::widget::svg::Style {
+                            color: Some(if active { accent } else { t.palette().text })
+                        }),
+                        text(name)
+                            .size(15)
+                            .font(if active { MEDIUM } else { Font::DEFAULT })
+                            .width(Fill)
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                )
+                .padding([12, 13])
+                .width(Fill)
+                .style(move |t, status| design::nav(t, status, active))
+                .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
         }
-        let mut body = column![text(title).size(30)].spacing(14);
+        let mut body = column![text(title).size(27).font(BOLD)]
+            .spacing(18)
+            .padding(iced::Padding::default().right(10));
         let s = &self.settings;
         match self.page {
             About => {
@@ -905,15 +937,15 @@ impl App {
                             button(self.tr("Check"))
                                 .on_press_maybe(idle.then_some(Msg::Start(Job::Check))),
                             button(self.tr("Save"))
-                                .style(button::secondary)
+                                .style(design::secondary)
                                 .on_press_maybe(idle.then_some(Msg::Save)),
                             button(self.tr("DownloadApktoolButton"))
-                                .style(button::secondary)
+                                .style(design::secondary)
                                 .on_press_maybe(idle.then_some(Msg::Install(Jar::Apktool)))
                         ]
                         .extend((!s.native_signing).then(|| {
                             button(self.tr("DownloadUbersignerButton"))
-                                .style(button::secondary)
+                                .style(design::secondary)
                                 .on_press_maybe(idle.then_some(Msg::Install(Jar::Signer)))
                                 .into()
                         }))
@@ -922,16 +954,40 @@ impl App {
             }
             Tool(Job::Devices | Job::DeviceInfo) => body = body.push(self.devices_view()),
             Tool(job) => {
-                body = body.push(self.field(
-                    if job == Job::Build {
-                        "SelectProjectFolder"
-                    } else {
-                        "SelectApk"
-                    },
-                    Field::Input(job),
-                    self.input(job),
-                ));
-                if job != Job::Decode || !s.extract_to_apk_folder {
+                let input = Field::Input(job);
+                let label = if job == Job::Build {
+                    "SelectProjectFolder"
+                } else {
+                    "SelectApk"
+                };
+                let source = column![
+                    text(self.tr(label)).font(MEDIUM).size(15),
+                    row![
+                        text_input(
+                            self.tr(if job == Job::Build {
+                                "DropProject"
+                            } else {
+                                "DropApk"
+                            }),
+                            self.input(job)
+                        )
+                        .style(design::input)
+                        .padding(11)
+                        .on_input_maybe(idle.then_some(move |v| Msg::Edit(input, v))),
+                        button(text(self.tr("Browse")).size(15))
+                            .style(design::secondary)
+                            .padding([11, 16])
+                            .on_press_maybe(idle.then_some(Msg::Browse(input))),
+                        button(text(self.tr("Run")).size(15).font(MEDIUM))
+                            .padding([11, 24])
+                            .on_press_maybe(idle.then_some(Msg::Start(job))),
+                    ]
+                    .spacing(10)
+                    .align_y(iced::Center)
+                ]
+                .spacing(10);
+                body = body.push(container(source).padding(18).style(design::panel));
+                if job != Job::Decode {
                     body = body.push(self.field("OutputFolder", Field::Output, &self.folder));
                 }
                 match job {
@@ -941,6 +997,7 @@ impl App {
                                 row![
                                     text(self.tr("ApkName")).width(128).size(14),
                                     text_input("rebuilt.apk", &self.name)
+                                        .style(design::input)
                                         .on_input_maybe(idle.then_some(Msg::Name))
                                         .padding(9)
                                 ]
@@ -957,40 +1014,56 @@ impl App {
                         }
                     }
                     Job::Decode => {
-                        body = body
-                            .push(
-                                checkbox(s.native_apk)
-                                    .label(self.tr("NativeApk"))
-                                    .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
-                            )
-                            .push(
-                                checkbox(s.extract_to_apk_folder)
-                                    .label(self.tr("ExtractToApkFolder"))
-                                    .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
-                            )
-                            .push(
+                        let options = column![
+                            checkbox(s.decode_resources)
+                                .label(self.tr("DecodeResources"))
+                                .on_toggle_maybe(idle.then_some(Msg::Resources)),
+                            checkbox(s.decode_sources)
+                                .label(self.tr("DecodeSources"))
+                                .on_toggle_maybe(idle.then_some(Msg::Sources)),
+                            checkbox(s.extract_to_apk_folder)
+                                .label(self.tr("ExtractToApkFolder"))
+                                .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
+                            checkbox(s.native_apk)
+                                .label(self.tr("NativeApk"))
+                                .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
+                        ]
+                        .spacing(16)
+                        .width(Fill);
+                        let mut destination =
+                            column![text(self.tr("OutputFolder")).font(MEDIUM).size(15)]
+                                .spacing(10)
+                                .width(Fill);
+                        if !s.extract_to_apk_folder {
+                            destination = destination.push(
                                 row![
-                                    checkbox(s.decode_resources)
-                                        .label(self.tr("DecodeResources"))
-                                        .on_toggle_maybe(idle.then_some(Msg::Resources)),
-                                    checkbox(s.decode_sources)
-                                        .label(self.tr("DecodeSources"))
-                                        .on_toggle_maybe(idle.then_some(Msg::Sources))
+                                    text_input(self.tr("OutputFolder"), &self.folder)
+                                        .style(design::input)
+                                        .padding(10)
+                                        .on_input_maybe(
+                                            idle.then_some(|v| Msg::Edit(Field::Output, v))
+                                        ),
+                                    button(self.tr("Browse"))
+                                        .padding([10, 14])
+                                        .style(design::secondary)
+                                        .on_press_maybe(idle.then_some(Msg::Browse(Field::Output)))
                                 ]
-                                .spacing(16),
-                            )
+                                .spacing(8),
+                            );
+                        } else {
+                            destination =
+                                destination.push(text(self.tr("ExtractToApkFolder")).size(14));
+                        }
+                        destination = destination
+                            .push(text(self.tr("OutputHint")).size(13).style(design::muted));
+                        body = body.push(row![options, destination].spacing(24).padding([8, 4]));
                     }
                     Job::Sign => body = body.push(self.sign_controls()),
                     _ => (),
                 }
-                if job != Job::Build {
+                if job == Job::Sign {
                     body = body.push(text(self.tr("OutputHint")).size(13))
                 }
-                body = body.push(
-                    button(text(title))
-                        .padding([10, 20])
-                        .on_press_maybe(idle.then_some(Msg::Start(job))),
-                );
             }
         }
         let mut content = column![scrollable(body).height(Fill)].spacing(12);
@@ -1012,7 +1085,7 @@ impl App {
             if idle && self.reveal.is_some() {
                 status = status.push(
                     button(self.tr("Open"))
-                        .style(button::secondary)
+                        .style(design::secondary)
                         .on_press(Msg::Reveal),
                 );
             }
@@ -1021,9 +1094,11 @@ impl App {
         if !matches!(self.page, About | Reports) {
             let output = column![
                 row![
-                    text(self.tr("ConsoleLog")).size(16),
+                    icon(design::TERMINAL),
+                    text(self.tr("ConsoleLog")).font(MEDIUM).size(15),
                     space().width(Fill),
                     text_input(self.tr("Filter"), &self.console_filter)
+                        .style(design::input)
                         .on_input(Msg::ConsoleFilter)
                         .width(180)
                         .size(14),
@@ -1031,30 +1106,52 @@ impl App {
                         .style(button::text)
                         .on_press(Msg::Copy)
                 ]
+                .spacing(9)
                 .align_y(iced::Center),
-                scrollable(
-                    text(self.visible_log())
+                container(
+                    scrollable(
+                        (if self.console.is_empty() {
+                            text(self.tr("AwaitLog")).style(design::muted)
+                        } else {
+                            text(self.visible_log())
+                        })
                         .font(Font::MONOSPACE)
                         .size(13)
                         .width(Fill)
+                    )
+                    .anchor_bottom()
+                    .height(Fill)
                 )
-                .anchor_bottom()
-                .height(Fill)
+                .padding(12)
+                .style(design::console)
             ]
             .spacing(8);
             content = content.push(
                 container(output)
                     .padding(14)
-                    .style(container::rounded_box)
-                    .height(196),
+                    .style(design::panel)
+                    .height(213),
             )
         }
-        let sidebar = container(scrollable(nav))
-            .style(container::rounded_box)
-            .padding(20)
-            .width(212)
-            .height(Fill);
-        let main = content.padding(24).width(Fill);
+        let sidebar = container(column![
+            scrollable(nav).height(Fill),
+            container(
+                column![
+                    text(self.tr("Preview")).size(13),
+                    text(env!("CARGO_PKG_VERSION"))
+                        .font(Font::MONOSPACE)
+                        .size(12)
+                        .style(design::muted)
+                ]
+                .spacing(5)
+            )
+            .padding(12)
+        ])
+        .style(design::rail)
+        .padding([20, 14])
+        .width(224)
+        .height(Fill);
+        let main = content.padding(28).width(Fill);
         if self.lang() == 8 {
             row![main, sidebar].into()
         } else {
