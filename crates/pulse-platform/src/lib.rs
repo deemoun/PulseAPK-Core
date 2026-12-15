@@ -195,11 +195,13 @@ pub enum Website {
     Support,
     Java,
     PlatformTools,
+    FridaReleases,
 }
 impl Website {
     pub fn open(self) -> std::io::Result<()> {
         let url = match self {
             Self::Java => "https://adoptium.net/temurin/releases/",
+            Self::FridaReleases => "https://github.com/frida/frida/releases",
             Self::PlatformTools => "https://developer.android.com/tools/releases/platform-tools",
             Self::Project => "https://github.com/deemoun/PulseAPK-Core",
             Self::Developer => "https://yarygintech.com/",

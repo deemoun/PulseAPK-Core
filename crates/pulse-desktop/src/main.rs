@@ -55,6 +55,8 @@ enum Msg {
     Device(devices::Event),
     ExtractBeside(bool),
     SignBuild(bool),
+    FridaDiagnostics(bool),
+    PatchName(String),
     UberSigner(bool),
     UberDebugKey(bool),
     Apktool(bool),
@@ -105,6 +107,7 @@ struct App {
     exclude: bool,
     apk: String,
     project: String,
+    patch_name: String,
     name: String,
     reveal: Option<PathBuf>,
     unsigned: String,
@@ -144,6 +147,7 @@ impl App {
             exclude: true,
             apk: String::new(),
             project: String::new(),
+            patch_name: "patched.apk".into(),
             name: "rebuilt.apk".into(),
             reveal: None,
             unsigned: String::new(),
@@ -329,6 +333,9 @@ impl App {
             }
             Msg::Apktool(value) => self.settings.use_apktool = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
+            Msg::FridaDiagnostics(value) => self.settings.frida_diagnostics = value,
+            Msg::PatchName(value) => self.patch_name = value,
+            Msg::Website(Website::FridaReleases) if !self.settings.frida_diagnostics => (),
             Msg::Name(value) => self.name = value,
             Msg::Website(site) => {
                 if let Err(e) = site.open() {
@@ -368,7 +375,9 @@ impl App {
                     } else if self.page == Tool(Job::Sign) {
                         self.unsigned = value
                     } else {
-                        self.page = Tool(Job::Decode);
+                        if self.page != Tool(Job::Patch) {
+                            self.page = Tool(Job::Decode);
+                        }
                         self.apk = value
                     }
                 }
@@ -541,7 +550,7 @@ impl App {
                     }
             }
             Msg::Edit(field, value) => match field {
-                Field::Input(Job::Decode) => self.apk = value,
+                Field::Input(Job::Decode | Job::Patch) => self.apk = value,
                 Field::Input(Job::Build) => self.project = value,
                 Field::Input(Job::Sign) => self.unsigned = value,
                 Field::Input(_) => (),
@@ -623,6 +632,19 @@ impl App {
                 self.console_filter.clear();
                 self.status = self.tr("Running").into();
                 self.reveal = None;
+                if job == Job::Patch {
+                    return Task::perform(
+                        pulse_workflows::patch::patch(
+                            self.settings.clone(),
+                            self.apk.clone().into(),
+                            self.folder.clone().into(),
+                            self.patch_name.clone(),
+                            tx,
+                            cancel,
+                        ),
+                        Msg::Built,
+                    );
+                }
                 if job == Job::Build {
                     return Task::perform(
                         pulse_workflows::build::build(
@@ -657,7 +679,7 @@ impl App {
 
     fn input(&self, job: Job) -> &str {
         match job {
-            Job::Decode => &self.apk,
+            Job::Decode | Job::Patch => &self.apk,
             Job::Build => &self.project,
             Job::Sign => &self.unsigned,
             Job::DeviceInfo => &self.serial,
@@ -950,6 +972,29 @@ impl App {
                 );
             }
         }
+        tools = tools.push(
+            checkbox(s.frida_diagnostics)
+                .style(design::checkbox)
+                .label(self.tr("FridaDiagnostics"))
+                .on_toggle_maybe(idle.then_some(Msg::FridaDiagnostics)),
+        );
+        if s.frida_diagnostics {
+            #[cfg(feature = "frida-diagnostics")]
+            let status = format!("Frida Core {} · frida-rust", frida::Frida::version());
+            #[cfg(not(feature = "frida-diagnostics"))]
+            let status = self.tr("FridaUnlinked").to_owned();
+            tools = tools.push(
+                row![
+                    text(status).size(14).width(Fill),
+                    button(self.tr("GetFrida"))
+                        .style(design::secondary)
+                        .padding(9)
+                        .on_press_maybe(idle.then_some(Msg::Website(Website::FridaReleases)))
+                ]
+                .align_y(iced::Center)
+                .spacing(10),
+            );
+        }
         let mut devices = column![
             checkbox(s.is_device_tools_enabled)
                 .style(design::checkbox)
@@ -1002,6 +1047,11 @@ impl App {
         let pages = [
             (Tool(Job::Decode), "MenuDecompile", design::DECODE),
             (Tool(Job::Build), "MenuBuild", design::BUILD),
+            (
+                Tool(Job::Patch),
+                "MenuPatch",
+                "M4 4h16v16H4z M7 12h10 M12 7v10",
+            ),
             (Tool(Job::Sign), "SignApk", design::SIGN),
             (Reports, "MenuAnalyser", design::REPORT),
             (Tool(Job::Devices), "DeviceToolsHeader", design::PHONE),
@@ -1132,15 +1182,33 @@ impl App {
                     body = body.push(self.field("OutputFolder", Field::Output, &self.folder));
                 }
                 match job {
-                    Job::Build => {
+                    Job::Build | Job::Patch => {
+                        if job == Job::Patch {
+                            body = body.push(text(self.tr("PatchVersionHint")).size(14));
+                        }
                         body = body
                             .push(
                                 row![
                                     text(self.tr("ApkName")).width(128).size(14),
-                                    text_input("rebuilt.apk", &self.name)
-                                        .style(design::input)
-                                        .on_input_maybe(idle.then_some(Msg::Name))
-                                        .padding(9)
+                                    text_input(
+                                        if job == Job::Patch {
+                                            "patched.apk"
+                                        } else {
+                                            "rebuilt.apk"
+                                        },
+                                        if job == Job::Patch {
+                                            &self.patch_name
+                                        } else {
+                                            &self.name
+                                        }
+                                    )
+                                    .style(design::input)
+                                    .on_input_maybe(idle.then_some(if job == Job::Patch {
+                                        Msg::PatchName
+                                    } else {
+                                        Msg::Name
+                                    }))
+                                    .padding(9)
                                 ]
                                 .spacing(10)
                                 .align_y(iced::Center),
@@ -1340,6 +1408,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patch_and_diagnostics_are_independent() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        assert!(!app.settings.frida_diagnostics);
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let _ = app.update(Msg::Dropped("sample.apk".into()));
+        let _ = app.update(Msg::PatchName("sample-patched.apk".into()));
+        assert_eq!(app.page, Tool(Job::Patch));
+        assert_eq!(app.input(Job::Patch), "sample.apk");
+        assert_eq!(app.name, "rebuilt.apk");
+        let _ = app.view();
+        let _ = app.update(Msg::Page(Tool(Job::Check)));
+        let _ = app.update(Msg::FridaDiagnostics(true));
+        assert!(app.settings.frida_diagnostics && app.running.is_none());
+        let _ = app.view();
+        #[cfg(feature = "frida-diagnostics")]
+        {
+            let version = frida::Frida::version();
+            assert!(!version.is_empty());
+            println!("Frida Core {version}");
+        }
+        let _ = app.update(Msg::FridaDiagnostics(false));
+        assert!(!app.settings.frida_diagnostics);
+    }
     #[test]
     fn shared_key_is_opt_in_and_exclusive() {
         let mut app = App::new();

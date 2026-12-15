@@ -15,3 +15,11 @@ rfd = "0.15"
 
 [build-dependencies]
 roxmltree = "0.20"
+
+[features]
+frida-diagnostics = ["dep:frida"]
+
+[dependencies.frida]
+version = "=0.17.2"
+optional = true
+features = ["auto-download"]

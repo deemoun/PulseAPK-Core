@@ -175,6 +175,34 @@ debug identities remain untouched.
 This option cannot replace a custom signing key or the original publisher's
 key. See [emulator evidence](benchmarks/apk-2.0.6/upgrades/README.md).
 
+## Patch APK
+
+Choose an APK, an output folder and a new filename. **Run** increments the
+manifest's decimal Android versionCode by one. This operation requires an
+existing value from 1 to 2,099,999,999. The native resource reader and builder
+use a temporary project and leave DEX files unmodified. No Smali helper is
+required. Signing follows the Build APK settings. The original file is
+preserved, and existing output names are rejected. For an in-place upgrade
+you still need a compatible signing identity.
+
+On Android 17 ARM64 with 16 KiB pages, the [fixture runner](crates/pulse-workflows/examples/patch_fixture.rs)
+processed the [three benchmark inputs](benchmarks/apk-2.0.6/full-verification.txt)
+in an isolated profile with no Java, SDK or DEX helper on the build path.
+Markor 165, Fossify Calculator 11 and Simple Keyboard 151 passed SDK signature
+and alignment checks and reached the foreground after fresh installs.
+All four DEX payloads were byte-identical to the input files.
+
+### Optional Frida diagnostics
+
+**Settings → Toolchain → Frida version and downloads** is off by default.
+Enabling it shows a link to the official releases page. The default build
+contains no Frida library. The optional Cargo feature `frida-diagnostics`
+uses frida-rust to display the linked Frida Core version. Enabling this build
+feature lets the upstream build script fetch its host devkit during compilation.
+Downloading a release separately does not change the linked version.
+The diagnostic checks the desktop library only. There is no device connection,
+Gadget integration or live debugger in this build.
+
 ## First run
 
 1. Native APK operations need no downloads. To use an external tool,
@@ -309,7 +337,7 @@ termination and cleanup on all target platforms still need testing.
 | Area | Remaining differences |
 | --- | --- |
 | Build and decode | Existing outputs require a new name. The legacy manifest and AAPT2 switches are absent from the pinned Apktool 3.0.2 help. |
-| Analyser and patching | Project structure checks and report review only. No Smali security rules, binary patching or runtime injection. |
+| Analyser and patching | Project structure checks, reports and version-code edits. No Smali security rules, Gadget patching or runtime injection. |
 | Device Tools | Live device behavior still needs hardware testing. No arbitrary shell, ADB root, remount, APK extraction, live logs or foreground activity inspection. |
 | Desktop | Technical diagnostics can be in English. Accessibility, translation quality and full right-to-left behavior need further verification. |
 | Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |
