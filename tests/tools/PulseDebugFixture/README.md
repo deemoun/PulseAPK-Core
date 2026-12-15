@@ -62,3 +62,38 @@ The debugger test enables all three breakpoints, checks the main thread
 and caller locals, removes each breakpoint, and verifies that successive
 hits report changing values. It also disconnects while stopped, reconnects
 to the same PID and triggers a fresh hit. Run the tests sequentially.
+
+## Smali editor runtime regression
+
+Run from the repository root with the built ARM64 fixture, Android SDK and an
+unlocked, disposable ARM64 emulator. The desktop test edits the button text and
+changes the increment in `MainActivity.checkpoint` from 1 to 3. It saves through
+the editor shortcut, restores a new app instance and rebuilds with native debug
+signing. The test uses a temporary desktop session and the local signing identity.
+
+```sh
+cargo build --locked --release --manifest-path tools/pulse-dex/Cargo.toml
+export PULSE_DEX_TOOL="$PWD/tools/pulse-dex/target/release/pulse-dex"
+export PULSE_TEST_APK="$PWD/target/packages/PulseDebugFixture-arm64.apk"
+export PULSE_EDIT_OUT="$(mktemp -d)"
+cargo test --locked -p pulse-desktop explorer::tests::edit_restart_build -- --ignored --exact
+```
+
+With ADB on PATH, set `SERIAL` to the disposable emulator serial. Install the
+original and edited builds on separate clean emulator instances if the debug
+certificates differ. Run the corresponding pair of commands on each instance.
+
+```sh
+adb -s "$SERIAL" install "$PULSE_TEST_APK"
+python3 scripts/test-smali-runtime.py "$SERIAL" baseline "$PULSE_TEST_APK" "$PULSE_EDIT_OUT/baseline"
+
+edited="$PULSE_EDIT_OUT/edited_signed.apk"
+adb -s "$SERIAL" install "$edited"
+python3 scripts/test-smali-runtime.py "$SERIAL" edited "$edited" "$PULSE_EDIT_OUT/edited"
+```
+
+The script checks the installed APK digest, force-stops and launches only
+`org.pulse.fixture` three times, and taps the button once per launch. It compares
+the rendered button text, live PID and fixture step file, saving XML, PNG and JSON
+evidence. The original shows **Pulse debug fixture** and 1 → 2. The edit shows
+**Pulse editor test** and 3 → 6. Each new process starts with a fresh counter.

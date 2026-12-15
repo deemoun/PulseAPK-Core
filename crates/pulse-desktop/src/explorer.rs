@@ -711,11 +711,18 @@ mod tests {
         let _ = app.explorer_event(Event::Toggle);
         let _ = app.view();
         let original = &app.explorer.source.as_ref().unwrap().text;
-        let updated = original.replace("Pulse debug fixture", "Pulse editor test");
+        // Exercise a real instruction as well as the UI string. The fixture starts
+        // at zero and calls checkpoint on launch and after each tap.
+        let instruction = "add-int/lit8 v0, p1, 1";
+        assert_eq!(original.matches(instruction).count(), 1);
+        assert!(original.contains("Pulse debug fixture"));
+        let updated = original
+            .replace("Pulse debug fixture", "Pulse editor test")
+            .replace(instruction, "add-int/lit8 v0, p1, 3");
         assert_ne!(original, &updated);
         let _ = app.explorer_event(Event::Edit(text_editor::Action::SelectAll));
         let _ = app.explorer_event(Event::Edit(text_editor::Action::Edit(
-            text_editor::Edit::Paste(Arc::new(updated)),
+            text_editor::Edit::Paste(Arc::new(updated.clone())),
         )));
         assert!(app.explorer.dirty);
         let _ = app.update(Msg::Shortcut(navigation::Action::SaveEdit));
@@ -728,13 +735,9 @@ mod tests {
         assert_eq!(app.page, Explore);
         assert_eq!(app.explorer.filter, "MainActivity");
         assert_eq!(app.explorer.find, "fixture");
-        assert!(
-            app.explorer
-                .editor
-                .as_ref()
-                .unwrap()
-                .text()
-                .contains("Pulse editor test")
+        assert_eq!(
+            app.explorer.editor.as_ref().unwrap().text().trim_end(),
+            updated.trim_end()
         );
         let index = app.explorer.index.clone().unwrap();
         let edits = app.explorer.edits.clone();
