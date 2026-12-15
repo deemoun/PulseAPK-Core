@@ -1,7 +1,22 @@
 // Keep only DEX files in a private temporary workspace. ZIP member names
 // are display data, never filesystem paths. No resource or manifest decode.
 use super::{File, Path, Read, Result, ZipArchive, helper};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Seek},
+};
 use tempfile::TempDir;
+
+fn fingerprint(file: &mut File) -> Result<String> {
+    file.rewind()?;
+    let mut hash = Sha256::new();
+    io::copy(file, &mut hash)?;
+    file.rewind()?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+pub type Edits = BTreeMap<usize, String>;
 
 #[derive(Debug)]
 pub struct Class {
@@ -12,6 +27,7 @@ pub struct Class {
 #[derive(Debug)]
 pub struct Index {
     dir: TempDir,
+    pub digest: String,
     pub dex_names: Vec<String>,
     pub classes: Vec<Class>,
 }
@@ -29,7 +45,9 @@ fn read_limited(path: &Path) -> Result<String> {
 
 impl Index {
     pub fn open(apk: &Path) -> Result<Self> {
-        let mut archive = ZipArchive::new(File::open(apk)?)?;
+        let mut file = File::open(apk)?;
+        let digest = fingerprint(&mut file)?;
+        let mut archive = ZipArchive::new(file)?;
         let dir = tempfile::Builder::new()
             .prefix("pulse-explorer-")
             .tempdir()?;
@@ -78,9 +96,72 @@ impl Index {
         });
         Ok(Self {
             dir,
+            digest,
             dex_names,
             classes,
         })
+    }
+
+    pub fn editable(&self, id: usize) -> bool {
+        self.classes
+            .get(id)
+            .is_some_and(|c| super::dex(&self.dex_names[c.dex]))
+    }
+
+    // Decode a verified snapshot so replacing an APK on disk cannot redirect edits.
+    pub fn prepare(&self, apk: &Path, root: &Path, edits: &Edits) -> Result<()> {
+        let mut groups = BTreeMap::new();
+        for (&id, text) in edits {
+            if !self.editable(id) {
+                return Err("Expected a classes*.dex class".into());
+            }
+            let class = &self.classes[id];
+            let name = &self.dex_names[class.dex];
+            let descriptor = format!("L{};", class.name.replace('.', "/"));
+            if !text
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with(".class "))
+                .is_some_and(|line| line.split_whitespace().any(|s| s == descriptor))
+            {
+                return Err(format!("Expected .class declaration for {descriptor}").into());
+            }
+            groups
+                .entry(name.as_str())
+                .or_insert_with(BTreeMap::new)
+                .insert(class.ordinal, text);
+        }
+        if groups.is_empty() {
+            return Err("No edited classes".into());
+        }
+        let mut snapshot = tempfile::NamedTempFile::new()?;
+        io::copy(&mut File::open(apk)?, &mut snapshot)?;
+        if fingerprint(snapshot.as_file_mut())? != self.digest {
+            return Err("APK changed. Reload it before rebuilding.".into());
+        }
+        super::decode_selected(snapshot.path(), root, false, |name| {
+            groups.contains_key(name)
+        })?;
+        for (name, mut changes) in groups {
+            for entry in fs::read_dir(super::smali(root, name))? {
+                let entry = entry?;
+                let Some(id) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.split_once('_'))
+                    .and_then(|(prefix, _)| prefix.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                if let Some(text) = changes.remove(&id) {
+                    fs::write(entry.path(), text)?;
+                }
+            }
+            if !changes.is_empty() {
+                return Err("Missing decoded class".into());
+            }
+        }
+        Ok(())
     }
 
     pub fn source(&self, selection: usize) -> Result<String> {
@@ -145,4 +226,55 @@ mod tests {
         drop(index);
         assert!(!dir.exists());
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires PulseDebugFixture and the release pulse-dex helper"]
+fn edits_only_selected_dex() -> Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir()?;
+    let fixture = File::open(std::env::var_os("PULSE_TEST_APK").unwrap())?;
+    let mut original = ZipArchive::new(fixture)?;
+    let input = dir.path().join("multi.apk");
+    let mut zip = zip::ZipWriter::new(File::create_new(&input)?);
+    let mut bytes = vec![];
+    original.by_name("classes.dex")?.read_to_end(&mut bytes)?;
+    for name in ["classes.dex", "classes2.dex"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(&bytes)?;
+    }
+    zip.start_file(
+        "AndroidManifest.xml",
+        zip::write::SimpleFileOptions::default(),
+    )?;
+    io::copy(&mut original.by_name("AndroidManifest.xml")?, &mut zip)?;
+    zip.finish()?;
+    let index = Index::open(&input)?;
+    let id = index
+        .classes
+        .iter()
+        .position(|c| c.dex == 1 && c.name.ends_with(".MainActivity"))
+        .unwrap();
+    let source = index.source(id)?;
+    let root = dir.path().join("project");
+    let mut edits = Edits::from([(id, ".class public Lwrong;".into())]);
+    assert!(index.prepare(&input, &root, &edits).is_err());
+    edits.insert(
+        id,
+        source.replace("Pulse debug fixture", "Secondary edited"),
+    );
+    index.prepare(&input, &root, &edits)?;
+    let output = dir.path().join("result.apk");
+    super::build(&root, &output)?;
+    let mut result = ZipArchive::new(File::open(&output)?)?;
+    let mut primary = vec![];
+    result.by_name("classes.dex")?.read_to_end(&mut primary)?;
+    assert_eq!(primary, bytes);
+    assert!(
+        Index::open(&output)?
+            .source(id)?
+            .contains("Secondary edited")
+    );
+    Ok(())
 }

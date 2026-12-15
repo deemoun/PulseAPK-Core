@@ -256,9 +256,39 @@ Analyser work with project folders. Open an existing project or choose
 DEX files and displays one class at a time without creating a full project.
 Filter by class name, package path or descriptor, then click a result or
 press Enter for the first match. Find text in the code or copy the class.
-This view is read-only and subject to the native decoder's format and size
-limits. During the session, switching tabs keeps the class, search, scroll
-position and workflow selections. Opening another APK resets the explorer.
+
+### Editing and signing
+
+1. Choose **Edit** for an existing class in a supported root `classes*.dex`.
+   The [editor](images/rust-smali-editor.png) opens at the current search
+   match or visible line. Keep the class descriptor unchanged.
+2. Choose **Save** or press Command+S or Ctrl+S. A dot marks modified classes.
+   Returning to **View**, selecting another class or APK, reloading, building
+   and closing normally also save pending changes. **Restore original** asks
+   for a second click before discarding all edits to the current class.
+3. Choose **Build APK** for unsigned output or **Rebuild & sign** for both.
+   Pick a new unsigned filename, such as `edited.apk`. Signing also creates
+   `edited_signed.apk` using the configured debug signer. Neither output
+   overwrites existing files. An unsigned build survives signing failure.
+
+The explorer uses a temporary native project and reassembles only the
+modified DEX files. Other DEX files and resource contents pass through
+unchanged. The original APK stays intact. The native assembler's format and
+size limits apply. A saved edit can still have syntax errors that surface at
+build time. Return to the editor to fix them and retry.
+
+### Session restore
+
+The app remembers the active tab, APK, project, output folders and names,
+log filters, selected class, search, viewer scroll position and editor line.
+A launch argument for a different APK takes priority. Live device connections,
+running jobs, reports and console output are excluded.
+
+Session metadata lives in `rust/session.json` under the PulseAPK local data
+directory. Saved class text lives in `rust/smali/<APK SHA-256>.json` in plain
+text, up to 64 MiB per APK. Identical copies share edits. If the APK changes
+on disk, reload it before building. To clear this history, close PulseAPK
+and remove the session file and the desired edit files.
 
 The in-app **Actions** menu shows available shortcuts. Use Command on macOS
 or Ctrl on Windows and Linux with the following keys.
@@ -269,6 +299,7 @@ or Ctrl on Windows and Linux with the following keys.
 | 1–9 | Select a tab in sidebar order (2 opens Explore Smali Code) |
 | , | Open Settings |
 | Enter | Run the current tab's main action when available |
+| S | Save the edited class |
 | F | Filter classes in the explorer |
 | Shift+F | Find text in the open class |
 | G | Go to the next matching line |

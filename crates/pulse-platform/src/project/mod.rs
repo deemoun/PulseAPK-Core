@@ -105,14 +105,31 @@ pub fn dex_tool() -> Result<PathBuf> {
     Ok(tool)
 }
 fn helper(mode: &str, src: &Path, dst: &Path) -> Result<()> {
-    if !Command::new(dex_tool()?)
+    // Keep a bounded diagnostic for the editor while draining verbose helper output.
+    let mut child = Command::new(dex_tool()?)
         .arg(mode)
         .arg(src)
         .arg(dst)
-        .status()?
-        .success()
-    {
-        return Err("pulse-dex failed. Try Apktool.".into());
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let mut pipe = child.stderr.take().expect("piped stderr");
+    let mut bytes = Vec::new();
+    let diagnostic = pipe
+        .by_ref()
+        .take(2048)
+        .read_to_end(&mut bytes)
+        .and_then(|_| io::copy(&mut pipe, &mut io::sink()));
+    drop(pipe);
+    let status = child.wait()?;
+    diagnostic?;
+    if !status.success() {
+        let reason = String::from_utf8_lossy(&bytes);
+        let message = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Err(format!(
+            "pulse-dex {mode} failed ({status}) {}",
+            message.chars().take(420).collect::<String>()
+        )
+        .into());
     }
     Ok(())
 }
@@ -137,6 +154,14 @@ fn smali(root: &Path, name: &str) -> PathBuf {
     })
 }
 fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<()> {
+    decode_selected(input, root, resources, |_| sources)
+}
+fn decode_selected(
+    input: &Path,
+    root: &Path,
+    resources: bool,
+    selected: impl Fn(&str) -> bool,
+) -> Result<()> {
     let mut zip = ZipArchive::new(File::open(input)?)?;
     fs::create_dir(root)?;
     let scratch = tempfile::tempdir_in(root)?;
@@ -164,7 +189,7 @@ fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<(
         }
         let dest = paths.next(root, &name)?;
         fs::create_dir_all(dest.parent().unwrap())?;
-        let kind = if sources && dex(&name) {
+        let kind = if dex(&name) && selected(&name) {
             let path = scratch.path().join(&name);
             extract(&mut f, &path, size)?;
             helper("decode", &path, &smali(root, &name))?;

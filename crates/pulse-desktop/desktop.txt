@@ -133,3 +133,10 @@ NextMatch|Next match|Следующее совпадение|Наступний 
 Rescan|Reload APK|Перечитать APK|Перечитати APK|Recargar APK|重新加载 APK|APK neu laden|Recharger l’APK|Recarregar APK|إعادة تحميل APK
 NoDex|This APK contains no DEX classes.|В этом APK нет классов DEX.|У цьому APK немає класів DEX.|Este APK no contiene clases DEX.|此 APK 中没有 DEX 类。|Diese APK enthält keine DEX-Klassen.|Cet APK ne contient aucune classe DEX.|Este APK não contém classes DEX.|لا يحتوي هذا الملف على فئات DEX.
 ProjectFromApk|Create project from selected APK…|Создать проект из выбранного APK…|Створити проєкт із вибраного APK…|Crear proyecto desde el APK seleccionado…|从所选 APK 创建项目…|Projekt aus gewählter APK erstellen…|Créer un projet à partir de l’APK sélectionné…|Criar projeto a partir do APK selecionado…|إنشاء مشروع من ملف APK المحدد…
+EditSmali|Edit|Изменить|Редагувати|Editar|编辑|Bearbeiten|Modifier|Editar|تحرير
+ViewSmali|View|Просмотр|Перегляд|Ver|查看|Ansicht|Afficher|Ver|عرض
+EditedClasses|Modified classes|Изменённые классы|Змінені класи|Clases modificadas|已修改的类|Geänderte Klassen|Classes modifiées|Classes alteradas|الفئات المعدّلة
+RestoreSmali|Restore original|Вернуть оригинал|Відновити оригінал|Restaurar original|恢复原始代码|Original wiederherstellen|Restaurer l’original|Restaurar original|استعادة الأصل
+RebuildSign|Rebuild & sign|Собрать и подписать|Зібрати й підписати|Recompilar y firmar|重新构建并签名|Bauen und signieren|Recompiler et signer|Recompilar e assinar|إعادة البناء والتوقيع
+ConfirmRestore|Discard changes?|Удалить изменения?|Скасувати зміни?|¿Descartar cambios?|放弃更改？|Änderungen verwerfen?|Abandonner les modifications ?|Descartar alterações?|تجاهل التغييرات؟
+UnsavedSmali|Unsaved|Не сохранено|Не збережено|Sin guardar|未保存|Ungespeichert|Non enregistré|Não salvo|غير محفوظ

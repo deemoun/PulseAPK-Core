@@ -4,16 +4,17 @@ use iced::widget::{column, row, tooltip};
 
 #[derive(Default)]
 pub(super) struct TabState {
-    status: String,
-    console: String,
-    filter: String,
-    reveal: Option<PathBuf>,
-    folder: String,
+    pub(super) status: String,
+    pub(super) console: String,
+    pub(super) filter: String,
+    pub(super) reveal: Option<PathBuf>,
+    pub(super) folder: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Open,
+    SaveEdit,
     Page(Page),
     Run,
     Find,
@@ -61,6 +62,7 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
             }
         }
         _ if mods.shift() => return None,
+        Key::Character("s") => Action::SaveEdit,
         Key::Character("o") => Action::Open,
         Key::Character("g") => Action::Next,
         Key::Character(",") => Action::Page(Tool(Job::Check)),
@@ -94,6 +96,7 @@ impl App {
             add(Action::Run, key, "Enter");
         }
         if self.page == Explore {
+            add(Action::SaveEdit, "Save", "S");
             add(Action::Find, "ClassFilter", "F");
             add(Action::Code, "FindCode", "Shift+F");
             add(Action::Next, "NextMatch", "G");
@@ -132,6 +135,7 @@ impl App {
     }
     pub(super) fn shortcut(&mut self, action: Action) -> Task<Msg> {
         let msg = match action {
+            Action::SaveEdit if self.page == Explore => Msg::Explorer(explorer::Event::Save),
             Action::Open => Msg::Browse(Field::Apk),
             Action::Page(page) => Msg::Page(page),
             Action::Run => match self.run_action() {
@@ -139,6 +143,13 @@ impl App {
                 None => return Task::none(),
             },
             Action::Find | Action::Code if self.page == Explore => {
+                if action == Action::Code && self.explorer.is_editing() {
+                    if !self.save_editor() {
+                        return Task::none();
+                    }
+                    let task = self.explorer_event(explorer::Event::Toggle);
+                    return Task::batch([task, iced::widget::operation::focus("source-filter")]);
+                }
                 return iced::widget::operation::focus(if action == Action::Find {
                     "classes-filter"
                 } else {
@@ -185,6 +196,9 @@ impl App {
 
     pub(super) fn select_apk(&mut self, value: String) -> Task<Msg> {
         if value != self.apk {
+            if !self.save_editor() {
+                return Task::none();
+            }
             self.apk = value;
             self.device.package.clear();
             self.device.activity.clear();

@@ -29,7 +29,7 @@ use std::{path::PathBuf, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+    iced::application(App::boot, App::update, App::view)
         .title(|app: &App| app.tr("AppTitle").to_owned())
         .theme(|app: &App| design::theme(app.settings.theme_mode == "light_mode"))
         .default_font(design::UI)
@@ -53,6 +53,7 @@ enum Field {
 enum Msg {
     Website(Website),
     Close,
+    Checkpoint,
     Page(Page),
     Explorer(explorer::Event),
     Shortcut(navigation::Action),
@@ -107,6 +108,8 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 struct App {
+    session: Option<PathBuf>,
+    last_session: Vec<u8>,
     settings: Settings,
     page: Page,
     closing: bool,
@@ -152,6 +155,8 @@ impl App {
         Self {
             settings,
             status,
+            session: None,
+            last_session: vec![],
             page: Tool(Job::Decode),
             closing: false,
             devices: Vec::new(),
@@ -204,7 +209,11 @@ impl App {
                 _ => None,
             })
         };
-        Subscription::batch([events, iced::window::close_requests().map(|_| Msg::Close)])
+        Subscription::batch([
+            events,
+            iced::time::every(Duration::from_secs(3)).map(|_| Msg::Checkpoint),
+            iced::window::close_requests().map(|_| Msg::Close),
+        ])
     }
 
     fn drain(&mut self) {
@@ -221,7 +230,19 @@ impl App {
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
+            Msg::Checkpoint => {
+                if let Err(e) = self.checkpoint() {
+                    self.status = e.to_string()
+                }
+                return Task::none();
+            }
             Msg::Close => {
+                if !self.save_editor() {
+                    return Task::none();
+                }
+                if let Err(e) = self.checkpoint() {
+                    self.status = e.to_string();
+                }
                 if self.running.is_none() {
                     return iced::exit();
                 }
@@ -299,6 +320,11 @@ impl App {
                 self.status = match result {
                     Ok(result) => {
                         self.unsigned = result.unsigned.display().to_string();
+                        if self.page == Explore
+                            && let Some(parent) = result.unsigned.parent()
+                        {
+                            self.folder = parent.display().to_string();
+                        }
                         self.reveal = result.unsigned.parent().map(|p| p.to_owned());
                         match result.signed {
                             Ok(Some(path)) => {

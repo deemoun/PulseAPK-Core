@@ -1,0 +1,225 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+pub(super) struct Bookmark {
+    pub digest: String,
+    pub selected: Option<usize>,
+    pub filter: String,
+    pub find: String,
+    pub hit: usize,
+    pub list: f32,
+    pub x: f32,
+    pub y: f32,
+    pub editing: Option<usize>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Session {
+    page: usize,
+    apk: String,
+    project: String,
+    unsigned: String,
+    name: String,
+    patch_name: String,
+    tabs: Vec<(usize, String, String)>,
+    bookmark: Bookmark,
+}
+
+pub(super) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing session directory"))?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let data = serde_json::to_vec(value)?;
+    if data.len() > 64 * 1024 * 1024 {
+        return Err(io::Error::other("Editor storage limit exceeded"));
+    }
+    file.write_all(&data)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+pub(super) fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+    let file = match fs::File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        other => other?,
+    };
+    if file.metadata()?.len() > 64 * 1024 * 1024 {
+        return Err(io::Error::other("Editor storage limit exceeded"));
+    }
+    serde_json::from_reader(io::BufReader::new(file)).map_err(io::Error::other)
+}
+
+fn number(page: Page) -> usize {
+    navigation::PAGES
+        .iter()
+        .position(|p| p.0 == page)
+        .unwrap_or_default()
+}
+impl App {
+    pub(crate) fn boot() -> (Self, Task<Msg>) {
+        let mut app = Self::new();
+        let task = match profile::root() {
+            Ok(path) => app.restore(path.join("rust")),
+            Err(e) => {
+                app.status = e.to_string();
+                Task::none()
+            }
+        };
+        (app, task)
+    }
+    pub(super) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
+        self.session = Some(dir.clone());
+        let state: Session = match read(&dir.join("session.json")) {
+            Ok(s) => s,
+            Err(e) => {
+                self.status = e.to_string();
+                return Task::none();
+            }
+        };
+        if !self.apk.is_empty() && self.apk != state.apk {
+            return Task::none();
+        }
+        if Path::new(&state.apk).is_file() {
+            self.apk = state.apk;
+            self.explorer.resume = Some(state.bookmark);
+        }
+        if Path::new(&state.project).is_dir() {
+            self.project = state.project
+        }
+        if Path::new(&state.unsigned).is_file() {
+            self.unsigned = state.unsigned
+        }
+        if !state.name.is_empty() {
+            self.name = state.name
+        }
+        if !state.patch_name.is_empty() {
+            self.patch_name = state.patch_name
+        }
+        for (id, folder, filter) in state.tabs {
+            let Some(&(page, ..)) = navigation::PAGES.get(id) else {
+                continue;
+            };
+            let folder = if Path::new(&folder).is_dir() {
+                folder
+            } else {
+                String::new()
+            };
+            if page == self.page {
+                self.folder = folder;
+                self.console_filter = filter
+            } else {
+                self.tabs.push((
+                    page,
+                    navigation::TabState {
+                        folder,
+                        filter,
+                        ..Default::default()
+                    },
+                ))
+            }
+        }
+        if let Some(&(page, ..)) = navigation::PAGES.get(state.page) {
+            return self.navigate(page);
+        }
+        Task::none()
+    }
+
+    pub(crate) fn checkpoint(&mut self) -> io::Result<()> {
+        let Some(dir) = &self.session else {
+            return Ok(());
+        };
+        let e = &self.explorer;
+        let bookmark = e.resume.clone().unwrap_or_else(|| Bookmark {
+            digest: e
+                .index
+                .as_ref()
+                .map(|i| i.digest.clone())
+                .unwrap_or_default(),
+            selected: e.selected,
+            filter: e.filter.clone(),
+            find: e.find.clone(),
+            hit: e.hit,
+            list: e.files.offset.y,
+            x: e.code.offset.x,
+            y: e.code.offset.y,
+            editing: e.editor.as_ref().map(|c| c.cursor().position.line),
+        });
+        let mut tabs = vec![(
+            number(self.page),
+            self.folder.clone(),
+            self.console_filter.clone(),
+        )];
+        tabs.extend(
+            self.tabs
+                .iter()
+                .map(|(page, t)| (number(*page), t.folder.clone(), t.filter.clone())),
+        );
+        let state = Session {
+            apk: self.apk.clone(),
+            project: self.project.clone(),
+            unsigned: self.unsigned.clone(),
+            name: self.name.clone(),
+            patch_name: self.patch_name.clone(),
+            page: number(self.page),
+            tabs,
+            bookmark,
+        };
+        let bytes = serde_json::to_vec(&state)?;
+        if bytes != self.last_session {
+            save(&dir.join("session.json"), &state)?;
+            self.last_session = bytes;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restores_tabs_and_skips_missing_inputs() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_owned();
+        let mut app = App::new();
+        app.session = Some(dir.clone());
+        app.apk = dir.join("absent.apk").display().to_string();
+        app.project = dir.display().to_string();
+        app.name = "custom.apk".into();
+        app.folder = app.project.clone();
+        app.console = "transient log".into();
+        app.console_filter = "decode".into();
+        let _ = app.navigate(Tool(Job::Build));
+        app.console_filter = "build".into();
+        app.folder = dir.join("missing").display().to_string();
+        app.checkpoint().unwrap();
+        assert!(
+            !fs::read_to_string(dir.join("session.json"))
+                .unwrap()
+                .contains("transient log")
+        );
+        let mut next = App::new();
+        let _ = next.restore(dir.clone());
+        assert_eq!(next.page, Tool(Job::Build));
+        assert_eq!(next.name, app.name);
+        assert!(next.apk.is_empty() && next.folder.is_empty());
+        assert_eq!(next.console_filter, "build");
+        let _ = next.navigate(Tool(Job::Decode));
+        assert_eq!(next.folder, app.project);
+        assert_eq!(next.console_filter, "decode");
+        let mut explicit = App::new();
+        explicit.apk = "explicit.apk".into();
+        let _ = explicit.restore(dir);
+        assert_eq!(explicit.apk, "explicit.apk");
+        assert_eq!(explicit.page, Tool(Job::Decode));
+    }
+}
