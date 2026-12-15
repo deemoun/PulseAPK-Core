@@ -1,0 +1,9 @@
+17
+37
+16384
+net.gsantner.markor fresh Rust profile 356c37de6262
+net.gsantner.markor clean Success version 166 same UID and first install time foreground
+org.fossify.math fresh Rust profile 356c37de6262
+org.fossify.math clean Success version 12 same UID and first install time foreground
+rkr.simplekeyboard.inputmethod fresh Rust profile 356c37de6262
+rkr.simplekeyboard.inputmethod clean Success version 152 same UID and first install time foreground

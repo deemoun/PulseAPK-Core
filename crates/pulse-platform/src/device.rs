@@ -108,8 +108,11 @@ impl Request {
                 {
                     return Err("InvalidApk".into());
                 }
-                spec.args
-                    .extend(["install".into(), self.apk.as_os_str().to_owned()]);
+                spec.args.extend([
+                    "install".into(),
+                    "-r".into(),
+                    self.apk.as_os_str().to_owned(),
+                ]);
                 return Ok(spec);
             }
             Action::Launch => &[
@@ -182,6 +185,9 @@ impl Request {
             tokio::time::timeout(Duration::from_secs(120), async { tokio::join!(exec, read) })
                 .await
                 .map_err(|_| "Timeout")?;
+        if self.action == Action::Install && output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+            return Err("UpdateKeyMismatch".into());
+        }
         status?;
         if output.lines().any(|line| {
             line.starts_with("Error:")
@@ -203,7 +209,7 @@ impl Request {
     }
 }
 
-// Read package metadata locally using the Android SDK if available.
+// Read package metadata without invoking Android build tools.
 pub async fn detect(apk: &Path) -> Result<String, String> {
     if !apk.is_absolute()
         || !apk.is_file()
@@ -213,60 +219,19 @@ pub async fn detect(apk: &Path) -> Result<String, String> {
     {
         return Err("InvalidApk".into());
     }
-    let mut paths = Vec::new();
-    let sdk = std::env::var_os("ANDROID_HOME")
-        .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
-        .map(PathBuf::from)
-        .or_else(|| {
-            if cfg!(windows) {
-                dirs::data_local_dir().map(|p| p.join("Android/Sdk"))
-            } else {
-                dirs::home_dir().map(|p| {
-                    p.join(if cfg!(target_os = "macos") {
-                        "Library/Android/sdk"
-                    } else {
-                        "Android/Sdk"
-                    })
-                })
-            }
-        });
-    if let Some(sdk) = sdk
-        && let Ok(versions) = sdk.join("build-tools").read_dir()
-    {
-        paths.extend(
-            versions
-                .flatten()
-                .map(|entry| {
-                    entry
-                        .path()
-                        .join(if cfg!(windows) { "aapt2.exe" } else { "aapt2" })
-                })
-                .filter(|p| p.is_file()),
-        );
-        paths.sort();
-        paths.reverse();
-    }
-    paths.push("aapt2".into());
-    for program in paths {
-        let mut cmd = tokio::process::Command::new(program);
-        #[cfg(windows)]
-        cmd.creation_flags(0x08000000);
-        cmd.args(["dump", "packagename"])
-            .arg(apk)
-            .kill_on_drop(true);
-        let result = tokio::time::timeout(Duration::from_secs(10), cmd.output())
-            .await
-            .map_err(|_| "Timeout")?;
-        if let Ok(out) = result
-            && out.status.success()
-        {
-            let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if valid_package(&name) {
-                return Ok(name);
-            }
-        }
-    }
-    Err("DetectFailed".into())
+    let path = apk.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let manifest = apk::Apk::open(&path)
+            .and_then(|mut apk| apk.manifest())
+            .map_err(|_| "DetectFailed".to_owned())?;
+        manifest
+            .package()
+            .filter(|name| valid_package(name))
+            .map(str::to_owned)
+            .ok_or_else(|| "DetectFailed".to_owned())
+    })
+    .await
+    .map_err(|_| "DetectFailed".to_owned())?
 }
 
 #[cfg(test)]
@@ -333,8 +298,34 @@ mod tests {
         req.apk = root.path().join("开发 test.apk");
         std::fs::write(&req.apk, b"fixture").unwrap();
         let cmd = req.command(&prefs()).unwrap();
-        assert_eq!(cmd.args.len(), 4);
-        assert_eq!(cmd.args[3], req.apk);
+        assert_eq!(cmd.args.len(), 5);
+        assert_eq!(cmd.args[2], "install");
+        assert_eq!(cmd.args[3], "-r");
+        assert_eq!(cmd.args[4], req.apk);
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mismatched_key_is_reported_without_retry() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let adb = root.path().join("adb");
+        std::fs::write(
+            &adb,
+            "#!/bin/sh\necho 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut s = prefs();
+        s.adb_path = adb.display().to_string();
+        let mut req = request(Action::Install);
+        req.apk = root.path().join("update.apk");
+        std::fs::write(&req.apk, []).unwrap();
+        let (tx, _rx) = mpsc::channel(4);
+        let (_keep, cancel) = oneshot::channel();
+        assert_eq!(
+            req.run(s, tx, cancel).await.unwrap_err(),
+            "UpdateKeyMismatch"
+        );
     }
     #[cfg(unix)]
     #[tokio::test]

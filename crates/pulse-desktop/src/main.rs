@@ -55,8 +55,8 @@ enum Msg {
     Device(devices::Event),
     ExtractBeside(bool),
     SignBuild(bool),
-    NativeSigning(bool),
-    NativeApk(bool),
+    UberSigner(bool),
+    Apktool(bool),
     Name(String),
     Reveal,
     Built(Result<pulse_workflows::build::BuildResult, String>),
@@ -314,8 +314,8 @@ impl App {
             }
             _ if self.running.is_some() => (),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
-            Msg::NativeSigning(value) => self.settings.native_signing = value,
-            Msg::NativeApk(value) => self.settings.native_apk = value,
+            Msg::UberSigner(value) => self.settings.use_uber_signer = value,
+            Msg::Apktool(value) => self.settings.use_apktool = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::Name(value) => self.name = value,
             Msg::Website(site) => {
@@ -565,6 +565,13 @@ impl App {
                 );
             }
             Msg::Install(tool) => {
+                let enabled = match tool {
+                    Jar::Apktool => self.settings.use_apktool,
+                    Jar::Signer => self.settings.use_uber_signer,
+                };
+                if !enabled || self.running.is_some() || self.page != Tool(Job::Check) {
+                    return Task::none();
+                }
                 let (tx, log) = mpsc::channel(8);
                 let (stop, cancel) = oneshot::channel();
                 self.running = Some(Running {
@@ -803,17 +810,15 @@ impl App {
     }
 
     fn sign_controls(&self) -> Column<'_, Msg> {
+        let legacy = self.settings.use_uber_signer;
         column![
-            checkbox(self.settings.native_signing)
-                .style(design::checkbox)
-                .label(self.tr("NativeSigning"))
-                .on_toggle_maybe(self.running.is_none().then_some(Msg::NativeSigning)),
-            text(self.tr(if self.settings.native_signing {
-                "NativeHint"
+            text(if legacy {
+                "Uber APK Signer"
             } else {
-                "DebugHint"
-            }))
-            .size(14)
+                self.tr("NativeSigning")
+            })
+            .font(MEDIUM),
+            text(self.tr(if legacy { "DebugHint" } else { "NativeHint" })).size(14)
         ]
         .spacing(7)
     }
@@ -855,22 +860,33 @@ impl App {
         ]
         .spacing(18);
         let mut tools = column![
-            checkbox(s.native_apk)
+            text(self.tr("ToolHint")).size(14).style(design::muted),
+            checkbox(s.use_apktool)
                 .style(design::checkbox)
-                .label(self.tr("NativeApk"))
-                .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
-            checkbox(s.native_signing)
+                .label("Apktool")
+                .on_toggle_maybe(idle.then_some(Msg::Apktool)),
+            checkbox(s.use_uber_signer)
                 .style(design::checkbox)
-                .label(self.tr("NativeSigning"))
-                .on_toggle_maybe(idle.then_some(Msg::NativeSigning))
+                .label("Uber APK Signer")
+                .on_toggle_maybe(idle.then_some(Msg::UberSigner))
         ]
         .spacing(12);
-        if !s.native_apk || !s.native_signing {
-            tools = tools.push(self.field("Java", Field::Java, &s.java_path));
+        if s.use_apktool || s.use_uber_signer {
+            tools = tools.push(
+                row![
+                    self.field("Java", Field::Java, &s.java_path),
+                    button(self.tr("GetJava"))
+                        .padding(9)
+                        .style(design::secondary)
+                        .on_press(Msg::Website(Website::Java))
+                ]
+                .spacing(10)
+                .align_y(iced::Center),
+            );
         }
         for (show, label, field, path, download, jar) in [
             (
-                !s.native_apk,
+                s.use_apktool,
                 "ApktoolPath",
                 Field::Apktool,
                 &s.apktool_path,
@@ -878,7 +894,7 @@ impl App {
                 Jar::Apktool,
             ),
             (
-                !s.native_signing,
+                s.use_uber_signer,
                 "UbersignPath",
                 Field::Signer,
                 &s.ubersign_path,
@@ -900,22 +916,30 @@ impl App {
                 );
             }
         }
+        let mut devices = column![
+            checkbox(s.is_device_tools_enabled)
+                .style(design::checkbox)
+                .label(self.tr("DeviceToolsHeader"))
+                .on_toggle_maybe(idle.then_some(Msg::Devices))
+        ]
+        .spacing(12);
+        if s.is_device_tools_enabled {
+            devices = devices.push(
+                row![
+                    self.field("ADB", Field::Adb, &s.adb_path),
+                    button(self.tr("GetAdb"))
+                        .padding(9)
+                        .style(design::secondary)
+                        .on_press(Msg::Website(Website::PlatformTools))
+                ]
+                .align_y(iced::Center)
+                .spacing(10),
+            );
+        }
         column![
             section("Appearance", column![appearance]),
             section("Toolchain", tools),
-            section(
-                "Android Debug Bridge",
-                column![self.field("ADB", Field::Adb, &s.adb_path)]
-            ),
-            section(
-                "BetaFeatures",
-                column![
-                    checkbox(s.is_device_tools_enabled)
-                        .style(design::checkbox)
-                        .label(self.tr("DeviceToolsHeader"))
-                        .on_toggle_maybe(idle.then_some(Msg::Devices))
-                ]
-            )
+            section("Android Debug Bridge", devices)
         ]
         .spacing(14)
     }
@@ -1111,10 +1135,13 @@ impl App {
                                 .style(design::checkbox)
                                 .label(self.tr("ExtractToApkFolder"))
                                 .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
-                            checkbox(s.native_apk)
-                                .style(design::checkbox)
-                                .label(self.tr("NativeApk"))
-                                .on_toggle_maybe(idle.then_some(Msg::NativeApk)),
+                            text(if s.use_apktool {
+                                "Apktool"
+                            } else {
+                                self.tr("NativeApk")
+                            })
+                            .size(14)
+                            .style(design::muted)
                         ]
                         .spacing(16)
                         .width(Fill);
@@ -1279,6 +1306,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn download_requires_an_explicit_opt_in() {
+        let mut app = App::new();
+        app.page = Tool(Job::Check);
+        app.settings = Settings::default();
+        for tool in [Jar::Apktool, Jar::Signer] {
+            let _ = app.update(Msg::Install(tool));
+            assert!(app.running.is_none());
+        }
+    }
     #[test]
     fn individual_download_preserves_other_tool() {
         let mut app = App::new();

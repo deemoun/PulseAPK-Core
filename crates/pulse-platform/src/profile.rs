@@ -115,15 +115,30 @@ mod tests {
         let original=br#"{"SelectedLanguage":"ar","Future":42,"IsDeviceToolsEnabled":true,"ApktoolPath":"tools/custom.jar"}"#;
         fs::write(&stable, original).unwrap();
         let (mut settings, _) = load(root.path(), None).unwrap();
-        assert!(settings.is_device_tools_enabled);
+        assert!(!settings.is_device_tools_enabled);
         assert_eq!(settings.apktool_path, "tools/custom.jar");
-        settings.is_device_tools_enabled = false;
+        settings.is_device_tools_enabled = true;
         save(root.path(), &settings).unwrap();
         let (preview, _) = load(root.path(), None).unwrap();
-        assert!(!preview.is_device_tools_enabled);
+        assert!(preview.is_device_tools_enabled);
         assert_eq!(preview.extra["Future"], 42);
         assert_eq!(preview.selected_language, "ar");
         assert_eq!(fs::read(stable).unwrap(), original);
+    }
+
+    #[test]
+    fn legacy_flags_and_cached_paths_do_not_opt_in() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("rust")).unwrap();
+        fs::write(root.path().join("rust/settings.json"),
+            br#"{"NativeApk":false,"NativeSigning":false,"IsDeviceToolsEnabled":true,"JavaPath":"java","ApktoolPath":"legacy.jar"}"#).unwrap();
+        let (mut prefs, _) = load(root.path(), None).unwrap();
+        assert!(!prefs.use_apktool && !prefs.use_uber_signer && !prefs.is_device_tools_enabled);
+        assert_eq!(prefs.apktool_path, "legacy.jar");
+        prefs.use_apktool = true;
+        save(root.path(), &prefs).unwrap();
+        let (saved, _) = load(root.path(), None).unwrap();
+        assert!(saved.use_apktool && !saved.use_uber_signer);
     }
 
     #[test]

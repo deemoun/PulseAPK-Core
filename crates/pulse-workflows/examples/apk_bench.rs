@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             for native in [round % 2 == 0, round % 2 != 0] {
                 let backend = if native { "rust" } else { "apktool" };
                 let settings = Settings {
-                    native_apk: native,
+                    use_apktool: !native,
                     decode_sources: !resources_only,
                     apktool_path: jar.display().to_string(),
                     sign_apk: false,

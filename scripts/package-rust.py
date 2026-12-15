@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "PulseAPK"
-WITH_DEX = os.environ.get("PULSE_LOCAL_DEX") == "1"
+WITH_DEX = os.environ.get("PULSE_LOCAL_DEX", "1") == "1"
 
 
 def run(*args, **kwargs):
@@ -19,7 +19,7 @@ def run(*args, **kwargs):
 
 
 def bundle_dex(binaries, resources):
-    """Keep the optional helper separate and ship its corresponding sources."""
+    """Keep the native helper separate and ship its corresponding sources."""
     tool = ROOT / "tools/pulse-dex"
     env = dict(os.environ, CARGO_TARGET_DIR=str(tool / "target"))
     if platform.system() == "Darwin":

@@ -49,8 +49,8 @@ async fn roundtrip() {
         let root = pulse_platform::profile::root().unwrap();
         pulse_platform::profile::load(&root, None).unwrap().0
     };
-    prefs.native_apk = false;
-    prefs.native_signing = true;
+    prefs.use_apktool = true;
+    prefs.use_uber_signer = false;
     prefs.extract_to_apk_folder = false;
     prefs.decode_resources = true;
     prefs.decode_sources = true;
@@ -86,7 +86,7 @@ async fn roundtrip() {
     assert_eq!(signed, out.join("Test 中文_signed.apk"));
     assert!(signed.is_file());
     assert!(named(settings.clone(), "Test 中文").await.is_err());
-    settings.native_signing = false;
+    settings.use_uber_signer = true;
     settings.ubersign_path = out.join("missing-signer").display().to_string();
     let partial = named(settings.clone(), "partial").await.unwrap();
     assert!(partial.signed.is_err() && partial.unsigned.is_file());
@@ -110,6 +110,7 @@ async fn failure_removes_only_job_files() {
     let input = dir.path().join("keep.apk");
     std::fs::write(&input, b"original").unwrap();
     let prefs = Settings {
+        use_apktool: true,
         apktool_path: dir.path().join("absent").display().to_string(),
         ..Settings::default()
     };
@@ -124,16 +125,47 @@ async fn failure_removes_only_job_files() {
 }
 
 #[test]
-fn device_tools_are_opt_in() {
+fn external_tools_are_opt_in() {
     let prefs = Settings::default();
+    assert!(!prefs.use_apktool && !prefs.use_uber_signer && !prefs.is_device_tools_enabled);
     let path = std::path::Path::new("");
     assert!(pulse_workflows::plan(&prefs, Job::Devices, path, path).is_err());
-    assert_eq!(
+    // Source decoding checks the separately packaged Rust helper.
+    let prefs = Settings {
+        decode_sources: false,
+        ..prefs
+    };
+    assert!(
         pulse_workflows::plan(&prefs, Job::Check, path, path)
             .unwrap()
-            .len(),
-        2
+            .is_empty()
     );
+}
+
+#[tokio::test]
+async fn old_projects_cannot_silently_launch_java() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("legacy");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("apktool.yml"), "").unwrap();
+    let settings = Settings {
+        apktool_path: "apktool.jar".into(),
+        ..Settings::default()
+    };
+    let (tx, _rx) = mpsc::channel(4);
+    let (_keep, cancel) = oneshot::channel();
+    let error = pulse_workflows::build::build(
+        settings,
+        project,
+        root.path().into(),
+        "test.apk".into(),
+        tx,
+        cancel,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error, "ApktoolDisabled");
+    assert!(!root.path().join("test.apk").exists());
 }
 
 #[test]
@@ -142,6 +174,7 @@ fn jar_and_paths_are_separate_arguments() {
     let apk = dir.path().join("a & b 中文.apk");
     std::fs::write(&apk, []).unwrap();
     let prefs = Settings {
+        use_apktool: true,
         apktool_path: "my tools/apktool.jar".into(),
         ..Settings::default()
     };
@@ -193,6 +226,7 @@ fn decode_flags_are_opt_in() {
     let path = dir.path().join("app.apk");
     std::fs::write(&path, []).unwrap();
     let prefs = Settings {
+        use_apktool: true,
         decode_resources: false,
         decode_sources: false,
         ..Default::default()
@@ -219,7 +253,6 @@ async fn native_signed_roundtrip() {
     let folder = tempfile::tempdir().unwrap();
     let out = folder.path();
     let native = Settings {
-        native_apk: true,
         java_path: "missing-java".into(),
         apktool_path: "missing.jar".into(),
         ..Settings::default()
@@ -272,8 +305,8 @@ fn tool_checks_follow_enabled_engines() {
         (false, false, vec!["Java", "Apktool", "Uber APK Signer"]),
     ] {
         let settings = Settings {
-            native_apk,
-            native_signing,
+            use_apktool: !native_apk,
+            use_uber_signer: !native_signing,
             decode_sources: false,
             ..Default::default()
         };

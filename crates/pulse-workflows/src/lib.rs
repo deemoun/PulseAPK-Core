@@ -35,15 +35,15 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
     };
     if job == Job::Check {
         let mut checks = vec![];
-        if !s.native_apk || !s.native_signing {
+        if s.use_apktool || s.use_uber_signer {
             checks.push(step("Java", &java, &["-version".as_ref()], None));
         }
-        if !s.native_apk {
+        if s.use_apktool {
             checks.push(step("Apktool", &apktool, &["--version".as_ref()], None));
         } else if s.decode_sources {
             pulse_platform::project::dex_tool().map_err(|e| e.to_string())?;
         }
-        if !s.native_signing {
+        if s.use_uber_signer {
             checks.push(step(
                 "Uber APK Signer",
                 &signer,
@@ -97,6 +97,14 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
             &["devices".as_ref(), "-l".as_ref()],
             None,
         )]);
+    }
+    // This function constructs external commands only. Never fall back
+    // to a Java program based on a project file or an imported path.
+    if matches!(job, Job::Decode | Job::Build) && !s.use_apktool {
+        return Err("ApktoolDisabled".into());
+    }
+    if job == Job::Sign && !s.use_uber_signer {
+        return Err("SignerDisabled".into());
     }
     if !input.is_absolute() {
         return Err("Choose an absolute input path.".into());
@@ -194,7 +202,7 @@ pub async fn run(
         )
     };
     let workspace = staging.as_ref().map(|d| d.path()).unwrap_or(Path::new(""));
-    if (job == Job::Decode && settings.native_apk)
+    if (job == Job::Decode && !settings.use_apktool)
         || (job == Job::Build && input.join(pulse_platform::project::MARKER).is_file())
     {
         if !input.is_absolute()
@@ -217,7 +225,7 @@ pub async fn run(
         let _ = staging.unwrap().keep();
         return Ok(Some(output));
     }
-    if job == Job::Sign && settings.native_signing {
+    if job == Job::Sign && !settings.use_uber_signer {
         if !input.is_absolute()
             || !input.is_file()
             || !input

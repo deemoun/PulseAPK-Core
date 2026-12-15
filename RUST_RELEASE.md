@@ -8,27 +8,27 @@ and publication workflow remain independent.
 
 ## Java dependency plan
 
-The installed Rust app can run without a JVM when both native options are
-selected and the project is native. Enable **Native Rust** and **Native Rust
-signing and alignment** in Settings, then Save. Source decoding also requires
-the optional pulse-dex executable. Select Check tools to check the chosen
-engines. For Android framework names and attributes, configure a compatible
-framework resource table as described in the [desktop guide](RUST_DESKTOP.md).
-An SDK android.jar used as a data archive is read directly without a JVM.
+Rust is the default for decode, rebuild, alignment and debug signing. A
+fresh install requires no JVM, SDK, ADB or JAR for those operations. Existing
+profiles keep their paths and key files. Only explicit UseApktool, UseUberSigner
+and UseAdb preferences turn on external tools. The helper ships by default.
+
+The [upgrade test](benchmarks/apk-2.0.6/upgrades/README.md) showed why the
+legacy signer remains available. The local SDK debug certificate differed
+from the embedded Uber certificate. All three apps could upgrade between
+engines when both used the same key. Selecting the wrong key failed safely.
 
 | Dependency | Current use | Proposed removal gate |
 |---|---|---|
 | Uber APK Signer | Optional compatibility path. Native debug signing and alignment are already the defaults. | Verify certificate continuity for existing installs, including upgrades signed with previously used keys. Validate supported signing schemes and alignment independently on the Android versions we support. Provide a migration path for users whose signer identity cannot yet be loaded. |
-| Apktool | Default decode and rebuild of existing apktool.yml projects. Native projects use pulse-project.json even after switching the decode preference. | Ship and test pulse-dex on every platform. Verify edited manifests, resources, complex XML, framework references, multi-DEX, exceptions, annotations and debug metadata on a broader corpus. Exercise original and edited builds on multiple API levels, page sizes and hardware. Provide a supported workflow for old projects before removing compatibility. |
+| Apktool | Optional decode and required for existing apktool.yml projects. Native projects use pulse-project.json even after switching the decode preference. | Ship and test pulse-dex on every platform. Verify edited manifests, resources, complex XML, framework references, multi-DEX, exceptions, annotations and debug metadata on a broader corpus. Exercise original and edited builds on multiple API levels, page sizes and hardware. Provide a supported workflow for old projects before removing compatibility. |
 | Java launcher and JAR downloads | Only used by compatible external engines. | Remove from runtime settings, downloads, checks and command construction after both compatibility paths retire. Keep independent reference tools in development and CI. |
 | SDK android.jar resource archive | Optional source for resolving Android framework attributes. | Use the existing framework-res.apk option and validate framework coverage on supported API levels. Removing the JVM does not require removing this data archive. |
 
-Keep both fallbacks for this release. Retire the signer first once key
-continuity is demonstrated. Move new decodes to native by default after the
-broader tests pass, while retaining a compatibility window for older projects.
-Track regressions before deleting Apktool support. Existing Apktool projects
-can still need Java with both native preferences selected. Re-decode from the
-original APK to start a native project and preserve edits separately.
+Keep both fallbacks opt-in. Before deleting Uber support, resolve the embedded
+debug key compatibility case for users who still need updates. Before deleting
+Apktool, document migration for edited legacy projects. Re-decoding an original
+APK with Rust creates a new project and does not transfer existing edits.
 
 ## Evidence and outstanding release work
 
@@ -40,7 +40,7 @@ original APK to start a native project and preserve edits separately.
   identity, sign and notarize before public distribution. The app uses the
   original bundle identifier and name, so test it from an isolated location.
 - Build and launch the Linux and Windows packages on their target runners.
-  Their optional helper layouts have only been checked with fixture files
+  Their bundled helper layouts have only been checked with fixture files
   on this host. Confirm the helper, its sources and licenses are present for
   distributions offering native Smali support.
 - Check upgrades from existing settings, saved tool paths and debug keys.

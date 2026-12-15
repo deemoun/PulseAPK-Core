@@ -4,7 +4,8 @@ On branch `codex/rust-gui-migration`, run from the repository root with a
 recent stable Rust toolchain and a desktop session.
 
 ```sh
-cargo run --locked -p pulse-desktop
+cargo build --release --locked --manifest-path tools/pulse-dex/Cargo.toml
+PULSE_DEX_TOOL="$PWD/tools/pulse-dex/target/release/pulse-dex" cargo run --locked -p pulse-desktop
 ```
 
 The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
@@ -15,10 +16,10 @@ See [release checks and Java dependency plan](RUST_RELEASE.md).
 
 ## Experimental native decode and rebuild
 
-On **Decompile**, enable **Native Rust** for a trusted APK. Leave both decode
+Rust is the default for trusted APKs. Leave both decode
 options enabled to edit sources and resources. Build recognizes native projects
 by `pulse-project.json` even after the setting changes. Existing Apktool
-projects still use Apktool, which remains the default for new decodes.
+projects require explicit Apktool opt-in under Settings. Old preferences and cached paths never turn on external tools.
 
 - `files/` contains the manifest, assets, libraries and other original entries.
   Supported compiled XML becomes editable text with numeric resource references.
@@ -38,12 +39,11 @@ projects still use Apktool, which remains the default for new decodes.
 - Previous signatures are removed. Enable signing on Build for a debug APK.
   Cancelling discards staged results after the worker finishes.
 
-Source decoding uses [pulse-dex](tools/pulse-dex/README.md), an optional
+Source decoding uses [pulse-dex](tools/pulse-dex/README.md), a bundled
 GPL-3.0-only executable with a separate Cargo workspace. For development run
 `cargo build --release --locked --manifest-path tools/pulse-dex/Cargo.toml`
 and set PULSE_DEX_TOOL to the absolute path of the resulting executable.
-The local package built with `PULSE_LOCAL_DEX=1 python3 scripts/package-rust.py`
-includes the helper and its source. Default CI packages omit it.
+Local and CI packages include the helper and its source by default. On Windows include the .exe extension in PULSE_DEX_TOOL.
 
 ### Native resource editing
 
@@ -148,18 +148,21 @@ debug key in `rust/debug-identity.pem` under the PulseAPK profile.
 Keep that file private. An unreadable keystore causes an error. These keys
 are for debugging only.
 
-Android updates require a matching signing identity. If you previously used
-Uber APK Signer, turn off **Native Rust signing and alignment** to keep using
-that backend and its key. This also reveals the signer path and download button
-in Settings. See the [signing benchmarks](benchmarks/signing-preview4/README.md).
+Android updates require a matching signing identity. Rust uses the local
+debug key. Uber APK Signer may instead use its own embedded debug key. For
+an app previously signed with that key, enable **Uber APK Signer** in
+Settings to use it again. Switching engines alone cannot recover a missing
+private key. See [upgrade results](benchmarks/apk-2.0.6/upgrades/README.md).
 
 ## First run
 
-1. Open Settings. Review the paths imported from PulseAPK before running any
-   tools. Choose trusted files or leave fields blank for commands on PATH
-   (`java`, `apktool`, `uber-apk-signer`, `adb`). PulseAPK also looks for
-   cached JARs and Android SDK platform-tools.
-2. Use **Get ApkTool** or **Get Ubersigner** to fetch Apktool 3.0.2 or
+1. Native APK operations need no downloads. To use an external tool,
+   enable it in [Settings](images/rust-legacy-tools.png). Apktool and
+   Uber APK Signer are independent. Each reveals its own path, download
+   button and the shared Java controls. Device Tools reveals ADB controls.
+   Get Java and Get ADB open the respective providers' download pages.
+2. Review any existing paths. Use **Get ApkTool** or **Get Ubersigner**
+   to fetch Apktool 3.0.2 or
    Uber APK Signer 1.3.0 individually. Each JAR must match the pinned SHA-256
    before installation or reuse. The other tool path stays unchanged. Use
    **Check tools**, then **Save** to retain your preferences.
@@ -193,9 +196,8 @@ Use a test device you own or are authorized to manage. Enable Device Tools in
 Settings, choose **Refresh devices** and verify the serial before each action.
 
 - Choose an APK or drop it into Device Tools. **Detect package** reads the
-  local manifest using Android SDK build-tools (`aapt2` on PATH or under the
-  configured SDK). It does not require installation. **Install APK** asks
-  for confirmation and uses a normal install without automatic permission grants.
+  local manifest in Rust without Android SDK build tools. **Install APK** asks
+  for confirmation and uses an install or in-place update with `adb install -r`. Signature mismatches leave the installed app in place.
 - **All apps** and **Third-party apps** populate the package selector. Type
   part of the name to filter, then pick an app. Alternatively, enter the
   complete package name directly. Launch the app, open its Android settings,
@@ -249,12 +251,11 @@ Review free-form descriptions and project paths before sharing.
 
 Run `python3 scripts/package-rust.py` on the target host with stable
 Rust and Python 3. Linux requires appimagetool. The script writes a Windows
-x64 EXE, Linux x64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
+x64 ZIP, Linux x64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
 under `target/packages/`. The macOS build uses ad-hoc signing for local tests.
-Set PULSE_LOCAL_DEX=1 to include the optional GPL helper and source. Windows
-then produces a ZIP containing both executables. Linux includes the helper beside
-AppRun. The separate desktop workflow builds without the helper by default
-and uploads artifacts to the CI run only.
+Packages include the separate pulse-dex executable and source. Setting
+PULSE_LOCAL_DEX=0 omits that helper and disables out-of-box source decoding.
+The desktop workflow uploads artifacts to the CI run only.
 It does not publish releases or change the .NET release jobs.
 
 ## Verification

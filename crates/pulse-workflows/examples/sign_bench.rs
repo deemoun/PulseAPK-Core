@@ -23,7 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             for native in [round % 2 == 0, round % 2 != 0] {
                 let label = if native { "rust" } else { "java" };
                 let settings = Settings {
-                    native_signing: native,
+                    use_uber_signer: !native,
                     ubersign_path: jar.display().to_string(),
                     ..Settings::default()
                 };

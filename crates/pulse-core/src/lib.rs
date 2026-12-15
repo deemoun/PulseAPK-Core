@@ -8,14 +8,15 @@ pub struct Settings {
     pub ubersign_path: String,
     pub adb_path: String,
     pub java_path: String,
+    #[serde(rename = "UseAdb")]
     pub is_device_tools_enabled: bool,
     pub selected_language: String,
     pub decode_sources: bool,
     pub decode_resources: bool,
     pub extract_to_apk_folder: bool,
     pub sign_apk: bool,
-    pub native_signing: bool,
-    pub native_apk: bool,
+    pub use_uber_signer: bool,
+    pub use_apktool: bool,
     pub theme_mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -33,8 +34,8 @@ impl Default for Settings {
             decode_resources: true,
             extract_to_apk_folder: false,
             sign_apk: true,
-            native_signing: true,
-            native_apk: false,
+            use_uber_signer: false,
+            use_apktool: false,
             theme_mode: "dark_mode".into(),
             extra: Default::default(),
         }
