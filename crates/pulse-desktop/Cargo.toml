@@ -12,3 +12,6 @@ pulse-platform.workspace = true
 tokio.workspace = true
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping"] }
 rfd = "0.15"
+
+[build-dependencies]
+roxmltree = "0.20"

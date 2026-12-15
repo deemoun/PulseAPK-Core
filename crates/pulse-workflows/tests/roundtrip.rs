@@ -108,3 +108,49 @@ async fn build_rejects_nested_output() {
             .contains("outside")
     );
 }
+
+#[test]
+fn device_details_require_an_explicit_serial() {
+    let prefs = Settings {
+        is_device_tools_enabled: true,
+        ..Default::default()
+    };
+    let empty = std::path::Path::new("");
+    let plan = |serial: &str| {
+        pulse_workflows::plan(&prefs, Job::DeviceInfo, std::path::Path::new(serial), empty)
+    };
+    assert!(plan("").is_err());
+    assert!(plan("two devices").is_err());
+    let steps = plan("emulator-5554").unwrap();
+    assert_eq!(steps.len(), 4);
+    for step in steps {
+        assert_eq!(step.command.args[0], "-s");
+        assert_eq!(step.command.args[1], "emulator-5554");
+        assert_eq!(step.command.args[3], "getprop");
+    }
+}
+
+#[test]
+fn decode_flags_are_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.apk");
+    std::fs::write(&path, []).unwrap();
+    let prefs = Settings {
+        decode_resources: false,
+        decode_sources: false,
+        ..Default::default()
+    };
+    let plan = pulse_workflows::plan(&prefs, Job::Decode, &path, dir.path()).unwrap();
+    for flag in ["-s", "-r"] {
+        assert!(plan[0].command.args.iter().any(|arg| arg == flag))
+    }
+}
+
+#[test]
+fn only_online_devices_are_selectable() {
+    let output = "List of devices attached\r\nabc device model:test\r\noff offline\nunknown unauthorized\nabc device\nemulator-5554\tdevice";
+    assert_eq!(
+        pulse_workflows::online_serials(output),
+        ["abc", "emulator-5554"]
+    );
+}

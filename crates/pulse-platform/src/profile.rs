@@ -95,7 +95,7 @@ mod tests {
         let (preview, _) = load(root.path(), None).unwrap();
         assert!(!preview.is_device_tools_enabled);
         assert_eq!(preview.extra["Future"], 42);
-        assert_eq!(preview.extra["SelectedLanguage"], "ar");
+        assert_eq!(preview.selected_language, "ar");
         assert_eq!(fs::read(stable).unwrap(), original);
     }
 

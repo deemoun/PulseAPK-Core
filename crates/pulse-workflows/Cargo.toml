@@ -10,3 +10,6 @@ pulse-core.workspace = true
 pulse-platform.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+roxmltree = "0.20"

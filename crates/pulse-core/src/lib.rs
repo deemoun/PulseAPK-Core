@@ -9,6 +9,9 @@ pub struct Settings {
     pub adb_path: String,
     pub java_path: String,
     pub is_device_tools_enabled: bool,
+    pub selected_language: String,
+    pub decode_sources: bool,
+    pub decode_resources: bool,
     pub theme_mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -21,6 +24,9 @@ impl Default for Settings {
             adb_path: String::new(),
             java_path: String::new(),
             is_device_tools_enabled: false,
+            selected_language: "en-US".into(),
+            decode_sources: true,
+            decode_resources: true,
             theme_mode: "dark_mode".into(),
             extra: Default::default(),
         }
@@ -32,6 +38,7 @@ pub enum Job {
     Build,
     Sign,
     Devices,
+    DeviceInfo,
     Check,
 }
 #[derive(Debug)]

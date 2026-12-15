@@ -4,6 +4,11 @@ on:
     paths:
       - 'crates/**'
       - 'Cargo.*'
+      - 'scripts/package-rust-preview.py'
+      - 'src/PulseAPK.Core/Properties/*.resx'
+      - 'Resources/PulseAPK.*'
+      - 'LICENSE.md'
+      - 'NOTICE'
       - '.github/workflows/rust-preview.yml'
   workflow_dispatch:
 permissions:
@@ -17,6 +22,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Linux desktop libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev pkg-config
@@ -24,4 +32,18 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable test --workspace --locked
-      - run: cargo +stable build --locked -p pulse-desktop
+      - name: Prepare AppImage tooling
+        if: runner.os == 'Linux'
+        run: |
+          curl --fail --location --retry 3 https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Build native preview
+        run: python scripts/package-rust-preview.py
+        env:
+          RUSTUP_TOOLCHAIN: stable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PulseAPK-preview-${{ matrix.os }}
+          path: target/preview/
+          if-no-files-found: error

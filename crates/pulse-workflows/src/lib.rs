@@ -44,9 +44,40 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
         }
         return Ok(checks);
     }
-    if job == Job::Devices {
+    if matches!(job, Job::Devices | Job::DeviceInfo) {
         if !s.is_device_tools_enabled {
             return Err("Enable Device Tools in Settings first.".into());
+        }
+        if job == Job::DeviceInfo {
+            let serial = input.to_str().unwrap_or("").trim();
+            if serial.is_empty()
+                || serial.starts_with('-')
+                || serial.chars().any(char::is_whitespace)
+            {
+                return Err("Enter a device serial from the device list.".into());
+            }
+            return Ok([
+                ("Model", "ro.product.model"),
+                ("Android", "ro.build.version.release"),
+                ("SDK", "ro.build.version.sdk"),
+                ("CPU ABI", "ro.product.cpu.abi"),
+            ]
+            .into_iter()
+            .map(|(name, property)| {
+                step(
+                    name,
+                    &adb,
+                    &[
+                        "-s".as_ref(),
+                        serial.as_ref(),
+                        "shell".as_ref(),
+                        "getprop".as_ref(),
+                        property.as_ref(),
+                    ],
+                    None,
+                )
+            })
+            .collect());
         }
         return Ok(vec![step(
             "ADB",
@@ -65,7 +96,7 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
     });
     let dest = output.as_os_str();
     let src = input.as_os_str();
-    let action = match job {
+    let mut action = match job {
         Job::Build => {
             if !input.join("apktool.yml").is_file() {
                 return Err("Choose a project containing apktool.yml.".into());
@@ -103,6 +134,14 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
         }
         _ => unreachable!(),
     };
+    if job == Job::Decode {
+        if !s.decode_sources {
+            action.command.args.push("-s".into())
+        }
+        if !s.decode_resources {
+            action.command.args.push("-r".into())
+        }
+    }
     Ok(vec![action])
 }
 
@@ -116,7 +155,7 @@ pub async fn run(
     log: mpsc::Sender<String>,
     mut cancel: oneshot::Receiver<()>,
 ) -> Result<Option<PathBuf>, String> {
-    let staging = if matches!(job, Job::Check | Job::Devices) {
+    let staging = if matches!(job, Job::Check | Job::Devices | Job::DeviceInfo) {
         None
     } else {
         if !folder.is_absolute() || !folder.is_dir() {
@@ -180,4 +219,20 @@ pub async fn run(
         let _ = dir.keep();
     }
     Ok(output)
+}
+pub mod reports;
+
+/// An offline or unauthorized device stays visible in the log but cannot be selected.
+pub fn online_serials(output: &str) -> Vec<String> {
+    let mut devices = Vec::new();
+    for line in output.lines() {
+        let mut fields = line.split_whitespace();
+        if let (Some(serial), Some("device")) = (fields.next(), fields.next())
+            && !serial.starts_with('-')
+            && !devices.iter().any(|s| s == serial)
+        {
+            devices.push(serial.to_owned());
+        }
+    }
+    devices
 }
