@@ -569,8 +569,9 @@ Packages include the separate pulse-dex executable and source. Setting
 PULSE_LOCAL_DEX=0 omits that helper and disables out-of-box source decoding.
 The Rust desktop workflow runs only on manual dispatch. After packaging, it verifies
 the checksum and tests the extracted helper against a generated APK using
-the native folder workflow. Each runner uploads its verified package and checksum to the CI run only.
-It does not publish releases or change the .NET release jobs.
+the native folder workflow. Each runner uploads its verified package and checksum
+to the run. Select the [draft release option](RUST_RELEASE.md#build-packages-or-prepare-a-draft)
+to attach all three packages and checksums to an unpublished GitHub release.
 
 ## Verification
 
