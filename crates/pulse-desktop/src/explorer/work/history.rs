@@ -69,6 +69,7 @@ impl Explorer {
             self.work
                 .history
                 .record(self.selected.unwrap_or_default(), editor, typing);
+            self.review.invalidate(true);
             self.dirty = true;
         } else {
             self.work.history.pause();
@@ -86,6 +87,7 @@ impl Explorer {
         let step = self.work.history.steps.remove(n).unwrap();
         self.work.history.pause();
         self.work.history.push(id, !redo, editor);
+        self.review.invalidate(true);
         self.dirty = self
             .source
             .as_ref()

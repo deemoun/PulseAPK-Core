@@ -6,6 +6,7 @@ use iced::{
 };
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Kind {
+    Invalid,
     Plain,
     Directive,
     Keyword,
@@ -23,6 +24,7 @@ impl Kind {
     fn color(self, t: &Theme) -> Color {
         use Kind::*;
         let (light, dark) = match self {
+            Invalid => return t.palette().danger,
             Plain => return t.palette().text,
             Directive => return design::directive(t),
             Keyword => (color!(0x88309b), color!(0xe4a6ff)),
@@ -301,15 +303,16 @@ pub(super) fn line<'a>(
         .wrapping(iced::widget::text::Wrapping::None)
         .into()
 }
-pub(super) struct Editor(usize);
+pub(super) struct Editor(usize, Option<usize>);
 impl Highlighter for Editor {
-    type Settings = bool;
+    type Settings = (bool, Option<usize>);
     type Highlight = Kind;
     type Iterator<'a> = std::vec::IntoIter<Token>;
-    fn new(_: &bool) -> Self {
-        Self(0)
+    fn new(settings: &Self::Settings) -> Self {
+        Self(0, settings.1)
     }
-    fn update(&mut self, _: &bool) {
+    fn update(&mut self, settings: &Self::Settings) {
+        self.1 = settings.1;
         self.0 = 0
     }
     fn change_line(&mut self, n: usize) {
@@ -320,6 +323,9 @@ impl Highlighter for Editor {
     }
     fn highlight_line(&mut self, s: &str) -> Self::Iterator<'_> {
         self.0 += 1;
+        if self.1 == Some(self.0 - 1) {
+            return vec![(0..s.len(), Kind::Invalid)].into_iter();
+        }
         lex(s, false).into_iter()
     }
 }

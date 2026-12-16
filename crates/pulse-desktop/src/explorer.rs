@@ -3,6 +3,7 @@ pub(crate) mod browser;
 mod edit;
 mod extra;
 mod layout;
+pub(crate) mod review;
 mod session;
 mod strip;
 mod syntax;
@@ -72,6 +73,7 @@ pub(super) enum Event {
     Browse(browser::Action),
     Extra(extra::Action),
     Work(work::Action),
+    Review(review::Action),
     Reload,
     Indexed(u64, Result<Arc<Snapshot>, String>),
     Toggle,
@@ -104,12 +106,14 @@ impl Position {
 pub(super) struct Explorer {
     browser: browser::Browser,
     work: work::Workspace,
+    review: review::State,
     library: extra::Library,
     library_dirty: bool,
     panel: f32,
     no_map: bool,
     ratio: f32,
     occurrence: String,
+    token_column: Option<(usize, usize)>,
     layout: layout::Layout,
     tools: tools::Tools,
     java: Option<tools::Java>,
@@ -298,6 +302,9 @@ impl App {
     }
 
     pub(super) fn explorer_event(&mut self, event: Event) -> Task<Msg> {
+        if let Event::Review(a) = event {
+            return self.review_event(a);
+        }
         if let Event::Tools(a) = event {
             return self.tools_event(a);
         }
@@ -312,6 +319,20 @@ impl App {
             event,
             Event::Select(_) | Event::Reload | Event::Save | Event::Toggle | Event::SwitchView
         ) && !self.save_editor()
+        {
+            return Task::none();
+        }
+        if matches!(
+            event,
+            Event::Toggle
+                | Event::SwitchView
+                | Event::Work(work::Action::Replace | work::Action::Go)
+        ) {
+            self.explorer.review.diff = None;
+            self.explorer.review.loading = false;
+        }
+        if matches!(event, Event::Work(work::Action::Escape))
+            && self.explorer.review.diff.take().is_some()
         {
             return Task::none();
         }
@@ -351,6 +372,7 @@ impl App {
                 if !e.confirm {
                     e.confirm = true
                 } else if self.store_edit(true) {
+                    self.explorer.review.invalidate(false);
                     self.explorer.forget_history();
                     self.explorer.editor = None;
                     self.explorer.confirm = false;
@@ -459,6 +481,8 @@ impl App {
                 if e.tools.target.is_none() {
                     e.remember()
                 }
+                e.review.invalidate(false);
+                e.token_column = None;
                 e.occurrence.clear();
                 e.open_tab(id);
                 let scroll = e.tab_scroll(id);
@@ -545,6 +569,10 @@ impl App {
                             return e.land(id, i18n::label(language, "LineChanged"));
                         }
                         e.search();
+                        if std::mem::take(&mut e.review.open_on_load) {
+                            let resume = e.resume_tab(id).unwrap_or_else(Task::none);
+                            return Task::batch([resume, self.review_event(review::Action::Diff)]);
+                        }
                         if let Some(loc) = e.scan_line.take() {
                             if e.source.as_ref().is_some_and(|s| {
                                 loc.line <= s.rows.len() && loc.matches_source(&s.text)
@@ -841,7 +869,9 @@ impl App {
             }
             right = right.push(tools);
         }
-        if let Some(content) = &e.editor {
+        if let Some(d) = &e.review.diff {
+            right = right.push(d.view(self, e.review.page));
+        } else if let Some(content) = &e.editor {
             right = right.push(
                 e.zoom_area(
                     text_editor(content)
@@ -850,7 +880,10 @@ impl App {
                         .height(Fill)
                         .font(design::CODE)
                         .highlight_with::<syntax::Editor>(
-                            self.settings.theme_mode == "light_mode",
+                            (
+                                self.settings.theme_mode == "light_mode",
+                                e.review.error_line(),
+                            ),
                             syntax::format,
                         )
                         .size(EDIT_SIZE + e.browser.zoom as f32)
@@ -925,6 +958,9 @@ impl App {
         } else {
             right = right.push(error());
         }
+        if e.source.is_some() {
+            right = right.push(self.review_bar())
+        }
         let can_build = idle && e.has_changes();
         let signer = if self.settings.custom_keystore.is_some() {
             self.tr("CustomKey")
@@ -953,12 +989,17 @@ impl App {
             .height(Fill),
             row![
                 column![
-                    text(format!(
-                        "{} • {}",
-                        self.tr("EditedClasses"),
-                        e.edits.len() + usize::from(e.dirty && !changed)
-                    ))
-                    .size(14),
+                    button(
+                        text(format!(
+                            "{} • {}  ›",
+                            self.tr("EditedClasses"),
+                            e.edits.len() + usize::from(e.dirty && !changed)
+                        ))
+                        .size(14)
+                    )
+                    .style(button::text)
+                    .padding(1)
+                    .on_press_maybe(can_build.then_some(palette::open(palette::Mode::Edited))),
                     text(if let Some(k) = &self.settings.custom_keystore {
                         format!("{signer} • {}", short(&k.alias, 26))
                     } else {

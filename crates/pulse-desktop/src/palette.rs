@@ -4,8 +4,10 @@ use iced::widget::{column, opaque, operation, row, stack};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Mode {
     Commands,
+    Shortcuts,
     Recent,
     Classes,
+    Edited,
     Tab(usize),
 }
 #[derive(Debug, Clone)]
@@ -60,6 +62,41 @@ impl App {
         let q = p.query.trim().to_lowercase();
         let mut out = vec![];
         match p.mode {
+            Mode::Shortcuts => {
+                let modifier = if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl+"
+                };
+                let mut rows = vec![];
+                for m in 0..5 {
+                    for (key, shortcut, _) in self.commands(m) {
+                        if !shortcut.is_empty() {
+                            rows.push((key, shortcut))
+                        }
+                    }
+                }
+                for (key, keys) in [
+                    ("BarFile", "F10"),
+                    ("FullCode", "F11"),
+                    ("TabCycle", "Ctrl+Tab / Ctrl+Shift+Tab"),
+                    ("BackCode", "Alt+←"),
+                    ("ForwardCode", "Alt+→"),
+                    ("Cancel", "Esc"),
+                    ("UndoEdit", "@Z"),
+                    ("RedoEdit", "@Shift+Z / @Y"),
+                    ("CodeZoom", "@+ / @− / @0"),
+                    ("CodeDef", "@Click"),
+                ] {
+                    rows.push((key, keys.replace('@', modifier)));
+                }
+                for (key, keys) in rows {
+                    let label = format!("{}    {}", self.tr(key), keys);
+                    if label.to_lowercase().contains(&q) {
+                        out.push((label, Msg::Blocked))
+                    }
+                }
+            }
             Mode::Commands => {
                 for m in 0..5 {
                     for (key, keys, action) in self.commands(m) {
@@ -89,13 +126,22 @@ impl App {
                     }
                 }
             }
-            Mode::Classes => {
+            Mode::Classes | Mode::Edited => {
                 return p
                     .classes
                     .iter()
                     .skip(p.start)
                     .take(100)
-                    .map(|&id| (self.explorer.tab_name(id).to_owned(), work(W::Separate(id))))
+                    .map(|&id| {
+                        (
+                            self.explorer.tab_name(id).to_owned(),
+                            if p.mode == Mode::Edited {
+                                explorer::review::msg(explorer::review::Action::Open(id))
+                            } else {
+                                work(W::Separate(id))
+                            },
+                        )
+                    })
                     .collect();
             }
             Mode::Tab(id) => {
@@ -124,7 +170,9 @@ impl App {
                 query: String::new(),
                 selected: 0,
                 start: 0,
-                classes: if mode == Mode::Classes {
+                classes: if mode == Mode::Edited {
+                    self.explorer.edited_ids("")
+                } else if mode == Mode::Classes {
                     self.explorer.class_ids("")
                 } else {
                     vec![]
@@ -142,7 +190,10 @@ impl App {
                 return Task::none();
             }
             Query(s) => {
-                if p.mode == Mode::Classes {
+                if p.mode == Mode::Edited {
+                    p.classes = self.explorer.edited_ids(&s.trim().to_lowercase());
+                    p.start = 0;
+                } else if p.mode == Mode::Classes {
                     p.classes = self.explorer.class_ids(&s.trim().to_lowercase());
                     p.start = 0;
                 }
@@ -161,6 +212,7 @@ impl App {
                 let len = self.choices(&p).len().max(1);
                 p.selected = (p.selected + if back { len - 1 } else { 1 }) % len;
             }
+            Choose(_) | Accept if p.mode == Mode::Shortcuts => (),
             Choose(_) | Accept => {
                 let n = if let Choose(i) = a { i } else { p.selected };
                 if let Some((_, action)) = self.choices(&p).into_iter().nth(n) {
@@ -187,6 +239,8 @@ impl App {
         let p = self.palette.as_ref().unwrap();
         let tab = matches!(p.mode, Mode::Tab(_));
         let title = match p.mode {
+            Mode::Shortcuts => self.tr("Shortcuts"),
+            Mode::Edited => self.tr("EditedClasses"),
             Mode::Classes => self.tr("NewClassTab"),
             Mode::Commands => self.tr("CommandPalette"),
             Mode::Recent => self.tr("RecentApks"),
@@ -238,6 +292,20 @@ impl App {
             list = list.push(text(self.tr("CodeEmpty")).style(design::muted));
         }
         for (i, (name, _)) in items.into_iter().enumerate() {
+            if p.mode == Mode::Shortcuts {
+                if let Some((label, key)) = name.rsplit_once("    ") {
+                    list = list.push(
+                        row![
+                            text(label.to_owned()).size(14).width(Fill),
+                            text(key.to_owned()).font(design::CODE).size(13)
+                        ]
+                        .padding([6, 12])
+                        .height(36)
+                        .align_y(iced::Center),
+                    );
+                }
+                continue;
+            }
             let b = button(
                 text(explorer::short(&name, 76))
                     .size(14)

@@ -345,6 +345,7 @@ impl App {
                 let Some(token) = src.line(i).get(range.clone()) else {
                     return Task::none();
                 };
+                let column = src.line(i)[..range.start].chars().count() + 1;
                 let word = token.to_owned();
                 let ctrl = e.browser.ctrl;
                 let java = second || e.java.is_some();
@@ -383,6 +384,9 @@ impl App {
                     self.tools_event(Pick(i))
                 };
                 self.explorer.occurrence = word;
+                if !second {
+                    self.explorer.token_column = Some((i, column))
+                }
                 if let Some(key) = symbol {
                     self.explorer.tools.symbol = key;
                     if ctrl {
@@ -392,6 +396,7 @@ impl App {
                 return task;
             }
             Pick(i) => {
+                e.token_column = None;
                 e.occurrence.clear();
                 if let (Some(idx), Some(id), Some(src)) = (&e.index, e.selected, &e.source) {
                     let owner = format!("L{};", idx.classes[id].name.replace('.', "/"));
@@ -840,6 +845,13 @@ mod tests {
         assert_eq!(restored.explorer.selected, Some(1 - first));
         assert_eq!(restored.explorer.work.tabs.len(), 1);
         assert!(restored.explorer.edits[&first].contains("savedCall()V"));
+        let _ = restored.update(crate::palette::open(crate::palette::Mode::Edited));
+        let _ = restored.view();
+        let task = restored.palette_event(crate::palette::Action::Accept);
+        finish(&mut restored, task).await;
+        assert_eq!(restored.explorer.selected, Some(first));
+        assert!(restored.explorer.review.diff.is_some());
+        let _ = restored.view();
     }
     #[tokio::test]
     async fn library_jump_method_export_and_panels() {

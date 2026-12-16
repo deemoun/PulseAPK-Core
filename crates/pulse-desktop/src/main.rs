@@ -13,6 +13,7 @@ mod patch_ui;
 mod scan_details;
 mod settings_ui;
 mod source_debug;
+mod welcome;
 use design::{BOLD, MEDIUM, icon};
 use settings_ui::Signing;
 mod i18n;
@@ -390,6 +391,12 @@ impl App {
         Subscription::batch([
             events,
             menu_keys,
+            if self.page == Explore && self.explorer.check_due() && self.running.is_none() {
+                iced::time::every(Duration::from_millis(250))
+                    .map(|_| explorer::review::msg(explorer::review::Action::Tick))
+            } else {
+                Subscription::none()
+            },
             if self.explorer.dragging_tab() {
                 iced::event::listen_with(|event, _, _| match event {
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
@@ -460,7 +467,11 @@ impl App {
                 | Msg::ScriptSupport(..)
                 | Msg::Checkpoint
                 | Msg::Explorer(
-                    explorer::Event::Scroll(..)
+                    explorer::Event::Review(
+                        explorer::review::Action::Tick
+                            | explorer::review::Action::Checked(..)
+                            | explorer::review::Action::Ready(..)
+                    ) | explorer::Event::Scroll(..)
                         | explorer::Event::Loaded(..)
                         | explorer::Event::Indexed(..)
                 )
@@ -1557,8 +1568,11 @@ impl App {
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
         }
+        let welcome = self.apk.is_empty()
+            && matches!(self.page, Tool(Job::Decode) | Explore)
+            && self.running.is_none();
         let heading = row![
-            text(title)
+            text(if welcome { self.tr("Welcome") } else { title })
                 .size(if self.page == Explore { 21 } else { 27 })
                 .font(BOLD)
                 .width(Fill)
@@ -1573,6 +1587,7 @@ impl App {
         }
         let s = &self.settings;
         match self.page {
+            _ if welcome => body = body.push(self.welcome()),
             About => {
                 body = body.push(
                     container(
@@ -1774,7 +1789,7 @@ impl App {
                 }
             }
         }
-        let mut content = if self.page == Explore {
+        let mut content = if self.page == Explore && !welcome {
             column![body.height(Fill)]
         } else {
             column![scrollable(body).height(Fill)]

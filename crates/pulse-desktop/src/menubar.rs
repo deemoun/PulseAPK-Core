@@ -19,7 +19,7 @@ impl App {
         let mut add = |key: &'static str, keys: &str, msg: Option<Msg>| {
             let shortcut = if keys.is_empty() {
                 String::new()
-            } else if keys == "F3" {
+            } else if matches!(keys, "F3" | "F1") {
                 keys.into()
             } else {
                 format!("{modifier}{keys}").replace("⌘Shift+", "⇧⌘")
@@ -134,6 +134,11 @@ impl App {
                 add("MenuSettings", "8", Some(Msg::Page(Tool(Job::Check))));
             }
             _ => {
+                add(
+                    "Shortcuts",
+                    "F1",
+                    Some(palette::open(palette::Mode::Shortcuts)),
+                );
                 add("MenuAbout", "9", Some(Msg::Page(About)));
                 add(
                     "About_ProjectPage",

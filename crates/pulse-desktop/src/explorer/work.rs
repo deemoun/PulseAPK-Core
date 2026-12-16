@@ -248,6 +248,7 @@ impl Explorer {
                 editor.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
                     Arc::new(result),
                 )));
+                self.review.invalidate(true);
                 self.dirty = true;
             }
             w.last = None;
@@ -274,6 +275,7 @@ impl Explorer {
                 editor.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
                     Arc::new(w.with.clone()),
                 )));
+                self.review.invalidate(true);
                 self.dirty = true;
                 w.last = Some((a, a + w.with.len()));
                 let updated = editor.text();
@@ -439,6 +441,7 @@ impl App {
                     let next = e.work.tabs[n.min(e.work.tabs.len() - 1)].id;
                     return self.explorer_event(Event::Select(next));
                 }
+                e.review.invalidate(false);
                 e.selected = None;
                 e.editor = None;
                 e.java = None;
@@ -909,6 +912,15 @@ impl Explorer {
         }
         if self.source.is_none() {
             return items;
+        }
+        for (k, a) in [
+            ("CopyClassName", review::Action::CopyClass),
+            ("CopySignature", review::Action::CopySignature),
+            ("RevertMethod", review::Action::Revert),
+            ("CheckSmali", review::Action::Check),
+            ("LocalDiff", review::Action::Diff),
+        ] {
+            items.push((k, review::msg(a)))
         }
         items.push(("CodeSplit", browser::msg(browser::Action::Split)));
         items.push(("CodeMap", extra::msg(extra::Action::ToggleMap)));

@@ -45,6 +45,9 @@ pub(super) const PAGES: [(Page, &str, &str); 9] = [
 ];
 
 pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Option<Msg> {
+    if key == Key::Named(Named::F1) {
+        return Some(palette::open(palette::Mode::Shortcuts));
+    }
     if key == Key::Named(Named::F3) {
         return Some(Msg::Shortcut(Action::Next));
     }
