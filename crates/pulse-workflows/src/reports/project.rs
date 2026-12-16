@@ -286,8 +286,21 @@ impl Report {
                     report.coverage.excluded += 1;
                     continue;
                 }
+                let suffix = relative
+                    .split('/')
+                    .next()
+                    .unwrap_or_default()
+                    .strip_prefix("smali_classes")
+                    .unwrap_or("");
+                let dex_name = format!("classes{suffix}.dex");
                 if let Some(scanner) = scanner {
-                    scanner.file(&source, &mut info.signals, &mut cancelled)?;
+                    scanner.file(
+                        &source,
+                        &dex_name,
+                        &relative,
+                        &mut info.signals,
+                        &mut cancelled,
+                    )?;
                 }
                 let before = (info.classes, info.methods);
                 info.source_files += 1;
@@ -295,13 +308,7 @@ impl Report {
                 if let Some(finding) = structure(&source, &relative, &mut info) {
                     report.findings.push(finding)
                 }
-                let suffix = relative
-                    .split('/')
-                    .next()
-                    .unwrap_or_default()
-                    .strip_prefix("smali_classes")
-                    .unwrap_or("");
-                let dex = info.dex.entry(format!("classes{suffix}.dex")).or_default();
+                let dex = info.dex.entry(dex_name).or_default();
                 dex.classes += info.classes - before.0;
                 dex.methods += info.methods - before.1;
             }
@@ -340,6 +347,11 @@ impl Report {
                 "Scan"
             }
             .into();
+        }
+        for signal in &mut info.signals {
+            signal
+                .locations
+                .sort_unstable_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
         }
         report.details = Some(info);
         report.sort();

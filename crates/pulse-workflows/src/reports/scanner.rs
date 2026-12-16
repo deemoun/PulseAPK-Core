@@ -1,7 +1,7 @@
-// Only aggregate signals leave the scanner. Never retain literals or source locations.
+// Keep navigation metadata local to a scan. No source text is retained.
 use regex::{RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
-use std::{io, sync::OnceLock};
+use std::{collections::BTreeMap, io, sync::OnceLock};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Signal {
@@ -10,6 +10,28 @@ pub struct Signal {
     pub patterns: usize,
     pub files: u64,
     pub lines: u64,
+    #[serde(skip)]
+    pub breakdown: BTreeMap<String, DexMatches>,
+    #[serde(skip)]
+    pub locations: Vec<Location>,
+}
+
+#[derive(Debug, Default)]
+pub struct DexMatches {
+    pub files: u64,
+    pub lines: u64,
+}
+
+#[derive(Debug)]
+pub struct Location {
+    pub path: std::sync::Arc<str>,
+    pub line: usize,
+}
+
+impl Signal {
+    pub fn has_line_details(&self) -> bool {
+        matches!(self.category.as_str(), "sql_query" | "http_url")
+    }
 }
 
 #[derive(Deserialize)]
@@ -64,6 +86,8 @@ impl Scanner {
                 patterns: r.regex_patterns.len(),
                 files: 0,
                 lines: 0,
+                breakdown: Default::default(),
+                locations: vec![],
             })
             .collect()
     }
@@ -71,10 +95,14 @@ impl Scanner {
     pub(super) fn file(
         &self,
         src: &str,
+        dex: &str,
+        path: &str,
         counts: &mut [Signal],
         cancelled: &mut impl FnMut() -> bool,
     ) -> io::Result<()> {
-        let mut seen = vec![false; counts.len()];
+        let mut hits = vec![0u64; counts.len()];
+        let mut shared = None;
+        const MAX_LOCATIONS: usize = 10_000;
         for (n, line) in src.lines().enumerate() {
             if n % 512 == 0 && cancelled() {
                 return Err(io::Error::other("Cancelled"));
@@ -89,13 +117,28 @@ impl Scanner {
                 let i = self.categories[id];
                 if previous != Some(i) {
                     counts[i].lines += 1;
-                    seen[i] = true;
+                    hits[i] += 1;
+                    let signal = &mut counts[i];
+                    if signal.has_line_details()
+                        && signal.locations.len() < MAX_LOCATIONS
+                        && path.len() <= 1024
+                    {
+                        signal.locations.push(Location {
+                            path: std::sync::Arc::clone(shared.get_or_insert_with(|| path.into())),
+                            line: n + 1,
+                        });
+                    }
                     previous = Some(i);
                 }
             }
         }
-        for (signal, hit) in counts.iter_mut().zip(seen) {
-            signal.files += u64::from(hit)
+        for (signal, lines) in counts.iter_mut().zip(hits) {
+            if lines > 0 {
+                signal.files += 1;
+                let group = signal.breakdown.entry(dex.into()).or_default();
+                group.files += 1;
+                group.lines += lines;
+            }
         }
         Ok(())
     }
@@ -137,4 +180,31 @@ impl super::Report {
         .await
         .map_err(|e| e.to_string())?
     }
+}
+
+#[test]
+fn dex_counts_stay_local_and_sensitive_categories_never_store_paths() {
+    let scanner = Scanner::bundled().unwrap();
+    let mut counters = scanner.counters();
+    for s in &mut counters {
+        if s.category == "http_url" {
+            s.category = "hardcoded_creds".into();
+        }
+    }
+    let src = "  # ignored\nconst-string v0, \"http://redaction.example.com/never-export\"";
+    for dex in ["classes.dex", "classes2.dex"] {
+        scanner
+            .file(src, dex, "test.smali", &mut counters, &mut || false)
+            .unwrap();
+    }
+    let s = counters
+        .iter()
+        .find(|s| s.category == "hardcoded_creds" && s.lines == 2)
+        .unwrap();
+    assert_eq!(s.breakdown.len(), 2);
+    assert!(s.locations.is_empty());
+    let json = serde_json::to_string(s).unwrap();
+    let reopened: Signal = serde_json::from_str(&json).unwrap();
+    assert!(reopened.breakdown.is_empty() && reopened.locations.is_empty());
+    assert_eq!(reopened.lines, 2);
 }

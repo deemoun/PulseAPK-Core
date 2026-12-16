@@ -10,9 +10,16 @@ pub struct Table {
     pub query: String,
     pub rows: Vec<usize>,
     pub offset: usize,
+    pub signal: Option<usize>,
+    pub signal_offset: usize,
 }
 
 impl Table {
+    pub fn toggle_signal(&mut self, index: usize) {
+        self.signal_offset = 0;
+        self.signal = (self.signal != Some(index)).then_some(index);
+    }
+
     pub fn new(report: &Report) -> Self {
         let mut levels = BTreeSet::new();
         let mut categories = BTreeSet::new();
@@ -68,4 +75,17 @@ fn filters_combine_and_reset_the_page() {
     table.query = "other".into();
     table.filter(&report, 0);
     assert!(table.rows.is_empty());
+}
+
+#[test]
+fn signal_rows_expand_switch_and_collapse() {
+    let mut table = Table::default();
+    table.toggle_signal(2);
+    assert_eq!(table.signal, Some(2));
+    table.signal_offset = 6;
+    table.toggle_signal(0);
+    assert_eq!(table.signal_offset, 0);
+    assert_eq!(table.signal, Some(0));
+    table.toggle_signal(0);
+    assert_eq!(table.signal, None);
 }

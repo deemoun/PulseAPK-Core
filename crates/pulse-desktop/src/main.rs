@@ -7,6 +7,7 @@ mod fixture;
 mod menubar;
 mod navigation;
 mod patch_ui;
+mod scan_details;
 mod settings_ui;
 mod source_debug;
 use design::{BOLD, MEDIUM, icon};
@@ -158,6 +159,9 @@ enum Msg {
     Export(bool),
     Filter(String),
     Offset(usize),
+    ToggleSignal(usize),
+    SignalOffset(usize),
+    CopyLocation(String),
     Dropped(PathBuf),
     Edit(Field, String),
     Browse(Field),
@@ -716,6 +720,9 @@ impl App {
                     self.table.filter(report, self.lang())
                 }
             }
+            Msg::SignalOffset(start) => self.table.signal_offset = start,
+            Msg::ToggleSignal(index) => self.table.toggle_signal(index),
+            Msg::CopyLocation(path) => return iced::clipboard::write(path),
             Msg::Offset(start) => self.table.offset = start,
             Msg::Exclude(value) => self.exclude = value,
             Msg::SearchText(t) => self.search.query = t,
@@ -1162,20 +1169,34 @@ impl App {
                     .spacing(8)
                 ]
                 .spacing(8);
-                for signal in &info.signals {
+                for (index, signal) in info.signals.iter().enumerate() {
+                    let active = table.signal == Some(index);
+                    let cells = row![
+                        text(format!(
+                            "{}  {}",
+                            if active { "▾" } else { "›" },
+                            i18n::term(self.lang(), &signal.category)
+                        ))
+                        .width(iced::FillPortion(3)),
+                        text(i18n::term(self.lang(), &signal.priority)).width(Fill),
+                        text(signal.patterns.to_string()).width(Fill),
+                        text(signal.files.to_string()).width(Fill),
+                        text(signal.lines.to_string())
+                            .font(if signal.lines > 0 { BOLD } else { MEDIUM })
+                            .width(iced::FillPortion(2))
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center);
                     rows = rows.push(
-                        row![
-                            text(i18n::term(self.lang(), &signal.category))
-                                .width(iced::FillPortion(3)),
-                            text(i18n::term(self.lang(), &signal.priority)).width(Fill),
-                            text(signal.patterns.to_string()).width(Fill),
-                            text(signal.files.to_string()).width(Fill),
-                            text(signal.lines.to_string())
-                                .font(if signal.lines > 0 { BOLD } else { MEDIUM })
-                                .width(iced::FillPortion(2))
-                        ]
-                        .spacing(8),
+                        button(cells)
+                            .width(Fill)
+                            .padding([8, 10])
+                            .style(move |theme, status| design::nav(theme, status, active))
+                            .on_press(Msg::ToggleSignal(index)),
                     );
+                    if active {
+                        rows = rows.push(self.scan_details(signal));
+                    }
                 }
                 body = body.push(container(rows).padding(14).style(design::panel));
             }

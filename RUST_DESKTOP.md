@@ -499,7 +499,14 @@ the 104 bundled patterns from `smali_analysis_rules.json`. Each category
 counts a matching line once even if several patterns match. Priority comes
 from the rule set. A match can be legitimate and requires review. Counts
 exclude blank lines and full-line comments. Reports omit matched literals
-and code locations for these categories. A partial scan can indicate
+and code locations for these categories. Click a category row to expand its explanation and counts by DEX.
+SQL and web categories also show up to 10,000 session-only Smali file and
+line references per category. Copy a reference to locate it in a matching
+decode. Paths are relative to the decoded tree, including for temporary APK
+scans. Imported reports require a new scan for this detail. Click the same
+row again to collapse it.
+
+A partial scan can indicate
 unreadable files, remaining raw DEX files or no Smali in scope.
 
 **Find in folder** searches literal text in a decoded folder. Leave the

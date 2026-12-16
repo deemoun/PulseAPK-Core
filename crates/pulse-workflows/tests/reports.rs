@@ -150,6 +150,10 @@ fn scan_counts_categories_and_never_exports_matches() {
             .find(|s| s.category == "http_url")
             .unwrap();
         let n = if exclude { 1 } else { 2 };
+        assert_eq!(http.breakdown["classes.dex"].files, n);
+        assert_eq!(http.locations.len() as u64, n);
+        assert_eq!(http.locations[0].path.as_ref(), "smali/001.smali");
+        assert_eq!(http.locations[0].line, 2);
         assert_eq!(
             (http.files, http.lines, info.dex["classes.dex"].classes),
             (n, n, n)
