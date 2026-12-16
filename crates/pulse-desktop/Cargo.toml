@@ -14,7 +14,7 @@ tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "svg"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "advanced", "svg"] }
 rfd = "0.15"
 
 [build-dependencies]

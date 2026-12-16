@@ -282,3 +282,8 @@ CodeSearch|Search|Поиск|Пошук|Buscar|搜索|Suchen|Rechercher|Pesquisa
 CodeEmpty|No matches in this APK|В APK нет совпадений|В APK немає збігів|Sin coincidencias en el APK|此 APK 中无匹配项|Keine Treffer in dieser APK|Aucun résultat dans cet APK|Sem resultados neste APK|لا توجد نتائج في ملف APK
 CodeSame|No DEX code changes|Изменений кода DEX нет|Немає змін у коді DEX|Sin cambios en el código DEX|DEX 代码无变化|Keine DEX-Codeänderungen|Aucun changement du code DEX|Sem alterações no código DEX|لا تغييرات في كود DEX
 CodeLimit|Showing the first 10,000 results|Показаны первые 10 000 результатов|Показано перші 10 000 результатів|Primeros 10 000 resultados|仅显示前 10,000 条结果|Erste 10.000 Ergebnisse|10 000 premiers résultats|Primeiros 10.000 resultados|أول 10000 نتيجة
+CodeCompact|Compact|Компактно|Стисло|Compacto|紧凑|Kompakt|Compact|Compacto|مضغوط
+CodeFormatted|Formatted|С отступами|З відступами|Con formato|格式化|Formatiert|Formaté|Formatado|منسّق
+HideLine|Hide .line|Скрыть .line|Сховати .line|Ocultar .line|隐藏 .line|.line ausblenden|Masquer .line|Ocultar .line|إخفاء .line
+FoldMethods|Fold all|Свернуть всё|Згорнути все|Plegar todo|全部折叠|Alle einklappen|Tout replier|Recolher tudo|طي الكل
+ExpandMethods|Expand all|Развернуть всё|Розгорнути все|Expandir todo|全部展开|Alle ausklappen|Tout déplier|Expandir tudo|توسيع الكل

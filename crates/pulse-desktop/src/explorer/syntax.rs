@@ -1,0 +1,342 @@
+use super::*;
+use iced::advanced::text::{Highlighter, highlighter::Format};
+use iced::{
+    Color, color,
+    widget::{rich_text, span},
+};
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Kind {
+    Plain,
+    Directive,
+    Keyword,
+    Opcode,
+    Register,
+    Label,
+    Type,
+    Number,
+    Literal,
+    Comment,
+    Method,
+    Field,
+}
+impl Kind {
+    fn color(self, t: &Theme) -> Color {
+        use Kind::*;
+        let (light, dark) = match self {
+            Plain => return t.palette().text,
+            Directive => return design::directive(t),
+            Keyword => (color!(0x88309b), color!(0xe4a6ff)),
+            Opcode => (color!(0x035d9a), color!(0x79dbff)),
+            Register => (color!(0x9c3b0c), color!(0xffb688)),
+            Label => (color!(0x926307), color!(0xffda85)),
+            Type => (color!(0x006c68), color!(0x74dfd2)),
+            Number => (color!(0x8843bc), color!(0xc9abff)),
+            Literal => (color!(0x247338), color!(0xa4df90)),
+            Comment => (color!(0x586775), color!(0xa1afc1)),
+            Method => (color!(0x244fba), color!(0x95baff)),
+            Field => (color!(0xa22055), color!(0xff9dc4)),
+        };
+        if t.extended_palette().is_dark {
+            dark
+        } else {
+            light
+        }
+    }
+}
+type Token = (Range<usize>, Kind);
+fn lex(line: &str, java: bool) -> Vec<Token> {
+    use Kind::*;
+    let mut out: Vec<Token> = Vec::new();
+    let mut i = 0;
+    let first = line.len() - line.trim_start().len();
+    let mut member = false;
+    let mut descriptor = false;
+    while i < line.len() {
+        let start = i;
+        let rest = &line[i..];
+        let ch = rest.chars().next().unwrap();
+        i += ch.len_utf8();
+        let k = if (!java && ch == '#') || (java && rest.starts_with("//")) {
+            i = line.len();
+            Comment
+        } else if ch == '"' || ch == '\'' {
+            let mut escape = false;
+            for c in line[i..].chars() {
+                i += c.len_utf8();
+                if escape {
+                    escape = false
+                } else if c == '\\' {
+                    escape = true
+                } else if c == ch {
+                    break;
+                }
+            }
+            Literal
+        } else if !java && rest.starts_with("->") {
+            i += 1;
+            member = true;
+            Plain
+        } else if !java
+            && ch == 'L'
+            && let Some(end) = rest.find([';', ' ', '\t', '(', ')'])
+            && rest.as_bytes()[end] == b';'
+        {
+            i = start + end + 1;
+            Type
+        } else if !java && descriptor && "VIZBCDFJS".contains(ch) {
+            Type
+        } else if ch.is_ascii_digit()
+            || ch == '-' && line.as_bytes().get(i).is_some_and(u8::is_ascii_digit)
+        {
+            while line
+                .as_bytes()
+                .get(i)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'.')
+            {
+                i += 1
+            }
+            Number
+        } else if ch.is_alphabetic()
+            || matches!(ch, '_' | '$')
+            || !java
+                && (ch == '.'
+                    || ch == ':'
+                        && (start == first || line.as_bytes()[start - 1].is_ascii_whitespace())
+                    || ch == '<' && rest.starts_with("<init>"))
+        {
+            if rest.starts_with("<init>") {
+                i = start + 6
+            } else {
+                for c in line[i..].chars() {
+                    if !(c.is_alphanumeric()
+                        || matches!(c, '_' | '$')
+                        || !java && matches!(c, '-' | '/'))
+                    {
+                        break;
+                    }
+                    i += c.len_utf8()
+                }
+            }
+            let w = &line[start..i];
+            let next = &line[i..];
+            let kind = if member {
+                if next.starts_with('(') { Method } else { Field }
+            } else if ch == '.' {
+                Directive
+            } else if ch == ':' {
+                Label
+            } else if !java && start == first {
+                Opcode
+            } else if (!java || w.starts_with('v'))
+                && w.starts_with(['p', 'v'])
+                && w.len() > 1
+                && w[1..].bytes().all(|b| b.is_ascii_digit())
+            {
+                Register
+            } else if matches!(
+                w,
+                "class"
+                    | "package"
+                    | "interface"
+                    | "extends"
+                    | "implements"
+                    | "public"
+                    | "private"
+                    | "protected"
+                    | "static"
+                    | "abstract"
+                    | "final"
+                    | "native"
+                    | "synchronized"
+                    | "synthetic"
+                    | "constructor"
+                    | "volatile"
+                    | "transient"
+                    | "enum"
+                    | "bridge"
+                    | "varargs"
+                    | "new"
+                    | "this"
+                    | "super"
+                    | "throw"
+                    | "throws"
+                    | "try"
+                    | "catch"
+                    | "finally"
+                    | "if"
+                    | "else"
+                    | "switch"
+                    | "case"
+                    | "default"
+                    | "return"
+                    | "for"
+                    | "do"
+                    | "while"
+                    | "break"
+                    | "continue"
+                    | "instanceof"
+                    | "var"
+                    | "true"
+                    | "false"
+                    | "null"
+            ) {
+                Keyword
+            } else if next.starts_with('(') {
+                Method
+            } else if ch.is_uppercase()
+                || matches!(
+                    w,
+                    "void"
+                        | "boolean"
+                        | "byte"
+                        | "int"
+                        | "short"
+                        | "long"
+                        | "float"
+                        | "double"
+                        | "char"
+                )
+            {
+                Type
+            } else if !java && next.starts_with(':') {
+                Field
+            } else {
+                Plain
+            };
+            member = false;
+            kind
+        } else {
+            if !java && matches!(ch, '(' | ')' | ':') {
+                descriptor = true
+            }
+            if ch.is_whitespace() {
+                descriptor = false
+            }
+            Plain
+        };
+        if k == Plain
+            && let Some((range, Plain)) = out.last_mut()
+        {
+            range.end = i
+        } else {
+            out.push((start..i, k))
+        }
+    }
+    out
+}
+pub(super) fn line<'a>(
+    raw: &'a str,
+    java: bool,
+    selected: bool,
+    folded: bool,
+    t: &Theme,
+) -> Element<'a, Msg> {
+    let mut spans = lex(raw, java)
+        .into_iter()
+        .map(|(r, k)| {
+            span::<(), Font>(&raw[r]).color(if selected { Color::BLACK } else { k.color(t) })
+        })
+        .collect::<Vec<_>>();
+    if folded {
+        spans.push(span("  …"))
+    }
+    rich_text(spans)
+        .font(design::CODE)
+        .size(CODE_SIZE)
+        .wrapping(iced::widget::text::Wrapping::None)
+        .into()
+}
+pub(super) struct Editor(usize);
+impl Highlighter for Editor {
+    type Settings = bool;
+    type Highlight = Kind;
+    type Iterator<'a> = std::vec::IntoIter<Token>;
+    fn new(_: &bool) -> Self {
+        Self(0)
+    }
+    fn update(&mut self, _: &bool) {
+        self.0 = 0
+    }
+    fn change_line(&mut self, n: usize) {
+        self.0 = self.0.min(n)
+    }
+    fn current_line(&self) -> usize {
+        self.0
+    }
+    fn highlight_line(&mut self, s: &str) -> Self::Iterator<'_> {
+        self.0 += 1;
+        lex(s, false).into_iter()
+    }
+}
+pub(super) fn format(k: &Kind, t: &Theme) -> Format<Font> {
+    Format {
+        color: Some(k.color(t)),
+        font: None,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Kind::*;
+    #[test]
+    fn escaped_strings_and_comments() {
+        let s = r#"  const-string v0, "привет \" # 😀" # end"#;
+        let tokens = lex(s, false);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|(r, _)| &s[r.clone()])
+                .collect::<String>(),
+            s
+        );
+        let colored: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.1 != Plain)
+            .map(|(r, k)| (&s[r.clone()], *k))
+            .collect();
+        assert_eq!(
+            colored,
+            [
+                ("const-string", Opcode),
+                ("v0", Register),
+                (r#""привет \" # 😀""#, Literal),
+                ("# end", Comment)
+            ]
+        );
+    }
+    #[test]
+    fn signatures_and_java() {
+        for (s, java, expected) in [
+            (
+                "invoke-static {p1}, Ldemo/A;->f(I)V",
+                false,
+                vec![Opcode, Register, Type, Method, Type, Type],
+            ),
+            (
+                "    return call(42, \"//\"); // note",
+                true,
+                vec![Keyword, Method, Number, Literal, Comment],
+            ),
+            (
+                "    if-eqz v1, :cond_0",
+                false,
+                vec![Opcode, Register, Label],
+            ),
+            (
+                ".field private a:I",
+                false,
+                vec![Directive, Keyword, Field, Type],
+            ),
+        ] {
+            assert_eq!(
+                lex(s, java)
+                    .into_iter()
+                    .map(|t| t.1)
+                    .filter(|k| *k != Plain)
+                    .collect::<Vec<_>>(),
+                expected,
+                "{s}"
+            );
+        }
+    }
+}

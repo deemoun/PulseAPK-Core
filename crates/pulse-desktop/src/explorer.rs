@@ -1,6 +1,8 @@
 use super::*;
 mod edit;
+mod layout;
 mod session;
+mod syntax;
 mod tools;
 use iced::widget::text_editor;
 use iced::widget::{
@@ -56,6 +58,7 @@ impl Source {
 pub(super) enum Event {
     SwitchView,
     Tools(tools::Action),
+    Layout(layout::Change),
     Reload,
     Indexed(u64, Result<(Arc<Index>, Arc<Edits>), String>),
     Toggle,
@@ -86,6 +89,7 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    layout: layout::Layout,
     tools: tools::Tools,
     java: Option<tools::Java>,
     epoch: u64,
@@ -176,10 +180,11 @@ impl Explorer {
         }
     }
     fn jump(&mut self) -> Task<Msg> {
-        if let Some(n) = self.matches.get(self.hit) {
+        if let Some(&n) = self.matches.get(self.hit) {
+            self.reveal(n);
             self.code.offset = AbsoluteOffset {
                 x: 0.,
-                y: n.saturating_sub(4) as f32 * LINE,
+                y: self.layout.position(n).saturating_sub(4) as f32 * LINE,
             };
             return operation::scroll_to(SOURCE, self.code.offset);
         }
@@ -278,6 +283,7 @@ impl App {
             e.confirm = false
         }
         match event {
+            Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
             Event::Edit(action) if let Some(content) = &mut e.editor => {
                 e.dirty |= action.is_edit();
                 content.perform(action);
@@ -285,15 +291,16 @@ impl App {
             Event::SwitchView if e.source.is_some() => return e.switch_view(),
             Event::Toggle if e.java.is_none() => {
                 if let Some(content) = e.editor.take() {
-                    e.code.offset.y =
-                        content.cursor().position.line.saturating_sub(4) as f32 * LINE;
+                    let n = content.cursor().position.line;
+                    e.reveal(n);
+                    e.code.offset.y = e.layout.position(n).saturating_sub(4) as f32 * LINE;
                     return operation::scroll_to(SOURCE, e.code.offset);
                 }
                 e.edit(
                     e.matches
                         .get(e.hit)
                         .copied()
-                        .unwrap_or((e.code.offset.y / LINE) as usize),
+                        .unwrap_or_else(|| e.layout.original((e.code.offset.y / LINE) as usize)),
                 );
             }
             Event::Restore => {
@@ -434,6 +441,11 @@ impl App {
                         } else {
                             Some(code)
                         };
+                        if let Some(r) = &e.resume {
+                            e.layout.formatted = r.formatted;
+                            e.layout.hide = r.hide;
+                        }
+                        e.relayout(true);
                         if e.tools.target.is_some() {
                             return e.land(id, i18n::label(language, "LineChanged"));
                         }
@@ -456,6 +468,14 @@ impl App {
                             e.search();
                         }
                         if let Some(r) = e.resume.take() {
+                            if !r.folded.is_empty() && r.java == e.java.is_some() {
+                                e.layout.folded = r
+                                    .folded
+                                    .into_iter()
+                                    .filter(|i| e.layout.methods.contains_key(i))
+                                    .collect();
+                                e.relayout(false);
+                            }
                             e.hit = r.hit.min(e.matches.len().saturating_sub(1));
                             e.code.offset = AbsoluteOffset { x: r.x, y: r.y };
                             if let Some(line) = r.editing
@@ -693,11 +713,16 @@ impl App {
                 text_editor(content)
                     .height(Fill)
                     .font(design::CODE)
+                    .highlight_with::<syntax::Editor>(
+                        self.settings.theme_mode == "light_mode",
+                        syntax::format,
+                    )
                     .size(EDIT_SIZE)
                     .padding(12)
                     .on_action(|a| Msg::Explorer(Event::Edit(a))),
             );
         } else if let Some(code) = e.visible_source() {
+            right = right.push(self.layout_bar());
             let hit = e.matches.get(e.hit);
             right = right.push(
                 row![
@@ -728,53 +753,53 @@ impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
-            let range = e.code.visible(code.rows.len(), LINE);
-            let mut lines =
-                column![space().height(range.start as f32 * LINE)].width(code.width.max(600.));
-            for i in range.clone() {
-                let raw = code.line(i);
-                let line = raw.trim_start();
-                let mut token = text(raw)
-                    .font(design::CODE)
-                    .size(CODE_SIZE)
-                    .wrapping(iced::widget::text::Wrapping::None);
-                if hit == Some(&i) {
-                    token = token.color(iced::Color::BLACK);
-                } else if line.starts_with('.') {
-                    token = token.style(|t| iced::widget::text::Style {
-                        color: Some(design::directive(t)),
-                    });
-                } else if line.starts_with('#') {
-                    token = token.style(design::muted);
-                } else if line.starts_with("invoke-") {
-                    token = token.style(|t: &Theme| iced::widget::text::Style {
-                        color: Some(t.palette().primary),
-                    });
+            let theme = design::theme(self.settings.theme_mode == "light_mode");
+            let range = e.code.visible(e.layout.rows.len(), LINE);
+            let mut lines = column![space().height(range.start as f32 * LINE)]
+                .width(code.width.max(600.) + 48.);
+            for row_index in range.clone() {
+                let (i, blank) = e.layout.rows[row_index];
+                if blank {
+                    lines = lines.push(space().height(LINE));
+                    continue;
                 }
-                let row = row![
-                    text((i + 1).to_string())
-                        .size(GUTTER_SIZE)
-                        .font(design::CODE)
-                        .style(design::muted)
-                        .width(55),
-                    token
-                ]
-                .height(LINE)
-                .align_y(iced::Center)
-                .width(Fill);
-                let mut bar = container(row);
-                if hit == Some(&i) {
+                let folded = e.layout.folded.contains(&i);
+                let selected = hit == Some(&i);
+                let arrow: Element<'_, Msg> = if e.layout.methods.contains_key(&i) {
+                    button(if folded { "▸" } else { "▾" })
+                        .padding(0)
+                        .width(22)
+                        .style(button::text)
+                        .on_press(layout::msg(layout::Change::Fold(i)))
+                        .into()
+                } else {
+                    space().width(22).into()
+                };
+                let token = syntax::line(code.line(i), e.java.is_some(), selected, folded, &theme);
+                let mut bar = container(token).width(Fill).height(LINE).center_y(LINE);
+                if selected {
                     bar = bar.style(|_: &Theme| {
                         container::Style::default().background(iced::color!(0xffda76))
                     });
                 }
                 lines = lines.push(
-                    iced::widget::mouse_area(bar)
-                        .on_press(action(Event::Tools(tools::Action::Pick(i))))
-                        .interaction(iced::mouse::Interaction::Pointer),
+                    row![
+                        text((i + 1).to_string())
+                            .size(GUTTER_SIZE)
+                            .font(design::CODE)
+                            .style(design::muted)
+                            .width(55),
+                        arrow,
+                        iced::widget::mouse_area(bar)
+                            .on_press(action(Event::Tools(tools::Action::Pick(i))))
+                            .interaction(iced::mouse::Interaction::Pointer)
+                    ]
+                    .height(LINE)
+                    .align_y(iced::Center)
+                    .width(Fill),
                 );
             }
-            lines = lines.push(space().height((code.rows.len() - range.end) as f32 * LINE));
+            lines = lines.push(space().height((e.layout.rows.len() - range.end) as f32 * LINE));
             right = right.push(
                 container(
                     scrollable(lines)

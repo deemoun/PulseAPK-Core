@@ -71,6 +71,8 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 Select a class and click **Java →** to read Java-like pseudocode. **← Smali** returns to the corresponding instruction. Some instructions share a Java line or remain as Smali comments. Edit in Smali and rebuild to apply changes.
 
+Choose **Compact** to see the original spacing or **Formatted** to add space between instructions. Use **Hide .line** to hide Smali debug line directives. Click the arrow beside a method to collapse its body or use **Fold all**. Search opens the matching method. The editor always shows the complete Smali source. These display options leave the APK unchanged.
+
 - Use the top search box for a case-sensitive search across all DEX files. Choose all Smali lines, classes, methods or string literals. The lower search box filters the open class. Results show up to 10,000 matches in pages of 50.
 - Click a line to select a symbol, or type a class name or a full signature such as `Ldemo/Z;->run()V`. Choose **Go to definition** or **Find references**. Click a result to open its Smali line. Close the results with **×** to return to the class list.
 - Click **APK Diff** and choose the previous APK. The sidebar APK is the current version. The report lists added (+), removed (−) and changed (~) classes and methods. It compares DEX code only.

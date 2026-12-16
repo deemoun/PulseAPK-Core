@@ -398,7 +398,9 @@ impl App {
                 }
                 let e = &mut self.explorer;
                 e.tools.message = None;
-                e.java = None;
+                if e.java.take().is_some() {
+                    e.relayout(true)
+                }
                 e.prefer_java = false;
                 e.editor = None;
                 e.tools.target = Some((id, line, detail));
@@ -574,7 +576,7 @@ impl App {
 
 pub(super) struct Java {
     map: pulse_dex::JavaView,
-    source: Source,
+    pub(super) source: Source,
     anchor: (usize, usize),
 }
 impl Explorer {
@@ -605,7 +607,7 @@ impl Explorer {
         let Some(src) = self.source.as_ref() else {
             return Task::none();
         };
-        let first = (self.code.offset.y / LINE) as usize;
+        let first = self.layout.original((self.code.offset.y / LINE) as usize);
         let at = self
             .editor
             .as_ref()
@@ -650,6 +652,7 @@ impl Explorer {
         };
         self.find.clear();
         self.prefer_java = self.java.is_some();
+        self.relayout(true);
         self.focus_line(target)
     }
 }
@@ -697,6 +700,36 @@ mod tests {
     }
     fn selected(e: &Explorer) -> &str {
         e.source.as_ref().unwrap().line(e.matches[e.hit])
+    }
+    #[tokio::test]
+    async fn display_preferences_roundtrip_without_source_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("input.apk");
+        fixture(&apk, "demo");
+        let session = dir.path().join("session");
+        let mut app = open(&apk).await;
+        app.session = Some(session.clone());
+        let original = app.explorer.source.clone().unwrap();
+        for change in [
+            layout::Change::Format(true),
+            layout::Change::Hide(true),
+            layout::Change::All(true),
+        ] {
+            let _ = app.explorer_event(Event::Layout(change));
+        }
+        assert_eq!(app.explorer.layout.folded.len(), 1);
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let task = restored.restore(session);
+        finish(&mut restored, task).await;
+        let e = &restored.explorer;
+        assert!(e.layout.hide && e.layout.formatted);
+        assert_eq!(e.layout.folded.len(), 1);
+        assert_eq!(e.source.as_ref().unwrap().text, original.text);
+        assert!(!e.has_changes());
+        let _ = restored.explorer_event(Event::Find("invoke-static".into()));
+        assert!(restored.explorer.layout.folded.is_empty());
+        assert!(selected(&restored.explorer).contains("invoke-static"));
     }
     #[tokio::test]
     async fn multidex_navigation_java_search_and_diff() {
@@ -813,7 +846,26 @@ mod tests {
             .unwrap();
         send(&mut app, Action::Open(pos)).await;
         assert_eq!(app.explorer.selected, Some(id));
+        let original = app.explorer.source.clone().unwrap();
+        for change in [
+            layout::Change::Format(true),
+            layout::Change::Hide(true),
+            layout::Change::All(true),
+        ] {
+            let _ = app.explorer_event(Event::Layout(change));
+            let _ = app.view();
+        }
+        let methods = app.explorer.layout.methods.len();
+        let _ = app.explorer_event(Event::Layout(layout::Change::All(false)));
+        assert_eq!(app.explorer.source.as_ref().unwrap().text, original.text);
         let _ = app.explorer_event(Event::SwitchView);
+        let _ = app.explorer_event(Event::Layout(layout::Change::All(true)));
+        let _ = app.view();
+        eprintln!(
+            "Folded {} Smali methods and {} Java methods",
+            methods,
+            app.explorer.layout.folded.len()
+        );
         assert!(
             app.explorer.java.is_some(),
             "{:?}",

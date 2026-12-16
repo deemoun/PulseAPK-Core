@@ -19,6 +19,12 @@ pub(super) struct Bookmark {
     pub editing: Option<usize>,
     #[serde(default)]
     pub java: bool,
+    #[serde(default)]
+    pub formatted: bool,
+    #[serde(default)]
+    pub folded: Vec<usize>,
+    #[serde(default)]
+    pub hide: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -164,6 +170,9 @@ impl App {
             x: e.code.offset.x,
             y: e.code.offset.y,
             java: e.java.is_some(),
+            formatted: e.layout.formatted,
+            folded: e.layout.folded.iter().copied().collect(),
+            hide: e.layout.hide,
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
         let mut tabs = vec![(
