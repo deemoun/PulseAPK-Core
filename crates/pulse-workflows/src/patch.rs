@@ -1,5 +1,7 @@
-// Only change the root Android version code. Never touch DEX or invoke Apktool.
+// Version-only patching is the default. Fixture scripts are explicitly opt-in.
+mod fixture;
 use crate::build::{self, BuildResult};
+pub use fixture::{Mode, SAMPLE};
 use pulse_core::Settings;
 use std::{fs, path::PathBuf};
 use tokio::sync::{mpsc, oneshot};
@@ -31,6 +33,18 @@ pub async fn patch(
     folder: PathBuf,
     name: String,
     log: mpsc::Sender<String>,
+    cancel: oneshot::Receiver<()>,
+) -> Result<BuildResult, String> {
+    patch_with_mode(settings, Mode::Version, input, folder, name, log, cancel).await
+}
+
+pub async fn patch_with_mode(
+    settings: Settings,
+    mode: Mode,
+    input: PathBuf,
+    folder: PathBuf,
+    name: String,
+    log: mpsc::Sender<String>,
     mut cancel: oneshot::Receiver<()>,
 ) -> Result<BuildResult, String> {
     if !input.is_absolute()
@@ -48,15 +62,25 @@ pub async fn patch(
         .prefix(".pulse-patch-")
         .tempdir_in(&folder)
         .map_err(|e| e.to_string())?;
-    let project = tmp.path().join("project");
+    let project = tmp.path().join("decoded");
+    let scripted = mode != Mode::Version;
+    let input = if scripted {
+        if !settings.fixture_scripts {
+            return Err("ScriptDisabled".into());
+        }
+        fixture::snapshot(&input, tmp.path())?
+    } else {
+        input
+    };
     pulse_platform::project::run(
         input,
         project.clone(),
-        Some((true, false)),
+        Some((true, scripted)),
         &log,
         &mut cancel,
     )
     .await?;
+    fixture::apply(&project, &mode)?;
     let path = project.join("AndroidManifest.xml");
     let (xml, code) = increment(fs::read_to_string(&path).map_err(|e| e.to_string())?)?;
     fs::write(path, xml).map_err(|e| e.to_string())?;

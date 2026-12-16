@@ -10,7 +10,7 @@ use design::{BOLD, MEDIUM, icon};
 mod i18n;
 mod table;
 use iced::widget::{Column, pick_list};
-use pulse_workflows::reports::Report;
+use pulse_workflows::{patch::Mode as PatchMode, reports::Report};
 use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
@@ -74,6 +74,10 @@ enum Msg {
     Fixture(fixture::Event),
     Debugger(debugger::Event),
     PatchName(String),
+    FixtureScripts(bool),
+    PatchMode(PatchMode),
+    PickScript,
+    CopySample,
     CustomKey(bool),
     Alias(String),
     StorePassword(pulse_core::Password),
@@ -136,6 +140,7 @@ struct App {
     tabs: Vec<(Page, navigation::TabState)>,
     project: String,
     patch_name: String,
+    patch_mode: PatchMode,
     name: String,
     reveal: Option<PathBuf>,
     unsigned: String,
@@ -195,6 +200,7 @@ impl App {
             tabs: Vec::new(),
             project: String::new(),
             patch_name: "patched.apk".into(),
+            patch_mode: PatchMode::Version,
             name: "rebuilt.apk".into(),
             reveal: None,
             unsigned: String::new(),
@@ -525,6 +531,34 @@ impl App {
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::FixtureEnabled(on) => self.settings.frida_fixture_debug = on,
             Msg::FridaDiagnostics(value) => self.settings.frida_diagnostics = value,
+            Msg::FixtureScripts(on) => {
+                self.settings.fixture_scripts = on;
+                if !on {
+                    self.patch_mode = PatchMode::Version
+                }
+            }
+            Msg::PatchMode(mode) => {
+                if self.settings.fixture_scripts || mode == PatchMode::Version {
+                    self.patch_mode = mode
+                }
+            }
+            Msg::CopySample => {
+                return iced::clipboard::write(pulse_workflows::patch::SAMPLE.to_owned());
+            }
+            Msg::PickScript => {
+                if self.settings.fixture_scripts {
+                    return Task::perform(
+                        async {
+                            rfd::AsyncFileDialog::new()
+                                .add_filter("JavaScript", &["js"])
+                                .pick_file()
+                                .await
+                                .map(|file| file.path().to_owned())
+                        },
+                        |file| file.map_or(Msg::Tick, |p| Msg::PatchMode(PatchMode::File(p))),
+                    );
+                }
+            }
             Msg::PatchName(value) => self.patch_name = value,
             Msg::Website(Website::FridaReleases) if !self.settings.frida_diagnostics => (),
             Msg::Name(value) => self.name = value,
@@ -842,8 +876,9 @@ impl App {
                 self.reveal = None;
                 if job == Job::Patch {
                     return Task::perform(
-                        pulse_workflows::patch::patch(
+                        pulse_workflows::patch::patch_with_mode(
                             self.settings.clone(),
+                            self.patch_mode.clone(),
                             self.apk.clone().into(),
                             self.folder.clone().into(),
                             self.patch_name.clone(),
@@ -1070,6 +1105,79 @@ impl App {
             .join("\n")
     }
 
+    fn patch_controls(&self) -> Column<'_, Msg> {
+        let idle = self.running.is_none();
+        let mut panel = column![].spacing(9);
+        if self.settings.fixture_scripts {
+            let mode = |label, selected, msg| {
+                button(text(self.tr(label)).size(14))
+                    .padding([8, 12])
+                    .style(move |t, status| design::nav(t, status, selected))
+                    .on_press_maybe(idle.then_some(msg))
+            };
+            panel = panel.push(
+                row![
+                    mode(
+                        "VersionOnly",
+                        self.patch_mode == PatchMode::Version,
+                        Msg::PatchMode(PatchMode::Version)
+                    ),
+                    mode(
+                        "HelloScript",
+                        self.patch_mode == PatchMode::Hello,
+                        Msg::PatchMode(PatchMode::Hello)
+                    ),
+                    mode(
+                        "AttachScript",
+                        matches!(self.patch_mode, PatchMode::File(_)),
+                        Msg::PickScript
+                    )
+                ]
+                .spacing(8)
+                .wrap(),
+            );
+        } else {
+            panel = panel.push(
+                button(self.tr("FixtureScripts"))
+                    .style(button::text)
+                    .on_press_maybe(idle.then_some(Msg::Page(Tool(Job::Check)))),
+            );
+        }
+        if self.patch_mode == PatchMode::Hello {
+            panel = panel.push(
+                container(
+                    row![
+                        text(pulse_workflows::patch::SAMPLE.trim())
+                            .font(Font::MONOSPACE)
+                            .size(13)
+                            .width(Fill),
+                        button(self.tr("Copy"))
+                            .style(button::text)
+                            .on_press(Msg::CopySample)
+                    ]
+                    .align_y(iced::Center),
+                )
+                .padding(10)
+                .style(design::console),
+            );
+        }
+        if let PatchMode::File(path) = &self.patch_mode {
+            panel = panel.push(
+                text(path.display().to_string())
+                    .font(Font::MONOSPACE)
+                    .size(13),
+            );
+        }
+        panel.push(
+            text(self.tr(if self.patch_mode == PatchMode::Version {
+                "PatchVersionHint"
+            } else {
+                "ScriptHint"
+            }))
+            .size(14),
+        )
+    }
+
     fn sign_controls(&self) -> Column<'_, Msg> {
         if let Some(k) = &self.settings.custom_keystore {
             return column![
@@ -1244,6 +1352,12 @@ impl App {
                 .style(design::checkbox)
                 .label(self.tr("FridaDiagnostics"))
                 .on_toggle_maybe(idle.then_some(Msg::FridaDiagnostics)),
+        );
+        tools = tools.push(
+            checkbox(s.fixture_scripts)
+                .style(design::checkbox)
+                .label(self.tr("FixtureScripts"))
+                .on_toggle_maybe(idle.then_some(Msg::FixtureScripts)),
         );
         if s.frida_diagnostics {
             #[cfg(feature = "frida-local-sdk")]
@@ -1455,7 +1569,7 @@ impl App {
                 match job {
                     Job::Build | Job::Patch => {
                         if job == Job::Patch {
-                            body = body.push(text(self.tr("PatchVersionHint")).size(14));
+                            body = body.push(self.patch_controls());
                         }
                         body = body
                             .push(

@@ -285,6 +285,14 @@ fn embedded_catalogs() {
             "MenuPatch",
             "PatchVersionHint",
             "PatchVersionError",
+            "FixtureScripts",
+            "VersionOnly",
+            "HelloScript",
+            "AttachScript",
+            "ScriptHint",
+            "ScriptDisabled",
+            "ScriptFixtureOnly",
+            "ScriptInvalid",
             "JavaBreakpoints",
             "StackFrames",
             "Locals",
@@ -359,12 +367,12 @@ fn embedded_catalogs() {
 
 pub fn error(index: usize, e: &str) -> String {
     let key = match e {
-        "StorePathError" | "StoreOpenError" | "StoreAliasError" | "StoreKeyError"
-        | "FixtureUnavailable" | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid"
-        | "UpdateKeyMismatch" | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned"
-        | "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
-        | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"
-        | "NewVideo" => {
+        "ScriptDisabled" | "ScriptFixtureOnly" | "ScriptInvalid" | "StorePathError"
+        | "StoreOpenError" | "StoreAliasError" | "StoreKeyError" | "FixtureUnavailable"
+        | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid" | "UpdateKeyMismatch"
+        | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned" | "NoDevice"
+        | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed" | "Timeout"
+        | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo" | "NewVideo" => {
             return lookup(LANGUAGES[index].0, e).unwrap_or(e).into();
         }
         "Choose an existing APK file." | "Select an APK file." => "InvalidApk",

@@ -214,7 +214,7 @@ key. See [emulator evidence](benchmarks/apk-2.0.6/upgrades/README.md).
 
 ## Patch APK
 
-Choose an APK, an output folder and a new filename. **Run** increments the
+Choose an APK, an output folder and a new filename. By default **Run** increments the
 manifest's decimal Android versionCode by one. This operation requires an
 existing value from 1 to 2,099,999,999. The native resource reader and builder
 use a temporary folder and leave DEX files unmodified. No Smali helper is
@@ -228,6 +228,33 @@ in an isolated profile with no Java, SDK or DEX helper on the build path.
 Markor 165, Fossify Calculator 11 and Simple Keyboard 151 passed SDK signature
 and alignment checks and reached the foreground after fresh installs.
 All four DEX payloads were byte-identical to the input files.
+
+### Frida scripts in the Pulse test app
+
+The original C# Patch screen uses profiles and a scripts folder. The Rust
+[Patch APK screen](images/rust-patch-fixture.png) offers **Version only**,
+**Hello world sample** and **Attach script…**. The script modes use the Frida
+runtime already included in the original ARM64 PulseDebugFixture. They check
+its exact input digest before decoding. Other APKs support version-only mode.
+
+1. Enable **Settings → Frida scripts for PulseDebugFixture**. It defaults to off.
+   The desktop Frida SDK download is separate and optional.
+2. Open the original `PulseDebugFixture-arm64.apk`, select **Patch APK** and
+   choose the sample or a trusted local UTF-8 JavaScript file up to 256 KiB.
+   [Hello world](tests/tools/PulseDebugFixture/scripts/hello-world.js) and
+   [Step counter](tests/tools/PulseDebugFixture/scripts/step-counter.js) show
+   how to provide a title using `PulseFixture.onStep`.
+3. Choose a fresh output name, leave signing on and select **Run**. Script mode
+   also increments the version and rebuilds the test activity with pulse-dex.
+   The script runs inside the test app with its permissions when launched.
+   The desktop checks the file format but does not evaluate the script.
+4. On a dedicated ARM64 emulator, launch the signed fixture's MainActivity.
+   Tap the button to advance the counter. The title callback receives the step
+   and process ID and returns up to 160 characters of displayed text.
+
+Changing the APK, disabling fixture scripts or restarting the desktop resets
+the patch mode to **Version only**. Always start a new script patch from the
+original fixture. See the [runtime tests](tests/tools/PulseDebugFixture/README.md).
 
 ### Optional Frida Core SDK
 
@@ -484,7 +511,7 @@ termination and cleanup on all target platforms still need testing.
 | Area | Remaining differences |
 | --- | --- |
 | Build and decode | Existing outputs require a new name. The legacy manifest and AAPT2 switches are absent from the pinned Apktool 3.0.2 help. |
-| Analyser and patching | Project structure checks, reports and version-code edits. No Smali security rules, Gadget patching or runtime injection. |
+| Analyser and patching | APK structure checks, reports and version-code edits. Frida scripts are limited to PulseDebugFixture. |
 | Device Tools | Live device behavior still needs hardware testing. No arbitrary shell, ADB root, remount, APK extraction, live logs or foreground activity inspection. |
 | Desktop | Technical diagnostics can be in English. Accessibility, translation quality and full right-to-left behavior need further verification. |
 | Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |

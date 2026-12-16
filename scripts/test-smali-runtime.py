@@ -14,7 +14,7 @@ PACKAGE = "org.pulse.fixture"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
-    parser.add_argument("variant", choices=["baseline", "edited"])
+    parser.add_argument("variant", choices=["baseline", "edited", "hello", "custom"])
     parser.add_argument("apk", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--adb", default="adb")
@@ -40,12 +40,14 @@ def main():
         parser.error("Install the exact test APK before running this check")
 
     args.output.mkdir(parents=True, exist_ok=False)
-    edited = args.variant == "edited"
-    title, delta = ("Pulse editor test", 3) if edited else ("Pulse debug fixture", 1)
+    delta = 3 if args.variant == "edited" else 1
+    titles = {"baseline": "Pulse debug fixture", "edited": "Pulse editor test",
+              "hello": "Hello world!", "custom": "Hello from Frida · step {step}"}
     results = []
     dump = f"/data/local/tmp/pulse-{time.time_ns()}.xml"
 
     def check(step, pid, name):
+        title = titles[args.variant].format(step=step)
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             shell("uiautomator", "dump", dump)
@@ -57,7 +59,7 @@ def main():
                     continue
                 label = node.get("text", "")
                 if not re.fullmatch(
-                    rf"{title}\nFrida [\d.]+ \| pid {pid} \| step {step}\nTap to advance",
+                    rf"{re.escape(title)}\nFrida [\d.]+ \| pid {pid} \| step {step}\nTap to advance",
                     label,
                 ):
                     continue

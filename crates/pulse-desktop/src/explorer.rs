@@ -839,6 +839,38 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    #[ignore = "requires the original PulseDebugFixture, release helper and empty output folder"]
+    async fn fixture_script_patch() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let out = PathBuf::from(std::env::var_os("PULSE_PATCH_OUT").unwrap());
+        let _ = app.update(Msg::Dropped(apk));
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let _ = app.update(Msg::PatchMode(PatchMode::Hello));
+        assert_eq!(app.patch_mode, PatchMode::Version);
+        let _ = app.update(Msg::FixtureScripts(true));
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/tools/PulseDebugFixture/scripts/step-counter.js");
+        for (name, mode) in [
+            ("hello", PatchMode::Hello),
+            ("custom", PatchMode::File(file)),
+            ("normal", PatchMode::Version),
+        ] {
+            let _ = app.update(Msg::PatchMode(mode));
+            let _ = app.update(Msg::Edit(Field::Output, out.display().to_string()));
+            let _ = app.update(Msg::PatchName(format!("{name}.apk")));
+            let _ = app.view();
+            let task = app.update(Msg::Start(Job::Patch));
+            finish(&mut app, task).await;
+            assert!(
+                out.join(format!("{name}_signed.apk")).is_file(),
+                "{}",
+                app.status
+            );
+        }
+    }
     #[test]
     fn search_lines_wrap_and_reset() {
         let mut app = App::new();

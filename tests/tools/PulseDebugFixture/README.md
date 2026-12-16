@@ -130,3 +130,41 @@ data digests and behavior across three cold starts. To check rejection on
 another emulator, install the original differently signed fixture, pass that
 APK as the baseline and add `--expect-mismatch`. Neither path uninstalls
 the fixture or clears its data.
+
+## Folder workflow and fixture script checks
+
+Use the original ARM64 fixture with SHA-256
+`9c57f3416e642a1d030dbb04f2b026d111fe92e9624c213fa8fd90415fb2dae3`.
+The baseline runs the fixed checkpoint script. Script patches add the title
+callback for this exact test app. The default script mode is off.
+
+From the repository root, set `PULSE_DEX_TOOL` and `PULSE_TEST_APK` as above.
+Point `PULSE_REAL_APKS` at the folder containing `net.gsantner.markor_164.apk`,
+`org.fossify.math_10.apk` and `rkr.simplekeyboard.inputmethod_150.apk`.
+
+```sh
+work=$(mktemp -d)
+export PULSE_FOLDER_OUT="$work/decoded" PULSE_PATCH_OUT="$work/patches"
+mkdir "$PULSE_PATCH_OUT"
+cargo test --locked --release -p pulse-workflows --test roundtrip folder_emulator_builds -- --ignored --exact
+cargo test --locked -p pulse-desktop fixture_script_patch -- --ignored
+```
+
+The first test edits versionCode in each decoded manifest and changes the
+fixture's label and increment in Smali. It builds and signs all four apps.
+Install these signed outputs from `$PULSE_FOLDER_OUT/build` on a clean,
+disposable English ARM64 emulator at 720×1600 and 320 dpi. The keyboard
+test enables the installed test IME without selecting it as the default.
+
+```sh
+python3 scripts/test-folder-runtime.py "$SERIAL" "$PULSE_FOLDER_OUT/build" "$work/apps"
+python3 scripts/test-smali-runtime.py "$SERIAL" edited "$PULSE_FOLDER_OUT/build/PulseDebugFixture-arm64_signed.apk" "$work/edited"
+```
+
+The second test runs the desktop Patch APK messages with the built-in sample,
+the attached [counter script](scripts/step-counter.js) and version-only mode.
+Use the same signing identity for each output. Install each signed fixture
+in turn with `adb -s "$SERIAL" install -r` and run `scripts/test-smali-runtime.py`
+using the corresponding variant. Use `hello` for `hello_signed.apk`, `custom`
+for `custom_signed.apk` and `baseline` for `normal_signed.apk`. Choose a new
+evidence directory for each run.

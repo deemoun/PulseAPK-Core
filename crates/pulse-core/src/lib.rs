@@ -21,6 +21,7 @@ pub struct Settings {
     pub use_apktool: bool,
     pub frida_diagnostics: bool,
     pub frida_fixture_debug: bool,
+    pub fixture_scripts: bool,
     pub frida_sdk_path: String,
     pub theme_mode: String,
     #[serde(flatten)]
@@ -45,6 +46,7 @@ impl Default for Settings {
             use_apktool: false,
             frida_diagnostics: false,
             frida_fixture_debug: false,
+            fixture_scripts: false,
             frida_sdk_path: String::new(),
             theme_mode: "dark_mode".into(),
             extra: Default::default(),

@@ -389,3 +389,62 @@ async fn decoded_folder_build() {
     assert_eq!(again, root.join("Example app.v2 (2)"));
     assert_eq!(std::fs::read(decoded.join("keep")).unwrap(), b"local edits");
 }
+
+#[tokio::test]
+#[ignore = "requires the four local APKs, pulse-dex and a fresh output directory"]
+async fn folder_emulator_builds() {
+    let inputs = PathBuf::from(std::env::var_os("PULSE_REAL_APKS").unwrap());
+    let root = PathBuf::from(std::env::var_os("PULSE_FOLDER_OUT").unwrap());
+    std::fs::create_dir(&root).unwrap();
+    let fixture = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+    for (apk, code) in [
+        (fixture, 1),
+        (inputs.join("rkr.simplekeyboard.inputmethod_150.apk"), 150),
+        (inputs.join("org.fossify.math_10.apk"), 10),
+        (inputs.join("net.gsantner.markor_164.apk"), 164),
+    ] {
+        let prefs = Settings::default();
+        let folder = invoke(prefs.clone(), Job::Decode, apk.clone(), &root)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(folder, root.join(apk.file_stem().unwrap()));
+        let path = folder.join("AndroidManifest.xml");
+        let manifest = std::fs::read_to_string(&path).unwrap();
+        let before = format!("android:versionCode=\"{code}\"");
+        assert_eq!(manifest.matches(&before).count(), 1);
+        std::fs::write(
+            path,
+            manifest.replace(&before, &format!("android:versionCode=\"{}\"", code + 1)),
+        )
+        .unwrap();
+        if code == 1 {
+            let activity = std::fs::read_dir(folder.join("smali"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p.to_string_lossy().ends_with("_MainActivity.smali"))
+                .unwrap();
+            let src = std::fs::read_to_string(&activity).unwrap();
+            assert!(src.contains("Pulse debug fixture") && src.contains("add-int/lit8 v0, p1, 1"));
+            std::fs::write(
+                activity,
+                src.replace("Pulse debug fixture", "Pulse editor test")
+                    .replace("add-int/lit8 v0, p1, 1", "add-int/lit8 v0, p1, 3"),
+            )
+            .unwrap();
+        }
+        let (tx, _rx) = mpsc::channel(32);
+        let (_stop, cancel) = oneshot::channel();
+        let result =
+            pulse_workflows::build::build(prefs, folder, PathBuf::new(), String::new(), tx, cancel)
+                .await
+                .unwrap();
+        assert_eq!(
+            result.unsigned,
+            root.join("build").join(apk.file_name().unwrap())
+        );
+        let signed = result.signed.unwrap().unwrap();
+        assert!(signed.is_file());
+        println!("{} -> {} {}", code, code + 1, signed.display());
+    }
+}

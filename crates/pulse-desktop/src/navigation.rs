@@ -167,6 +167,7 @@ impl App {
                 return Task::none();
             }
             self.apk = value;
+            self.patch_mode = PatchMode::Version;
             self.device.package.clear();
             self.device.activity.clear();
             self.device.pending = None;
