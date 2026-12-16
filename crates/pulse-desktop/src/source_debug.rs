@@ -208,7 +208,7 @@ impl App {
             body = body.push(
                 container(
                     column![
-                        text(backend::SETUP.trim()).font(Font::MONOSPACE).size(13),
+                        text(backend::SETUP.trim()).font(design::CODE).size(13),
                         action("Copy", Copy)
                     ]
                     .spacing(8),
@@ -236,7 +236,7 @@ impl App {
                             .unwrap_or_else(|| backend::HELLO.trim().into()),
                     )
                     .size(13)
-                    .font(Font::MONOSPACE),
+                    .font(design::CODE),
                 )
                 .padding(12)
                 .width(Fill)

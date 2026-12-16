@@ -1760,7 +1760,7 @@ impl App {
                         } else {
                             text(self.visible_log())
                         })
-                        .font(Font::MONOSPACE)
+                        .font(design::CODE)
                         .size(13)
                         .width(Fill)
                     )

@@ -15,7 +15,12 @@ use std::ops::Range;
 const FILES: &str = "explore-files";
 const SOURCE: &str = "explore-source";
 const CLASS_HEIGHT: f32 = 51.;
-const LINE: f32 = 21.;
+// Logical pixels. Virtual scrolling and source jumps use the same row height.
+const LINE: f32 = if cfg!(windows) { 24. } else { 21. };
+const CODE_SIZE: f32 = if cfg!(windows) { 16. } else { 13. };
+const EDIT_SIZE: f32 = if cfg!(windows) { CODE_SIZE } else { 14. };
+const GUTTER_SIZE: f32 = if cfg!(windows) { 14. } else { 12. };
+const CELL_WIDTH: f32 = if cfg!(windows) { 10. } else { 9. };
 
 #[derive(Debug)]
 pub(super) struct Source {
@@ -40,7 +45,7 @@ impl Source {
         Ok(Self {
             text,
             rows,
-            width: width as f32 * 9. + 96.,
+            width: width as f32 * CELL_WIDTH + 96.,
         })
     }
     fn line(&self, i: usize) -> &str {
@@ -687,8 +692,8 @@ impl App {
             right = right.push(
                 text_editor(content)
                     .height(Fill)
-                    .font(Font::MONOSPACE)
-                    .size(14)
+                    .font(design::CODE)
+                    .size(EDIT_SIZE)
                     .padding(12)
                     .on_action(|a| Msg::Explorer(Event::Edit(a))),
             );
@@ -730,14 +735,14 @@ impl App {
                 let raw = code.line(i);
                 let line = raw.trim_start();
                 let mut token = text(raw)
-                    .font(Font::MONOSPACE)
-                    .size(13)
+                    .font(design::CODE)
+                    .size(CODE_SIZE)
                     .wrapping(iced::widget::text::Wrapping::None);
                 if hit == Some(&i) {
                     token = token.color(iced::Color::BLACK);
                 } else if line.starts_with('.') {
                     token = token.style(|t| iced::widget::text::Style {
-                        color: Some(design::highlight(t)),
+                        color: Some(design::directive(t)),
                     });
                 } else if line.starts_with('#') {
                     token = token.style(design::muted);
@@ -748,13 +753,14 @@ impl App {
                 }
                 let row = row![
                     text((i + 1).to_string())
-                        .size(12)
-                        .font(Font::MONOSPACE)
+                        .size(GUTTER_SIZE)
+                        .font(design::CODE)
                         .style(design::muted)
                         .width(55),
                     token
                 ]
                 .height(LINE)
+                .align_y(iced::Center)
                 .width(Fill);
                 let mut bar = container(row);
                 if hit == Some(&i) {

@@ -93,7 +93,7 @@ impl App {
                     frame.step
                 );
                 panel = panel
-                    .push(text(position).font(Font::MONOSPACE).size(18))
+                    .push(text(position).font(design::CODE).size(18))
                     .push(
                         text(format!(
                             "Frida 17.9.5   •   PID {}{}",

@@ -116,6 +116,21 @@ pub fn icon(d: &'static str) -> svg::Svg<'static> {
         })
 }
 
+// The generic monospace family can resolve to thin Courier New on Windows.
+pub const CODE: Font = if cfg!(windows) {
+    Font::with_name("Consolas")
+} else {
+    Font::MONOSPACE
+};
+
+pub fn directive(t: &Theme) -> Color {
+    if cfg!(windows) && t.extended_palette().is_dark {
+        color!(0xd0baff)
+    } else {
+        highlight(t)
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub const UI: Font = Font::with_name("Helvetica Neue");
 #[cfg(target_os = "windows")]
