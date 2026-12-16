@@ -35,7 +35,7 @@ pub fn default_destination(folder: &Path) -> PathBuf {
     )
 }
 
-fn file_name(name: &str) -> Result<String, String> {
+pub fn file_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     let stem = if name.to_ascii_lowercase().ends_with(".apk") {
         &name[..name.len() - 4]

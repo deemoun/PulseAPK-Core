@@ -76,22 +76,39 @@ def test_folder(work, helper):
     subprocess.run([aapt, "link", "-I", android, "--manifest", manifest, "-o", apk], check=True)
     source = work / "smali"
     source.mkdir()
-    (source / "Example.smali").write_text(".class public Lorg/pulse/ci/Example;\n"
-                                          ".super Ljava/lang/Object;\n")
-    dex = work / "classes.dex"
-    subprocess.run([helper, "build", source, dex], check=True)
     with zipfile.ZipFile(apk, "a") as archive:
-        archive.write(dex, "classes.dex")
+        for classname, filename in (("Example", "classes.dex"), ("Other", "classes2.dex")):
+            (source / "Example.smali").write_text(
+                f".class public Lorg/pulse/ci/{classname};\n.super Ljava/lang/Object;\n"
+            )
+            dex = work / filename
+            subprocess.run([helper, "build", source, dex], check=True)
+            archive.write(dex, filename)
     test = subprocess.run(
         ["cargo", "test", "--locked", "-p", "pulse-workflows", "--test", "roundtrip",
-         "--", "--ignored", "--exact", "decoded_folder_build"],
+         "--", "--ignored", "--exact", "decoded_folder_build", "patch_folder_modes"],
         cwd=ROOT, stdout=subprocess.PIPE, text=True,
-        env=dict(os.environ, PULSE_DEX_TOOL=str(helper), PULSE_TEST_APK=str(apk)),
+        env=dict(os.environ, PULSE_DEX_TOOL=str(helper), PULSE_TEST_APK=str(apk),
+                 PULSE_PATCH_TEST_OUT=str(work)),
     )
     print(test.stdout)
     test.check_returncode()
-    if "1 passed;" not in test.stdout:
-        raise RuntimeError("Expected the decoded_folder_build test to run exactly once")
+    if "2 passed;" not in test.stdout:
+        raise RuntimeError("Expected the folder build and patch tests to run")
+    for mode in ("manifest", "primary", "full"):
+        patched = work / f"{mode}.apk"
+        info = subprocess.check_output([aapt, "dump", "badging", patched]).decode()
+        for expected in ("versionCode='15'", "versionName='1.5'", "application: label='Pulse QA & Test'"):
+            if expected not in info:
+                raise ValueError(f"{mode} patch missing {expected}")
+        with zipfile.ZipFile(apk) as original, zipfile.ZipFile(patched) as rebuilt:
+            for name in ("classes.dex", "classes2.dex"):
+                data = rebuilt.read(name)
+                if not data.startswith(b"dex\n"):
+                    raise ValueError(f"Invalid {name} in {mode}")
+                if mode == "manifest" or (mode == "primary" and name == "classes2.dex"):
+                    if data != original.read(name):
+                        raise ValueError(f"Changed {name} in {mode}")
 
 
 if __name__ == "__main__":

@@ -283,12 +283,21 @@ fn embedded_catalogs() {
             "UberKeyMissing",
             "UberKeyInvalid",
             "MenuPatch",
-            "PatchVersionHint",
+            "PatchLabel",
+            "KeepCode",
+            "NoScript",
+            "CheckingApk",
+            "Unchanged",
+            "KeepDex",
+            "PrimaryDex",
+            "AllDex",
+            "PatchLiteral",
+            "PatchPreviewHeader",
+            "PatchDexPreserveUnmodifiedSecondary",
             "PatchVersionError",
             "FixtureScripts",
             "FixtureGadget",
             "ScriptUnavailable",
-            "VersionOnly",
             "HelloScript",
             "AttachScript",
             "ScriptHint",
@@ -371,10 +380,11 @@ pub fn error(index: usize, e: &str) -> String {
     let key = match e {
         "ScriptDisabled" | "ScriptFixtureOnly" | "ScriptInvalid" | "StorePathError"
         | "StoreOpenError" | "StoreAliasError" | "StoreKeyError" | "FixtureUnavailable"
-        | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid" | "UpdateKeyMismatch"
-        | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned" | "NoDevice"
-        | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed" | "Timeout"
-        | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo" | "NewVideo" => {
+        | "PatchLiteral" | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid"
+        | "UpdateKeyMismatch" | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned"
+        | "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
+        | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"
+        | "NewVideo" => {
             return lookup(LANGUAGES[index].0, e).unwrap_or(e).into();
         }
         "Choose an existing APK file." | "Select an APK file." => "InvalidApk",

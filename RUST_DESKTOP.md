@@ -215,13 +215,23 @@ key. See [emulator evidence](benchmarks/apk-2.0.6/upgrades/README.md).
 
 ## Patch APK
 
-Choose an APK, an output folder and a new filename. By default **Run** increments the
-manifest's decimal Android versionCode by one. This operation requires an
-existing value from 1 to 2,099,999,999. The native resource reader and builder
-use a temporary folder and leave DEX files unmodified. No Smali helper is
-required. Signing follows the Build APK settings. The original file is
-preserved, and existing output names are rejected. For an in-place upgrade
-you still need a compatible signing identity.
+Choose an APK, an output folder and a new filename. The preview lists the
+output paths and the DEX rebuild policy. Existing files are never overwritten.
+Signing uses the same key selection as Build APK. Upgrades require a compatible
+signing identity.
+
+- Leave **versionCode** blank for an increment of one (1 when absent), enter a
+  value from 1 to 2,100,000,000 or select **Keep versionCode**.
+- Enter a **versionName** or **App label** to replace the manifest values.
+  Blank fields keep the originals. A literal label overrides the application’s
+  localized label reference. An activity with its own label keeps that label.
+- By default the native builder edits the manifest and copies DEX and resource
+  payloads unchanged. **Decode Resources** recompiles resource XML and tables.
+- **Decode Sources** rebuilds DEX from Smali using the bundled pulse-dex helper.
+  Select **Preserve unmodified secondary dex** to rebuild only classes.dex.
+  Leave source decoding off for metadata-only changes.
+- Patch fields persist with the selected APK across tabs and restarts. Selecting
+  another APK clears its predecessor’s manifest edits and decode options.
 
 On Android 17 ARM64 with 16 KiB pages, the [fixture runner](crates/pulse-workflows/examples/patch_fixture.rs)
 processed the [three benchmark inputs](benchmarks/apk-2.0.6/full-verification.txt)
@@ -233,12 +243,12 @@ All four DEX payloads were byte-identical to the input files.
 ### Frida scripts in the Pulse test app
 
 The original C# Patch screen uses profiles and a scripts folder. The Rust
-**Patch APK** screen offers **Version only**,
+**Patch APK** screen offers **No script**,
 **Hello world sample** and **Attach script…**. The script modes use the Frida
 runtime already included in the original ARM64 PulseDebugFixture. They check
 its exact input digest before decoding. Patch APK checks the selection in the
-background and shows script controls only for the original fixture. Other
-APKs support version-only mode. No platform selection is required.
+background. Script controls stay visible and are disabled for other APKs.
+No platform selection is required.
 
 1. Open the original `PulseDebugFixture-arm64.apk` and go to **Patch APK**.
    The fixture already includes Frida Gadget. Patching reuses it without
@@ -249,7 +259,7 @@ APKs support version-only mode. No platform selection is required.
    [Step counter](tests/tools/PulseDebugFixture/scripts/step-counter.js) show
    how to provide a title using `PulseFixture.onStep`.
 3. Choose a fresh output name, leave signing on and select **Run**. Script mode
-   also increments the version and rebuilds the test activity with pulse-dex.
+   rebuilds the test activity with pulse-dex and uses the selected version options.
    The script runs inside the test app with its permissions when launched.
    The desktop checks the file format but does not evaluate the script.
 4. On a dedicated ARM64 emulator, launch the signed fixture's MainActivity.
@@ -257,7 +267,7 @@ APKs support version-only mode. No platform selection is required.
    and process ID and returns up to 160 characters of displayed text.
 
 Changing the APK, disabling fixture scripts or restarting the desktop resets
-the patch mode to **Version only**. Always start a new script patch from the
+the script selection to **No script**. Always start a new script patch from the
 original fixture. See the [runtime tests](tests/tools/PulseDebugFixture/README.md).
 
 ### Optional Frida Core SDK

@@ -1,30 +1,24 @@
 // Version-only patching is the default. Fixture scripts are explicitly opt-in.
 mod fixture;
+mod manifest;
 use crate::build::{self, BuildResult};
 pub use fixture::{Mode, SAMPLE, supports_scripts};
 use pulse_core::Settings;
 use std::{fs, path::PathBuf};
 use tokio::sync::{mpsc, oneshot};
 
-fn increment(mut xml: String) -> Result<(String, u32), String> {
-    let doc = roxmltree::Document::parse(&xml).map_err(|_| "PatchVersionError")?;
-    let root = doc.root_element();
-    if !root.has_tag_name("manifest") {
-        return Err("PatchVersionError".into());
-    }
-    let attr = root
-        .attribute_node(("http://schemas.android.com/apk/res/android", "versionCode"))
-        .ok_or("PatchVersionError")?;
-    let code = attr
-        .value()
-        .parse::<u32>()
-        .ok()
-        .filter(|n| (1..2_100_000_000).contains(n))
-        .ok_or("PatchVersionError")?
-        + 1;
-    let range = attr.range_value();
-    xml.replace_range(range, &code.to_string());
-    Ok((xml, code))
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Options {
+    #[serde(skip)]
+    pub mode: Mode,
+    pub code: String,
+    pub keep_code: bool,
+    pub version: String,
+    pub label: String,
+    pub resources: bool,
+    pub sources: bool,
+    pub preserve_secondary: bool,
 }
 
 pub async fn patch(
@@ -35,12 +29,45 @@ pub async fn patch(
     log: mpsc::Sender<String>,
     cancel: oneshot::Receiver<()>,
 ) -> Result<BuildResult, String> {
-    patch_with_mode(settings, Mode::Version, input, folder, name, log, cancel).await
+    patch_with_options(
+        settings,
+        Options::default(),
+        input,
+        folder,
+        name,
+        log,
+        cancel,
+    )
+    .await
 }
 
 pub async fn patch_with_mode(
     settings: Settings,
     mode: Mode,
+    input: PathBuf,
+    folder: PathBuf,
+    name: String,
+    log: mpsc::Sender<String>,
+    cancel: oneshot::Receiver<()>,
+) -> Result<BuildResult, String> {
+    patch_with_options(
+        settings,
+        Options {
+            mode,
+            ..Default::default()
+        },
+        input,
+        folder,
+        name,
+        log,
+        cancel,
+    )
+    .await
+}
+
+pub async fn patch_with_options(
+    settings: Settings,
+    options: Options,
     input: PathBuf,
     folder: PathBuf,
     name: String,
@@ -58,12 +85,17 @@ pub async fn patch_with_mode(
     if !folder.is_absolute() || !folder.is_dir() {
         return Err("Choose an existing output folder.".into());
     }
+    let name = build::file_name(if name.trim().is_empty() {
+        "patched.apk"
+    } else {
+        &name
+    })?;
     let tmp = tempfile::Builder::new()
         .prefix(".pulse-patch-")
         .tempdir_in(&folder)
         .map_err(|e| e.to_string())?;
     let project = tmp.path().join("decoded");
-    let scripted = mode != Mode::Version;
+    let scripted = options.mode != Mode::Version;
     let input = if scripted {
         if !settings.fixture_scripts {
             return Err("ScriptDisabled".into());
@@ -72,35 +104,23 @@ pub async fn patch_with_mode(
     } else {
         input
     };
-    pulse_platform::project::run(
+    pulse_platform::project::decode_patch(
         input,
         project.clone(),
-        Some((true, scripted)),
+        options.resources,
+        options.sources || scripted,
+        options.preserve_secondary || !options.sources,
         &log,
         &mut cancel,
     )
     .await?;
-    fixture::apply(&project, &mode)?;
+    fixture::apply(&project, &options.mode)?;
     let path = project.join("AndroidManifest.xml");
-    let (xml, code) = increment(fs::read_to_string(&path).map_err(|e| e.to_string())?)?;
+    let (xml, summary) = manifest::edit(
+        fs::read_to_string(&path).map_err(|e| e.to_string())?,
+        &options,
+    )?;
     fs::write(path, xml).map_err(|e| e.to_string())?;
-    let _ = log.try_send(format!("android:versionCode {} → {code}\n", code - 1));
+    let _ = log.try_send(summary);
     build::build(settings, project, folder, name, log, cancel).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_root_code_changes() {
-        let xml = r#"<manifest xmlns:a="http://schemas.android.com/apk/res/android" a:versionCode="9"><x a:versionCode="9"/></manifest>"#;
-        assert_eq!(
-            increment(xml.into()).unwrap(),
-            (xml.replacen("\"9\"", "\"10\"", 1), 10)
-        );
-        for value in ["0", "2100000000", "4294967295", "abc"] {
-            assert!(increment(xml.replace('9', value)).is_err());
-        }
-        assert!(increment("<manifest versionCode='5'/>".into()).is_err());
-    }
 }

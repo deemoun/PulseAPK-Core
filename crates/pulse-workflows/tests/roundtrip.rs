@@ -448,3 +448,45 @@ async fn folder_emulator_builds() {
         println!("{} -> {} {}", code, code + 1, signed.display());
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the two-DEX Android fixture from test-rust-package.py"]
+async fn patch_folder_modes() {
+    use pulse_workflows::patch::{self, Options};
+    let input = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+    let out = PathBuf::from(std::env::var_os("PULSE_PATCH_TEST_OUT").unwrap());
+    for (name, resources, sources, preserve_secondary) in [
+        ("manifest", false, false, false),
+        ("primary", false, true, true),
+        ("full", true, true, false),
+    ] {
+        let (tx, _rx) = mpsc::channel(16);
+        let (_stop, cancel) = oneshot::channel();
+        let settings = Settings {
+            sign_apk: false,
+            ..Default::default()
+        };
+        let options = Options {
+            resources,
+            sources,
+            preserve_secondary,
+            label: "Pulse QA & Test".into(),
+            version: "1.5".into(),
+            code: "15".into(),
+            ..Default::default()
+        };
+        let result = patch::patch_with_options(
+            settings,
+            options,
+            input.clone(),
+            out.clone(),
+            name.into(),
+            tx,
+            cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.unsigned, out.join(format!("{name}.apk")));
+        assert!(result.signed.unwrap().is_none());
+    }
+}

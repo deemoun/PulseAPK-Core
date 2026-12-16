@@ -6,6 +6,7 @@ mod explorer;
 mod fixture;
 mod menubar;
 mod navigation;
+mod patch_ui;
 use design::{BOLD, MEDIUM, icon};
 mod i18n;
 mod table;
@@ -112,6 +113,13 @@ enum Msg {
     Fixture(fixture::Event),
     Debugger(debugger::Event),
     PatchName(String),
+    PatchCode(String),
+    KeepCode(bool),
+    PatchVersion(String),
+    PatchLabel(String),
+    PatchResources(bool),
+    PatchSources(bool),
+    PreserveSecondary(bool),
     FixtureScripts(bool),
     ScriptSupport(u64, bool),
     PatchMode(PatchMode),
@@ -181,7 +189,7 @@ struct App {
     patch_name: String,
     script_check: u64,
     script_support: Option<bool>,
-    patch_mode: PatchMode,
+    patch: pulse_workflows::patch::Options,
     name: String,
     reveal: Option<PathBuf>,
     unsigned: String,
@@ -243,7 +251,7 @@ impl App {
             patch_name: "patched.apk".into(),
             script_check: 0,
             script_support: None,
-            patch_mode: PatchMode::Version,
+            patch: Default::default(),
             name: "rebuilt.apk".into(),
             reveal: None,
             unsigned: String::new(),
@@ -579,7 +587,7 @@ impl App {
                 if id == self.script_check {
                     self.script_support = Some(supported);
                     if !supported {
-                        self.patch_mode = PatchMode::Version;
+                        self.patch.mode = PatchMode::Version;
                     }
                 }
             }
@@ -589,14 +597,14 @@ impl App {
                 }
                 self.settings.fixture_scripts = on;
                 if !on {
-                    self.patch_mode = PatchMode::Version
+                    self.patch.mode = PatchMode::Version
                 }
             }
             Msg::PatchMode(mode) => {
                 if (self.script_support == Some(true) && self.settings.fixture_scripts)
                     || mode == PatchMode::Version
                 {
-                    self.patch_mode = mode
+                    self.patch.mode = mode
                 }
             }
             Msg::CopySample => {
@@ -616,6 +624,13 @@ impl App {
                     );
                 }
             }
+            Msg::PatchCode(v) => self.patch.code = v,
+            Msg::KeepCode(v) => self.patch.keep_code = v,
+            Msg::PatchVersion(v) => self.patch.version = v,
+            Msg::PatchLabel(v) => self.patch.label = v,
+            Msg::PatchResources(v) => self.patch.resources = v,
+            Msg::PatchSources(v) => self.patch.sources = v,
+            Msg::PreserveSecondary(v) => self.patch.preserve_secondary = v,
             Msg::PatchName(value) => self.patch_name = value,
             Msg::Website(Website::FridaReleases) if !self.settings.frida_diagnostics => (),
             Msg::Name(value) => self.name = value,
@@ -933,9 +948,9 @@ impl App {
                 self.reveal = None;
                 if job == Job::Patch {
                     return Task::perform(
-                        pulse_workflows::patch::patch_with_mode(
+                        pulse_workflows::patch::patch_with_options(
                             self.settings.clone(),
-                            self.patch_mode.clone(),
+                            self.patch.clone(),
                             self.apk.clone().into(),
                             self.folder.clone().into(),
                             self.patch_name.clone(),
@@ -1160,88 +1175,6 @@ impl App {
             .filter(|l| l.to_lowercase().contains(&query))
             .collect::<Vec<_>>()
             .join("\n")
-    }
-
-    fn patch_controls(&self) -> Column<'_, Msg> {
-        let idle = self.running.is_none();
-        if self.script_support != Some(true) {
-            let panel = column![text(self.tr("PatchVersionHint")).size(14)].spacing(6);
-            return if self.script_support == Some(false) && !self.apk.is_empty() {
-                panel.push(text(self.tr("ScriptUnavailable")).size(13))
-            } else {
-                panel
-            };
-        }
-        let mut panel = column![
-            checkbox(self.settings.fixture_scripts)
-                .style(design::checkbox)
-                .label(self.tr("FixtureScripts"))
-                .on_toggle_maybe(idle.then_some(Msg::FixtureScripts)),
-            text(self.tr("FixtureGadget")).size(13)
-        ]
-        .spacing(9);
-        if self.settings.fixture_scripts {
-            let mode = |label, selected, msg| {
-                button(text(self.tr(label)).size(14))
-                    .padding([8, 12])
-                    .style(move |t, status| design::nav(t, status, selected))
-                    .on_press_maybe(idle.then_some(msg))
-            };
-            panel = panel.push(
-                row![
-                    mode(
-                        "VersionOnly",
-                        self.patch_mode == PatchMode::Version,
-                        Msg::PatchMode(PatchMode::Version)
-                    ),
-                    mode(
-                        "HelloScript",
-                        self.patch_mode == PatchMode::Hello,
-                        Msg::PatchMode(PatchMode::Hello)
-                    ),
-                    mode(
-                        "AttachScript",
-                        matches!(self.patch_mode, PatchMode::File(_)),
-                        Msg::PickScript
-                    )
-                ]
-                .spacing(8)
-                .wrap(),
-            );
-        }
-        if self.patch_mode == PatchMode::Hello {
-            panel = panel.push(
-                container(
-                    row![
-                        text(pulse_workflows::patch::SAMPLE.trim())
-                            .font(Font::MONOSPACE)
-                            .size(13)
-                            .width(Fill),
-                        button(self.tr("Copy"))
-                            .style(button::text)
-                            .on_press(Msg::CopySample)
-                    ]
-                    .align_y(iced::Center),
-                )
-                .padding(10)
-                .style(design::console),
-            );
-        }
-        if let PatchMode::File(path) = &self.patch_mode {
-            panel = panel.push(
-                text(path.display().to_string())
-                    .font(Font::MONOSPACE)
-                    .size(13),
-            );
-        }
-        panel.push(
-            text(self.tr(if self.patch_mode == PatchMode::Version {
-                "PatchVersionHint"
-            } else {
-                "ScriptHint"
-            }))
-            .size(14),
-        )
     }
 
     fn sign_controls(&self) -> Column<'_, Msg> {
@@ -1664,6 +1597,9 @@ impl App {
                                     .label(self.tr("SignApk"))
                                     .on_toggle_maybe(idle.then_some(Msg::SignBuild)),
                             );
+                        if job == Job::Patch {
+                            body = body.push(self.patch_preview());
+                        }
                         if s.sign_apk {
                             body = body.push(self.sign_controls())
                         }

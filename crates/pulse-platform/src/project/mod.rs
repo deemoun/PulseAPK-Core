@@ -167,12 +167,13 @@ fn smali(root: &Path, name: &str) -> PathBuf {
     })
 }
 fn decode(input: &Path, root: &Path, resources: bool, sources: bool) -> Result<()> {
-    decode_selected(input, root, resources, |_| sources)
+    decode_selected(input, root, resources, resources, |_| sources)
 }
 fn decode_selected(
     input: &Path,
     root: &Path,
     resources: bool,
+    manifest: bool,
     selected: impl Fn(&str) -> bool,
 ) -> Result<()> {
     let mut zip = ZipArchive::new(File::open(input)?)?;
@@ -215,12 +216,12 @@ fn decode_selected(
             extract(&mut f, &path, size)?;
             helper("decode", &path, &smali(root, &name))?;
             Kind::Dex
-        } else if resources
-            && (name == "resources.arsc"
-                || name == "AndroidManifest.xml"
-                || (name.starts_with("res/")
-                    && !name.starts_with("res/raw")
-                    && name.ends_with(".xml")))
+        } else if (manifest && name == "AndroidManifest.xml")
+            || resources
+                && (name == "resources.arsc"
+                    || (name.starts_with("res/")
+                        && !name.starts_with("res/raw")
+                        && name.ends_with(".xml")))
         {
             let mut data = Vec::new();
             f.take(size + 1).read_to_end(&mut data)?;
@@ -415,10 +416,48 @@ fn build(root: &Path, output: &Path) -> Result<()> {
     zip.finish()?.flush()?;
     Ok(())
 }
+/// Patch decoding can leave resource payloads and unmodified DEX files opaque.
+pub async fn decode_patch(
+    input: PathBuf,
+    output: PathBuf,
+    resources: bool,
+    sources: bool,
+    preserve_secondary: bool,
+    log: &mpsc::Sender<String>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> std::result::Result<(), String> {
+    run_native(
+        move || {
+            decode_selected(&input, &output, resources, true, |name| {
+                sources && (!preserve_secondary || name == "classes.dex")
+            })
+        },
+        log,
+        cancel,
+    )
+    .await
+}
+
 pub async fn run(
     input: PathBuf,
     output: PathBuf,
     options: Option<(bool, bool)>,
+    log: &mpsc::Sender<String>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> std::result::Result<(), String> {
+    run_native(
+        move || match options {
+            Some((res, src)) => decode(&input, &output, res, src),
+            None => build(&input, &output),
+        },
+        log,
+        cancel,
+    )
+    .await
+}
+
+async fn run_native(
+    operation: impl FnOnce() -> Result<()> + Send + 'static,
     log: &mpsc::Sender<String>,
     cancel: &mut oneshot::Receiver<()>,
 ) -> std::result::Result<(), String> {
@@ -429,12 +468,9 @@ pub async fn run(
         return Err("Cancelled".into());
     }
     let _ = log.try_send("• Native Rust APK\n".into());
-    let result = tokio::task::spawn_blocking(move || match options {
-        Some((res, src)) => decode(&input, &output, res, src),
-        None => build(&input, &output),
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    let result = tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|e| e.to_string())?;
     if cancelled(cancel) {
         return Err("Cancelled".into());
     }

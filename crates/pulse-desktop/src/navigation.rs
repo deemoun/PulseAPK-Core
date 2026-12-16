@@ -186,12 +186,13 @@ impl App {
                 return Task::none();
             }
             self.apk = value;
+            self.patch = Default::default();
             self.device.package.clear();
             self.device.activity.clear();
             self.device.pending = None;
             self.explorer.reset();
         }
-        self.patch_mode = PatchMode::Version;
+        self.patch.mode = PatchMode::Version;
         self.script_check += 1;
         self.script_support = None;
         if self.page == Tool(Job::Patch) {

@@ -139,7 +139,7 @@ impl Index {
         if fingerprint(snapshot.as_file_mut())? != self.digest {
             return Err("APK changed. Reload it before rebuilding.".into());
         }
-        super::decode_selected(snapshot.path(), root, false, |name| {
+        super::decode_selected(snapshot.path(), root, false, false, |name| {
             groups.contains_key(name)
         })?;
         for (name, mut changes) in groups {

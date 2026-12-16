@@ -27,6 +27,8 @@ struct Session {
     unsigned: String,
     name: String,
     patch_name: String,
+    #[serde(default)]
+    patch: pulse_workflows::patch::Options,
     tabs: Vec<(usize, String, String)>,
     bookmark: Bookmark,
 }
@@ -90,6 +92,7 @@ impl App {
         }
         if Path::new(&state.apk).is_file() {
             self.apk = state.apk;
+            self.patch = state.patch;
             self.explorer.resume = Some(state.bookmark);
         }
         if Path::new(&state.project).is_dir() {
@@ -169,6 +172,7 @@ impl App {
             unsigned: self.unsigned.clone(),
             name: self.name.clone(),
             patch_name: self.patch_name.clone(),
+            patch: self.patch.clone(),
             page: number(self.page),
             tabs,
             bookmark,
@@ -185,6 +189,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_manifest_edits_but_never_script_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("app.apk");
+        fs::write(&apk, b"fixture").unwrap();
+        let mut app = App::new();
+        app.session = Some(dir.path().into());
+        app.apk = apk.display().to_string();
+        app.patch.label = "QA".into();
+        app.patch.code = "100".into();
+        app.patch.mode = PatchMode::File("private.js".into());
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let _ = restored.restore(dir.path().into());
+        assert_eq!(restored.patch.label, "QA");
+        assert_eq!(restored.patch.code, "100");
+        assert_eq!(restored.patch.mode, PatchMode::Version);
+        let _ = restored.select_apk("another.apk".into());
+        assert!(restored.patch.label.is_empty() && restored.patch.code.is_empty());
+    }
 
     #[test]
     fn restores_tabs_and_skips_missing_inputs() {

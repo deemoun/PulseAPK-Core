@@ -854,15 +854,59 @@ mod tests {
         let previous = app.script_check;
         let _ = app.update(Msg::ScriptSupport(previous, true));
         let _ = app.update(Msg::PatchMode(PatchMode::Hello));
-        assert_eq!(app.patch_mode, PatchMode::Hello);
+        assert_eq!(app.patch.mode, PatchMode::Hello);
         let task = app.update(Msg::Dropped(other));
-        assert_eq!(app.patch_mode, PatchMode::Version);
+        assert_eq!(app.patch.mode, PatchMode::Version);
         finish(&mut app, task).await;
         let _ = app.update(Msg::ScriptSupport(previous, true));
         let _ = app.update(Msg::PatchMode(PatchMode::Hello));
         assert_eq!(app.script_support, Some(false));
-        assert_eq!(app.patch_mode, PatchMode::Version);
+        assert_eq!(app.patch.mode, PatchMode::Version);
         let _ = app.view();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PULSE_PATCH_INPUTS and PULSE_PATCH_TEST_OUT"]
+    async fn native_patch_profiles() {
+        let mut app = App::new();
+        app.settings = Settings {
+            sign_apk: true,
+            ..Settings::default()
+        };
+        let out = PathBuf::from(std::env::var_os("PULSE_PATCH_TEST_OUT").unwrap());
+        let inputs = PathBuf::from(std::env::var_os("PULSE_PATCH_INPUTS").unwrap());
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        for (index, filename) in [
+            "net.gsantner.markor_164.apk",
+            "org.fossify.math_10.apk",
+            "rkr.simplekeyboard.inputmethod_150.apk",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let task = app.update(Msg::Dropped(inputs.join(filename)));
+            finish(&mut app, task).await;
+            assert_eq!(app.script_support, Some(false));
+            assert!(app.patch.label.is_empty());
+            for msg in [
+                Msg::Edit(Field::Output, out.display().to_string()),
+                Msg::PatchName(format!("qa-{index}")),
+                Msg::PatchCode("901".into()),
+                Msg::PatchVersion("9.0.1".into()),
+                Msg::PatchLabel("Pulse QA & Test".into()),
+            ] {
+                let _ = app.update(msg);
+            }
+            let _ = app.view();
+            let task = app.update(Msg::Start(Job::Patch));
+            finish(&mut app, task).await;
+            assert!(
+                out.join(format!("qa-{index}_signed.apk")).is_file(),
+                "{} {}",
+                app.status,
+                app.console
+            );
+        }
     }
 
     #[tokio::test]
@@ -877,7 +921,7 @@ mod tests {
         finish(&mut app, task).await;
         assert_eq!(app.script_support, Some(true));
         let _ = app.update(Msg::PatchMode(PatchMode::Hello));
-        assert_eq!(app.patch_mode, PatchMode::Version);
+        assert_eq!(app.patch.mode, PatchMode::Version);
         let _ = app.update(Msg::FixtureScripts(true));
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/tools/PulseDebugFixture/scripts/step-counter.js");
