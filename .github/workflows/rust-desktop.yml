@@ -63,6 +63,9 @@ jobs:
           echo "b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2  $RUNNER_TEMP/appimagetool" | sha256sum --check
           chmod +x "$RUNNER_TEMP/appimagetool"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Install Windows import table inspector
+        if: runner.os == 'Windows'
+        run: rustup component add llvm-tools-preview --toolchain stable
       - name: Build desktop package
         run: python scripts/package-rust.py
       - name: Verify package, icons and native folder round trip

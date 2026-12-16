@@ -5,12 +5,33 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import subprocess
 import tempfile
 import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_windows_runtime(executable):
+    # Hosted runners already have the redistributable, so a launch test can miss this.
+    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+    host = next(line.split()[1] for line in subprocess.check_output(
+        ["rustc", "-vV"], text=True
+    ).splitlines() if line.startswith("host:"))
+    tool = sysroot / "lib/rustlib" / host / "bin/llvm-objdump"
+    if os.name == "nt":
+        tool = tool.with_suffix(".exe")
+    imports = subprocess.check_output([tool, "-p", executable], text=True, errors="replace")
+    names = re.findall(r"^\s*DLL Name:\s*(\S+)", imports, re.MULTILINE | re.IGNORECASE)
+    if not names:
+        raise ValueError(f"Could not read the import table of {executable.name}")
+    external = [name for name in names if name.lower().startswith(
+        ("vcruntime", "msvcp14", "concrt14", "vcomp14")
+    )]
+    if external:
+        raise ValueError(f"{executable.name} requires the Visual C++ Redistributable: {external}")
 
 
 def unpack(work):
@@ -62,6 +83,9 @@ def unpack(work):
                  sources / "COPYING", sources / "src/main.rs", sources / "vendor/smali/Cargo.toml"):
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing or empty package file: {path}")
+    if host == "Windows":
+        check_windows_runtime(executable)
+        check_windows_runtime(helper)
     return package, helper
 
 
