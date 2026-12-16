@@ -7,6 +7,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,14 +53,14 @@ def windows(binary, work, version):
     return Path(shutil.make_archive(str(work / stem), "zip", work, NAME))
 
 
-def macos(binary, work, version):
+def macos_app(binary, work, version, *, include_dex):
     app = work / (NAME + ".app")
     contents = app / "Contents"
     resources = contents / "Resources"
-    resources.mkdir(parents=True)
-    (contents / "MacOS").mkdir()
+    resources.mkdir(parents=True, exist_ok=True)
+    (contents / "MacOS").mkdir(exist_ok=True)
     shutil.copy2(binary, contents / "MacOS/PulseAPK")
-    if WITH_DEX:
+    if include_dex:
         helper = bundle_dex(contents / "MacOS", resources)
         run("codesign", "--force", "--sign", "-", helper)
     shutil.copy2(ROOT / "Resources/PulseAPK.icns", resources)
@@ -80,6 +81,11 @@ def macos(binary, work, version):
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--strict", app)
+    return app
+
+
+def macos(binary, work, version):
+    app = macos_app(binary, work, version, include_dex=WITH_DEX)
     archive = work / f"PulseAPK-{version}-macos-arm64.zip"
     run("ditto", "-c", "-k", "--keepParent", app, archive)
     return archive
@@ -91,12 +97,16 @@ def linux(binary, work, version):
     shutil.copy2(binary, app / "AppRun")
     if WITH_DEX:
         bundle_dex(app, app / "sources")
-    shutil.copy2(ROOT / "Resources/PulseAPK.png", app / "pulseapk.png")
+    icon = app / "usr/share/icons/hicolor/1024x1024/apps/pulseapk.png"
+    icon.parent.mkdir(parents=True)
+    shutil.copy2(ROOT / "Resources/PulseAPK.png", icon)
+    (app / "pulseapk.png").symlink_to(icon.relative_to(app))
+    (app / ".DirIcon").symlink_to("pulseapk.png")
     for filename in ("LICENSE.md", "NOTICE"):
         shutil.copy2(ROOT / filename, app)
     (app / "pulseapk.desktop").write_text(
         "[Desktop Entry]\nName=PulseAPK\nType=Application\n"
-        "Exec=AppRun\nIcon=pulseapk\nTerminal=false\nCategories=Development;\n"
+        "Exec=AppRun\nIcon=pulseapk\nStartupWMClass=pulseapk\nTerminal=false\nCategories=Development;\n"
     )
     archive = work / f"PulseAPK-{version}-linux-x64.AppImage"
     run("appimagetool", app, archive,
@@ -108,7 +118,8 @@ def main():
     host = platform.system()
     machine = platform.machine().lower()
     supported = {"Darwin": ("arm64",), "Windows": ("amd64", "x86_64"), "Linux": ("x86_64",)}
-    if machine not in supported.get(host, ()):
+    launch = host == "Darwin" and sys.argv[1:2] == ["--run"]
+    if not launch and machine not in supported.get(host, ()):
         raise SystemExit(f"Unsupported target {host} {machine}")
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT
@@ -124,6 +135,11 @@ def main():
         env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
     run("cargo", "build", "--locked", "--release", "-p", "pulse-desktop", env=env)
     binary = target / "release/pulse-desktop"
+    if launch:
+        # run.sh already provides the helper. Keep the bundle outside packages.
+        app = macos_app(binary, target / "run", version, include_dex=False)
+        exe = app / "Contents/MacOS/PulseAPK"
+        os.execv(exe, [str(exe), *sys.argv[2:]])
     with tempfile.TemporaryDirectory(dir=target) as folder:
         work = Path(folder)
         if host == "Darwin":

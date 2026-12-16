@@ -1,7 +1,40 @@
 // Embed the existing translations without requiring .NET at build time.
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
+fn build_icons() {
+    use image::{
+        ExtendedColorType,
+        codecs::ico::{IcoEncoder, IcoFrame},
+        imageops::{FilterType, resize},
+    };
+    const SOURCE: &str = "../../Resources/PulseAPK.png";
+    println!("cargo:rerun-if-changed={SOURCE}");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let source = image::open(SOURCE).expect("PulseAPK icon").into_rgba8();
+    assert_eq!(source.width(), source.height());
+    let window = resize(&source, 256, 256, FilterType::Lanczos3);
+    fs::write(out.join("window.rgba"), window.as_raw()).unwrap();
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let path = out.join("PulseAPK.ico");
+        let frames = [16, 20, 24, 32, 40, 48, 64, 128, 256].map(|n| {
+            let pixels = resize(&window, n, n, FilterType::Lanczos3);
+            IcoFrame::as_png(&pixels, n, n, ExtendedColorType::Rgba8).unwrap()
+        });
+        IcoEncoder::new(fs::File::create(&path).unwrap())
+            .encode_images(&frames)
+            .unwrap();
+        winresource::WindowsResource::new()
+            .set("ProductName", "PulseAPK")
+            .set("FileDescription", "PulseAPK")
+            .set_icon(path.to_str().unwrap())
+            .compile()
+            .expect("embed PulseAPK executable icon");
+    }
+}
+
 fn main() {
+    build_icons();
     println!("cargo:rerun-if-changed=desktop.txt");
     let catalog = fs::read_to_string("desktop.txt").unwrap();
     let mut custom = BTreeMap::new();

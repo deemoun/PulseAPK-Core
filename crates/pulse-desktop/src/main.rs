@@ -29,15 +29,53 @@ use pulse_platform::{Website, profile, tools::Tool as Download};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
+fn window_settings() -> iced::window::Settings {
+    let pixels = include_bytes!(concat!(env!("OUT_DIR"), "/window.rgba"));
+    iced::window::Settings {
+        icon: Some(iced::window::icon::from_rgba(pixels.to_vec(), 256, 256).unwrap()),
+        #[cfg(target_os = "linux")]
+        platform_specific: iced::window::settings::PlatformSpecific {
+            application_id: "pulseapk".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+// AppKit uses a process-wide Dock icon. Cargo launches outside an app bundle.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let mtm = MainThreadMarker::new().expect("AppKit requires the main thread");
+    let data = NSData::with_bytes(include_bytes!("../../../Resources/PulseAPK.icns"));
+    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+        let app = NSApplication::sharedApplication(mtm);
+        // SAFETY: The image is initialized and AppKit is running on the main thread.
+        unsafe { app.setApplicationIconImage(Some(&image)) };
+    }
+}
+
 fn main() -> iced::Result {
-    iced::application(App::boot, App::update, App::view)
-        .title(|app: &App| app.tr("AppTitle").to_owned())
-        .theme(|app: &App| design::theme(app.settings.theme_mode == "light_mode"))
-        .default_font(design::UI)
-        .subscription(App::subscription)
-        .exit_on_close_request(false)
-        .window_size((1280., 800.))
-        .run()
+    iced::application(
+        || {
+            #[cfg(target_os = "macos")]
+            set_dock_icon();
+            App::boot()
+        },
+        App::update,
+        App::view,
+    )
+    .title(|app: &App| app.tr("AppTitle").to_owned())
+    .theme(|app: &App| design::theme(app.settings.theme_mode == "light_mode"))
+    .default_font(design::UI)
+    .subscription(App::subscription)
+    .exit_on_close_request(false)
+    .window(window_settings())
+    .window_size((1280., 800.))
+    .run()
 }
 
 #[derive(Clone, Copy, Debug)]

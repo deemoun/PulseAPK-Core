@@ -5,6 +5,7 @@ recent stable Rust toolchain and a desktop session.
 
 Run `./run.sh` on macOS or Linux, or `.\run.cmd` on Windows. Both scripts
 build the release desktop and matching Smali helper, then launch the GUI.
+On macOS, the script uses Python 3 to launch a local signed app bundle with the PulseAPK Dock icon.
 Optionally pass an APK path, for example `./run.sh "/path/to/my app.apk"`.
 
 The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
