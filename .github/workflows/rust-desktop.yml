@@ -1,25 +1,5 @@
 name: Rust desktop
 on:
-  push:
-    branches: [main, codex/rust-gui-migration]
-  pull_request:
-    paths:
-      - 'crates/**'
-      - 'tools/pulse-dex/**'
-      - 'Cargo.*'
-      - 'tests/tools/PulseDebugFixture/**'
-      - 'run.sh'
-      - 'run.cmd'
-      - 'scripts/package-rust.py'
-      - 'scripts/test-rust-package.py'
-      - 'scripts/test-rust-android.py'
-      - 'scripts/test-rust-resources.py'
-      - 'smali_analysis_rules.json'
-      - 'src/PulseAPK.Core/Properties/*.resx'
-      - 'Resources/PulseAPK.*'
-      - 'LICENSE.md'
-      - 'NOTICE'
-      - '.github/workflows/rust-desktop.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -567,8 +567,7 @@ x64 ZIP, Linux x64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
 under `target/packages/`. The macOS build uses ad-hoc signing for local tests.
 Packages include the separate pulse-dex executable and source. Setting
 PULSE_LOCAL_DEX=0 omits that helper and disables out-of-box source decoding.
-The Rust desktop workflow runs on pushes to `main` and `codex/rust-gui-migration`,
-relevant pull requests and manual dispatches. After packaging, it verifies
+The Rust desktop workflow runs only on manual dispatch. After packaging, it verifies
 the checksum and tests the extracted helper against a generated APK using
 the native folder workflow. Each runner uploads its verified package and checksum to the CI run only.
 It does not publish releases or change the .NET release jobs.
