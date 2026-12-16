@@ -1,128 +1,106 @@
-# PulseAPK
-
 <p align="center">
-  🌍 <strong>Languages</strong><br>
-  <a href="README.md">English</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.he.md">עברית</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.be.md">Беларуская</a> |
-  <a href="README.fi.md">Suomi</a> |
-  <a href="README.lv.md">Latviešu</a> |
-  <a href="README.et.md">Eesti</a> |
-  <a href="README.lt.md">Lietuvių</a> |
-  <a href="README.cs.md">Čeština</a> |
-  <a href="README.sk.md">Slovenčina</a> |
-  <a href="README.hu.md">Magyar</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.pt.md">Português</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.zh.md">中文</a>
+  <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">PulseAPK 3.0</h1>
+<p align="center">
+  <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
 </p>
 
-**PulseAPK** egy professzionális GUI Android visszafejtéshez és biztonsági elemzéshez, Avalonia (.NET 8)-cal készítve. Ötvözi az `apktool` nyers erejét a fejlett statikus elemzési képességekkel, mindezt egy nagy teljesítményű, cyberpunk ihlette felületen. A PulseAPK leegyszerűsíti a teljes munkafolyamatot a dekompilálástól az elemzésen át az újraépítésig és aláírásig.
+<details>
+<summary>🌐 Languages · 19</summary>
 
-[Demo megtekintése YouTube-on](https://youtu.be/Mkdt0c-7Wwg)
+[English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
 
-A PulseAPK egyablakos munkafolyamatként működik, felül eszköznavigációval: **Decompile**, **Build**, **Analyser**, **Settings** és **About**. Minden szakasz az APK életciklus egy lépésére fókuszál, így dekódolásról elemzésre és aláírásra válthatsz az alkalmazás elhagyása nélkül.
+</details>
 
-## Főbb funkciók
+<p align="center"><strong>APK-fájlok vizsgálata, szerkesztése, újraépítése és aláírása Windows, macOS és Linux rendszeren.</strong></p>
 
-- **🛡️ Statikus biztonsági elemzés**: automatikusan vizsgálja a Smali kódot sérülékenységek után, beleértve a root észlelést, emulátor-ellenőrzéseket, keménykódolt hitelesítő adatokat és a nem biztonságos SQL/HTTP használatot.
-- **⚙️ Dinamikus szabálymotor**: teljesen testreszabható elemzési szabályok a `smali_analysis_rules.json` fájlban. Az észlelési minták újraindítás nélkül módosíthatók. A gyorsítótárazás optimális teljesítményt biztosít.
-- **🚀 Modern UI/UX**: reszponzív, sötét felület hatékony munkához, valós idejű konzolvisszajelzéssel.
-- **📦 Teljes munkafolyamat**: APK-k dekompilálása, elemzése, szerkesztése, újraépítése és aláírása egyetlen környezetben.
-- **⚡ Biztonságos és robusztus**: intelligens validációt és összeomlás-megelőző mechanizmusokat tartalmaz a munkaterület és adatok védelmére.
-- **🔧 Teljesen konfigurálható**: eszközútvonalak (Java, Apktool), munkaterület-beállítások és elemzési paraméterek könnyű kezelése.
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Útmutató (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
 
-## Speciális képességek
+![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
-### Biztonsági elemzés
-A PulseAPK beépített statikus elemzőt tartalmaz, amely a dekompilált kódot gyakori biztonsági indikátorok után vizsgálja:
-- **Root észlelés**: azonosítja a Magisk, SuperSU és gyakori root binárisok ellenőrzéseit.
-- **Emulátor észlelés**: megtalálja a QEMU, Genymotion és bizonyos rendszerjellemzők ellenőrzéseit.
-- **Érzékeny adatok**: keménykódolt API-kulcsok, tokenek és Basic Auth fejlécek keresése.
-- **Nem biztonságos hálózat**: jelzi a HTTP használatot és a lehetséges adatkiáramlási pontokat.
+## Első lépések
 
-*A szabályok a `smali_analysis_rules.json` fájlban vannak definiálva, és igény szerint testreszabhatók.*
+Töltsd le a rendszeredhez tartozó csomagot egy sikeres fordításból. Forrásból történő fordításhoz telepítsd a stabil Rust eszközkészletet a Cargóval, macOS-en pedig a Python 3-at is. A szkriptet a projekt gyökérkönyvtárából futtasd.
 
-### APK-kezelés
-- **Dekompilálás**: erőforrások és források dekódolása konfigurálható opciókkal.
-- **Újraépítés**: módosított projektek újbóli összeállítása érvényes APK-ká.
-- **Aláírás**: integrált keystore-kezelés az újraépített APK-k aláírásához, hogy telepítésre készek legyenek.
+| Windows x64 | macOS arm64 | Linux x64 |
+| --- | --- | --- |
+| ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
+| `.\run.cmd` | `./run.sh` | `./run.sh` |
 
-## Előfeltételek
+```sh
+git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+cd PulseAPK-Core
+```
 
-1.  **Java Runtime Environment (JRE)**: szükséges az `apktool` használatához. Győződj meg róla, hogy a `java` szerepel a `PATH`-ban.
-2.  **Apktool**: töltsd le az `apktool.jar` fájlt innen: [ibotpeaches.github.io](https://ibotpeaches.github.io/Apktool/).
-3.  **Ubersign (Uber APK Signer)**: szükséges az újraépített APK-k aláírásához. Töltsd le a legújabb `uber-apk-signer.jar` fájlt a [GitHub releases](https://github.com/patrickfav/uber-apk-signer/releases) oldalról.
-4.  **.NET 8.0 Runtime**: szükséges a PulseAPK futtatásához támogatott platformokon (Windows, Linux és macOS).
+<details>
+<summary>Debian / Ubuntu</summary>
 
-## Gyors indítási útmutató
+```sh
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+```
 
-1.  **Letöltés és buildelés**
-    ```powershell
-    dotnet build
-    dotnet run
-    ```
+</details>
 
-2.  **Beállítás**
-    - Nyisd meg a **Settings** menüt.
-    - Állítsd be az `apktool.jar` útvonalát.
-    - A PulseAPK automatikusan felismeri a Java telepítést a környezeti változók alapján.
+## Explore Smali Code
 
-3.  **APK elemzése**
-    - **Dekompiláld** a cél APK-t a Decompile fülön.
-    - Válts az **Analysis** fülre.
-    - Válaszd ki a dekompilált projektmappát.
-    - Kattints az **Analyze Smali** gombra a biztonsági jelentés létrehozásához.
+Húzd az APK-t az ablakba. A kijelölés lapváltáskor is megmarad. Szűrd az osztályokat csomagnév szerint, nyiss meg egy osztályt, szerkeszd, majd mentsd el. A **Rebuild & sign** aláírt másolatot készít.
 
-4.  **Módosítás és újraépítés**
-    - Szerkeszd a projektmappában lévő fájlokat.
-    - A **Build** fülön készíts új APK-t.
-    - A **Sign** fülön írd alá a kimeneti APK-t.
+## Visszafejtés és újraépítés
 
+Kapcsold be mindkét dekódolási lehetőséget. Szerkeszd a létrehozott mappa fájljait, és őrizd meg a rejtett `.pulseapk/` könyvtárat. A program a mappa nevét ajánlja fel az APK neveként. Bekapcsolt aláírás mellett két fájl készül.
 
-## Képernyőképek
+| Decompile | Build APK |
+| --- | --- |
+| [![Decompile · Calculator.apk](images/desktop/decode.png)](images/desktop/decode.png) | [![Build APK · Calculator](images/desktop/build.png)](images/desktop/build.png) |
 
-### 1) Dekompilálási folyamat
-![PulseAPK dekompilálási képernyő](images/pulse_apk_decompile.png)
-- Ezen a képernyőn kiválaszthatod a bemeneti APK-t és a kimeneti mappát, majd elindíthatod a dekompilálást.
-- Egyszerű folyamat: APK kiválasztása -> kimeneti útvonal beállítása -> decompile kattintás.
+```text
+Workspace/
+├── Calculator/
+│   ├── .pulseapk/
+│   ├── AndroidManifest.xml
+│   ├── res/
+│   └── smali/
+└── build/
+    ├── Calculator.apk
+    └── Calculator_signed.apk
+```
 
-### 2) Build folyamat
-![PulseAPK build képernyő](images/pulse_apk_build.png)
-- Ezen a képernyőn a dekompilált projektből új APK készül.
-- Egyszerű folyamat: projektmappa kiválasztása -> kimeneti név/útvonal beállítása -> build kattintás (és szükség esetén aláírás bekapcsolása).
+## Patch APK
 
-### 3) Statikus elemzés eredményei
-![PulseAPK elemzési kimenet](images/pulse_apk_analysis.png)
-- Ez a nézet a Smali/statikus elemzés biztonsági találatait mutatja.
-- Egyszerű folyamat: először dekompilálás -> elemzés fül/kimenet megnyitása -> találatok átnézése és jelentés exportálása.
+Módosítsd a verziót vagy az alkalmazás megjelenített nevét. Az eredeti DEX-fájlok megőrzéséhez hagyd kikapcsolva mindkét dekódolási lehetőséget.
 
+![Patch APK · Calculator QA · versionCode +1](images/desktop/patch.png)
 
-## Technikai architektúra
+## APK Analyser
 
-A PulseAPK tiszta MVVM (Model-View-ViewModel) architektúrát használ:
+Vizsgáld meg az APK-t vagy a szerkesztett mappát. A találatokhoz nyisd le a kategóriát. Egy találat önmagában nem bizonyít sérülékenységet. A jelentés JSON vagy TXT formátumban menthető.
 
-- **Core**: .NET 8.0, Avalonia.
-- **Analysis**: egyedi regex alapú statikus elemzőmotor hot-reloadolható szabályokkal.
-- **Services**: dedikált szolgáltatások Apktool integrációhoz, fájlrendszer-monitorozáshoz és beállításkezeléshez.
+![APK Analyser · Calculator.apk · 104](images/desktop/scan.png)
 
-## Licenc
+## Settings · Sign APK · Device Tools
 
-Ez a projekt nyílt forráskódú, és az [Apache License 2.0](LICENSE.md) alatt érhető el.
+A beépített aláírás alapértelmezés szerint helyi tesztkulcsot használ. Frissítéshez válaszd ki az eredeti kulcsot a JKS vagy PKCS#12 kulcstárból. Az ADB segítségével telepítheted az APK-t és képernyőfelvételt készíthetsz.
 
-### ❤️ Támogasd a projektet
+![Settings · JKS · PKCS#12](images/desktop/settings.png)
 
-Ha a PulseAPK hasznos számodra, támogathatod a fejlesztést a felül található "Support" gomb megnyomásával.
+## Billentyűparancsok
 
-A repó csillagozása is sokat segít.
+| Windows / Linux | macOS | PulseAPK |
+| --- | --- | --- |
+| Ctrl+O | ⌘O | Open APK |
+| Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
+| Ctrl+F | ⌘F | Filter classes |
+| Ctrl+Shift+F | ⇧⌘F | Find in code |
+| Ctrl+G | ⌘G | Next match |
+| Ctrl+S | ⌘S | Save |
+| Ctrl+Enter | ⌘Enter | Run |
+| Ctrl+, | ⌘, | Settings |
 
-### Közreműködés
+---
 
-Szívesen fogadjuk a hozzájárulásokat! Kérjük, vedd figyelembe, hogy minden közreműködőnek alá kell írnia a [Contributor License Agreement (CLA)](CLA.md) dokumentumot, hogy a munkája jogszerűen terjeszthető legyen.
-Pull request beküldésével elfogadod a CLA feltételeit.
+[Útmutató (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

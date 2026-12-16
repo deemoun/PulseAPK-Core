@@ -1,0 +1,38 @@
+[package]
+name = "pulse-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulse-core.workspace = true
+pulse-workflows.workspace = true
+pulse-platform.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "svg"] }
+rfd = "0.15"
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+winresource = { version = "0.1", default-features = false }
+roxmltree = "0.20"
+
+[features]
+frida-diagnostics = ["frida-local-sdk", "frida/auto-download"]
+frida-local-sdk = ["dep:frida"]
+
+[dependencies.frida]
+version = "=0.17.2"
+optional = true
+
+[dev-dependencies]
+iced_runtime = "0.14"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSImage"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData"] }

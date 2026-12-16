@@ -1,0 +1,35 @@
+[package]
+name = "pulse-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulse-core.workspace = true
+tokio = { workspace = true, features = ["net"] }
+serde_json.workspace = true
+semver = "1"
+serde.workspace = true
+cesu8 = "1"
+roxmltree = "0.20"
+tempfile.workspace = true
+dirs = "6"
+
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+sha2 = "0.10"
+lzma-rust2 = {version = "0.25", default-features=false, features=["std","xz","optimization"]}
+tar = {version="0.4.47", default-features=false}
+png = "0.18"
+apk = { package = "rust-apk", version = "=1.0.0" }
+# rust-apk 1.0 imports pkcs1v15, opt in explicitly on RSA 0.10.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring","pem"] }
+zeroize = "1"
+zip = {version = "9", default-features = false, features = ["deflate"]}
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

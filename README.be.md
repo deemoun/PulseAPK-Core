@@ -1,128 +1,106 @@
-# PulseAPK
-
 <p align="center">
-  🌍 <strong>Languages</strong><br>
-  <a href="README.md">English</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.he.md">עברית</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.be.md">Беларуская</a> |
-  <a href="README.fi.md">Suomi</a> |
-  <a href="README.lv.md">Latviešu</a> |
-  <a href="README.et.md">Eesti</a> |
-  <a href="README.lt.md">Lietuvių</a> |
-  <a href="README.cs.md">Čeština</a> |
-  <a href="README.sk.md">Slovenčina</a> |
-  <a href="README.hu.md">Magyar</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.pt.md">Português</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.zh.md">中文</a>
+  <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">PulseAPK 3.0</h1>
+<p align="center">
+  <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
 </p>
 
-**PulseAPK** — прафесійны графічны інтэрфейс для зваротнай інжынерыі Android і аналізу бяспекі, створаны з Avalonia (.NET 8). Ён аб'ядноўвае магутнасць `apktool` з пашыранымі магчымасцямі статычнага аналізу ў высокапрадукцыйным, кіберпанк-натхнёным інтэрфейсе. PulseAPK спрашчае ўвесь працоўны працэс ад дэккампіляцыі да аналізу, перазборкі і падпісання.
+<details>
+<summary>🌐 Languages · 19</summary>
 
-[Паглядзець дэма на YouTube](https://youtu.be/Mkdt0c-7Wwg)
+[English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
 
-PulseAPK арганізаваны як працоўны працэс у адным акне з верхняй навігацыяй па інструментах: **Decompile**, **Build**, **Analyser**, **Settings** і **About**. Кожны раздзел пакрывае асобны этап жыццёвага цыкла APK, каб вы маглі пераходзіць ад дэкадавання да аналізу і подпісу, не пакідаючы праграму.
+</details>
 
-## Асноўныя магчымасці
+<p align="center"><strong>Аналізуйце, рэдагуйце, збірайце і падпісвайце APK у Windows, macOS і Linux.</strong></p>
 
-- **🛡️ Статычны аналіз бяспекі**: аўтаматычна скануе Smali-код на ўразлівасці, уключаючы выяўленне root, праверкі эмулятара, жорстка закадаваныя ўліковыя даныя і небяспечнае выкарыстанне SQL/HTTP.
-- **⚙️ Дынамічны рухавік правілаў**: поўная настройка правілаў аналізу праз `smali_analysis_rules.json`. Змяняйце шаблоны выяўлення без перазапуску прыкладання. Кэшаванне забяспечвае аптымальную прадукцыйнасць.
-- **🚀 Сучасны UI/UX**: адаптыўны цёмны інтэрфейс, створаны для эфектыўнасці, з адлюстраваннем кансолі ў рэжыме рэальнага часу.
-- **📦 Поўны працэс**: дэккампіляцыя, аналіз, рэдагаванне, перазборка і падпісанне APK у адным асяроддзі.
-- **⚡ Бяспечна і надзейна**: уключае інтэлектуальную праверку і механізмы прадухілення збояў для абароны працоўнай прасторы і даных.
-- **🔧 Поўная наладжвальнасць**: кіраванне шляхамі да інструментаў (Java, Apktool), наладамі працоўнай прасторы і параметрамі аналізу.
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Дапаможнік (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
 
-## Пашыраныя магчымасці
+![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
-### Аналіз бяспекі
-PulseAPK мае ўбудаваны статычны аналізатар, які скануе дэккампіляваны код на тыповыя індыкатары бяспекі:
-- **Выяўленне root**: ідэнтыфікуе праверкі Magisk, SuperSU і распаўсюджаных root-бінарыяў.
-- **Выяўленне эмулятара**: знаходзіць праверкі QEMU, Genymotion і пэўных сістэмных уласцівасцяў.
-- **Адчувальныя даныя**: скануе жорстка закадаваныя API-ключы, токены і загалоўкі Basic auth.
-- **Небяспечныя сеткі**: адзначае выкарыстанне HTTP і магчымыя кропкі ўцечкі даных.
+## Пачатак працы
 
-*Правілы вызначаны ў `smali_analysis_rules.json` і могуць быць настроены пад вашыя патрэбы.*
+Спампуйце пакет для сваёй сістэмы з паспяховай зборкі. Каб сабраць праграму з зыходнага кода, усталюйце стабільны Rust з Cargo, а на macOS таксама Python 3. Запусціце скрыпт з кораня рэпазіторыя.
 
-### Кіраванне APK
-- **Дэккампіляцыя**: лёгкае дэкадаванне рэсурсаў і зыходнікаў з наладжвальнымі параметрамі.
-- **Перазборка**: перазбірае змяніўшыяся праекты ў сапраўдныя APK.
-- **Падпісанне**: убудаванае кіраванне keystore для падпісання перазбораных APK, каб яны былі гатовыя да ўстаноўкі.
+| Windows x64 | macOS arm64 | Linux x64 |
+| --- | --- | --- |
+| ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
+| `.\run.cmd` | `./run.sh` | `./run.sh` |
 
-## Перадумовы
+```sh
+git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+cd PulseAPK-Core
+```
 
-1.  **Java Runtime Environment (JRE)**: патрэбны для `apktool`. Упэўніцеся, што `java` ёсць у `PATH`.
-2.  **Apktool**: спампуйце `apktool.jar` з [ibotpeaches.github.io](https://ibotpeaches.github.io/Apktool/).
-3.  **Ubersign (Uber APK Signer)**: патрэбны для падпісання перазбораных APK. Спампуйце апошні `uber-apk-signer.jar` з [GitHub releases](https://github.com/patrickfav/uber-apk-signer/releases).
-4.  **.NET 8.0 Runtime**: патрэбны для запуску PulseAPK на падтрымліваемых платформах (Windows, Linux і macOS).
+<details>
+<summary>Debian / Ubuntu</summary>
 
-## Хуткі старт
+```sh
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+```
 
-1.  **Спампаваць і сабраць**
-    ```powershell
-    dotnet build
-    dotnet run
-    ```
+</details>
 
-2.  **Наладка**
-    - Адкрыйце **Settings**.
-    - Прывяжыце шлях да `apktool.jar`.
-    - PulseAPK аўтаматычна вызначыць усталяваны Java на падставе зменных асяроддзя.
+## Explore Smali Code
 
-3.  **Аналіз APK**
-    - **Дэккампілюйце** мэтавы APK на ўкладцы Decompile.
-    - Перайдзіце на ўкладку **Analysis**.
-    - Абярыце папку дэккампіляванага праекта.
-    - Націсніце **Analyze Smali**, каб стварыць справаздачу па бяспецы.
+Перацягніце APK у акно. Выбар захоўваецца пры пераходзе паміж укладкамі. Адфільтруйце класы паводле назвы пакета, адкрыйце клас і захавайце змены. **Rebuild & sign** створыць падпісаную копію.
 
-4.  **Змена і перазборка**
-    - Рэдагуйце файлы ў папцы праекта.
-    - Скарыстайцеся ўкладкай **Build**, каб сабраць новы APK.
-    - Скарыстайцеся ўкладкай **Sign**, каб падпісаць выніковы APK.
+## Дэкампіляцыя і зборка
 
+Уключыце абодва параметры дэкадавання. Адрэдагуйце файлы ў створанай папцы і захавайце схаваны каталог `.pulseapk/`. Назва папкі стане прапанаванай назвай APK. Калі подпіс уключаны, вы атрымаеце два файлы.
 
-## Скрыншоты
+| Decompile | Build APK |
+| --- | --- |
+| [![Decompile · Calculator.apk](images/desktop/decode.png)](images/desktop/decode.png) | [![Build APK · Calculator](images/desktop/build.png)](images/desktop/build.png) |
 
-### 1) Працэс дэккампіляцыі
-![Экран дэккампіляцыі PulseAPK](images/pulse_apk_decompile.png)
-- На гэтым экране выбіраюцца ўваходны APK і тэчка вываду, пасля чаго запускаецца дэккампіляцыя.
-- Просты сцэнар: выбраць APK -> задаць шлях вываду -> націснуць decompile.
+```text
+Workspace/
+├── Calculator/
+│   ├── .pulseapk/
+│   ├── AndroidManifest.xml
+│   ├── res/
+│   └── smali/
+└── build/
+    ├── Calculator.apk
+    └── Calculator_signed.apk
+```
 
-### 2) Працэс зборкі
-![Экран зборкі PulseAPK](images/pulse_apk_build.png)
-- На гэтым экране дэккампіляваны праект перазбіраецца ў новы APK.
-- Просты сцэнар: выбраць тэчку праекта -> задаць імя/шлях вываду -> націснуць build (і ўключыць подпіс пры патрэбе).
+## Patch APK
 
-### 3) Вынікі статычнага аналізу
-![Вынік аналізу PulseAPK](images/pulse_apk_analysis.png)
-- Тут паказваюцца вынікі пошуку праблем бяспекі ў Smali/статычным аналізе.
-- Просты сцэнар: спачатку дэккампіляваць -> адкрыць укладку/вывад аналізу -> праверыць вынікі і экспартаваць справаздачу.
+Змяніце версію або назву праграмы. Каб захаваць зыходныя DEX, пакіньце абодва параметры дэкадавання выключанымі.
 
+![Patch APK · Calculator QA · versionCode +1](images/desktop/patch.png)
 
-## Тэхнічная архітэктура
+## APK Analyser
 
-PulseAPK выкарыстоўвае чыстую MVVM (Model-View-ViewModel) архітэктуру:
+Праверце APK ці папку са зменамі. Разгарніце катэгорыю, каб убачыць супадзенні. Супадзенне само па сабе не сведчыць пра ўразлівасць. Справаздачу можна захаваць у JSON ці TXT.
 
-- **Core**: .NET 8.0, Avalonia.
-- **Analysis**: уласны regex-статычны аналізатар з правіламі, якія можна перазагружаць без перазапуску.
-- **Services**: спецыялізаваныя сэрвісы для ўзаемадзеяння з Apktool, маніторынгу файлавай сістэмы і кіравання наладамі.
+![APK Analyser · Calculator.apk · 104](images/desktop/scan.png)
 
-## Ліцэнзія
+## Settings · Sign APK · Device Tools
 
-Гэты праект — адкрыты код і даступны па [Apache License 2.0](LICENSE.md).
+Для ўбудаванага подпісу стандартна выкарыстоўваецца лакальны тэставы ключ. Для абнаўлення выберыце зыходны ключ са сховішча JKS або PKCS#12. Праз ADB можна ўсталяваць APK і запісаць відэа з экрана.
 
-### ❤️ Падтрымка праекта
+![Settings · JKS · PKCS#12](images/desktop/settings.png)
 
-Калі PulseAPK вам карысны, вы можаце падтрымаць распрацоўку, націснуўшы кнопку "Support" уверсе.
+## Спалучэнні клавіш
 
-Ставіць зорку рэпазіторыю таксама вельмі дапамагае.
+| Windows / Linux | macOS | PulseAPK |
+| --- | --- | --- |
+| Ctrl+O | ⌘O | Open APK |
+| Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
+| Ctrl+F | ⌘F | Filter classes |
+| Ctrl+Shift+F | ⇧⌘F | Find in code |
+| Ctrl+G | ⌘G | Next match |
+| Ctrl+S | ⌘S | Save |
+| Ctrl+Enter | ⌘Enter | Run |
+| Ctrl+, | ⌘, | Settings |
 
-### Уклад
+---
 
-Мы вітаем уклад! Звярніце ўвагу: усе ўдзельнікі павінны падпісаць [Contributor License Agreement (CLA)](CLA.md), каб іх праца магла быць распаўсюджана законна.
-Адпраўляючы pull request, вы пагаджаецеся з умовамі CLA.
+[Дапаможнік (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

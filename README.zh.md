@@ -1,127 +1,106 @@
-# PulseAPK
-
 <p align="center">
-  🌍 <strong>Languages</strong><br>
-  <a href="README.md">English</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.he.md">עברית</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.be.md">Беларуская</a> |
-  <a href="README.fi.md">Suomi</a> |
-  <a href="README.lv.md">Latviešu</a> |
-  <a href="README.et.md">Eesti</a> |
-  <a href="README.lt.md">Lietuvių</a> |
-  <a href="README.cs.md">Čeština</a> |
-  <a href="README.sk.md">Slovenčina</a> |
-  <a href="README.hu.md">Magyar</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.pt.md">Português</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.zh.md">中文</a>
+  <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">PulseAPK 3.0</h1>
+<p align="center">
+  <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
 </p>
 
-**PulseAPK** 是一款专业级 Android 逆向与安全分析 GUI，基于 Avalonia (.NET 8) 构建。它将 `apktool` 的强大能力与高级静态分析功能结合，并以高性能赛博朋克风格界面呈现。PulseAPK 从反编译到分析、重建与签名，贯穿整个工作流。
+<details>
+<summary>🌐 Languages · 19</summary>
 
-[观看 YouTube 演示](https://youtu.be/Mkdt0c-7Wwg)
+[English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
 
-PulseAPK 采用单窗口工作流，并在顶部提供各工具导航：**Decompile**、**Build**、**Analyser**、**Settings** 和 **About**。每个部分对应 APK 生命周期的一个阶段，让你无需离开应用即可从解码切换到分析和签名。
+</details>
 
-## 关键特性
+<p align="center"><strong>在 Windows、macOS 和 Linux 上查看、编辑、重新构建和签名 APK。</strong></p>
 
-- **🛡️ 静态安全分析**：自动扫描 Smali 代码中的漏洞，包括 root 检测、模拟器检测、硬编码凭据以及不安全的 SQL/HTTP 使用。
-- **⚙️ 动态规则引擎**：通过 `smali_analysis_rules.json` 完全可定制分析规则。无需重启应用即可实时修改检测模式，并使用缓存提升性能。
-- **🚀 现代 UI/UX**：响应式深色界面，专为效率设计，提供实时控制台反馈。
-- **📦 全流程一体化**：在统一环境中完成 APK 的反编译、分析、编辑、重新编译与签名。
-- **⚡ 安全可靠**：包含智能校验与崩溃预防机制，保护工作区与数据。
-- **🔧 完全可配置**：轻松管理工具路径（Java、Apktool）、工作区设置与分析参数。
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [使用指南 (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
 
-## 高级能力
+![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
-### 安全分析
-PulseAPK 内置静态分析器，可扫描反编译代码中的常见安全指标：
-- **Root 检测**：识别对 Magisk、SuperSU 以及常见 root 二进制的检查。
-- **模拟器检测**：查找 QEMU、Genymotion 以及特定系统属性的检测。
-- **敏感数据**：扫描硬编码的 API key、token 与 basic auth 头。
-- **不安全网络**：标记 HTTP 使用与潜在数据泄露点。
+## 快速入门
 
-*规则定义在 `smali_analysis_rules.json` 中，可按需定制。*
+从成功的构建记录中下载适合当前平台的安装包。如果要从源码构建，请安装稳定版 Rust 和 Cargo。macOS 还需要 Python 3。在仓库根目录运行对应脚本。
 
-### APK 管理
-- **反编译**：轻松解码资源与源代码，支持可配置选项。
-- **重新编译**：将修改后的项目重建为有效 APK。
-- **签名**：集成 keystore 管理，为重建 APK 进行签名，确保可在设备上安装。
+| Windows x64 | macOS arm64 | Linux x64 |
+| --- | --- | --- |
+| ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
+| `.\run.cmd` | `./run.sh` | `./run.sh` |
 
-## 前置条件
+```sh
+git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+cd PulseAPK-Core
+```
 
-1.  **Java Runtime Environment (JRE)**：`apktool` 需要它。确保 `java` 在系统 `PATH` 中。
-2.  **Apktool**：从 [ibotpeaches.github.io](https://ibotpeaches.github.io/Apktool/) 下载 `apktool.jar`。
-3.  **Ubersign (Uber APK Signer)**：用于签名重建 APK。请从 [GitHub releases](https://github.com/patrickfav/uber-apk-signer/releases) 下载最新版 `uber-apk-signer.jar`。
-4.  **.NET 8.0 Runtime**：在受支持的平台（Windows、Linux、macOS）上运行 PulseAPK 所需。
+<details>
+<summary>Debian / Ubuntu</summary>
 
-## 快速开始指南
+```sh
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+```
 
-1.  **下载并构建**
-    ```powershell
-    dotnet build
-    dotnet run
-    ```
+</details>
 
-2.  **设置**
-    - 打开 **Settings**。
-    - 指定 `apktool.jar` 路径。
-    - PulseAPK 将根据环境变量自动检测你的 Java 安装。
+## Explore Smali Code
 
-3.  **分析 APK**
-    - 在 Decompile 标签页 **反编译** 目标 APK。
-    - 切换到 **Analysis** 标签页。
-    - 选择反编译后的项目文件夹。
-    - 点击 **Analyze Smali** 生成安全报告。
+把 APK 拖入窗口，切换标签页时会保留所选文件。按包名筛选类，打开目标类并编辑、保存。点击 **Rebuild & sign** 即可生成已签名的副本。
 
-4.  **修改与重建**
-    - 编辑项目文件夹中的文件。
-    - 使用 **Build** 标签页重建新的 APK。
-    - 使用 **Sign** 标签页为输出 APK 签名。
+## 反编译与重新构建
 
+启用资源和源码解码。在生成的目录中编辑文件，并保留隐藏目录 `.pulseapk/`。默认 APK 文件名取自目录名，可以修改。启用签名后会生成两个文件。
 
-## 截图
+| Decompile | Build APK |
+| --- | --- |
+| [![Decompile · Calculator.apk](images/desktop/decode.png)](images/desktop/decode.png) | [![Build APK · Calculator](images/desktop/build.png)](images/desktop/build.png) |
 
-### 1) 反编译流程
-![PulseAPK 反编译界面](images/pulse_apk_decompile.png)
-- 该界面用于选择输入 APK 和输出目录，然后执行反编译。
-- 简单流程：选择 APK -> 设置输出路径 -> 点击 decompile。
+```text
+Workspace/
+├── Calculator/
+│   ├── .pulseapk/
+│   ├── AndroidManifest.xml
+│   ├── res/
+│   └── smali/
+└── build/
+    ├── Calculator.apk
+    └── Calculator_signed.apk
+```
 
-### 2) 构建流程
-![PulseAPK 构建界面](images/pulse_apk_build.png)
-- 该界面用于将反编译项目重新构建为新的 APK。
-- 简单流程：选择项目目录 -> 设置输出名称/路径 -> 点击 build（需要时启用签名）。
+## Patch APK
 
-### 3) 静态分析结果
-![PulseAPK 分析输出](images/pulse_apk_analysis.png)
-- 该视图展示 Smali/静态分析得到的安全问题结果。
-- 简单流程：先反编译 -> 打开分析标签页/输出 -> 查看结果并导出报告。
+修改版本或应用显示名称。若要保留原始 DEX 文件，请关闭两个解码选项。
 
-## 技术架构
+![Patch APK · Calculator QA · versionCode +1](images/desktop/patch.png)
 
-PulseAPK 使用清晰的 MVVM（Model-View-ViewModel）架构：
+## APK Analyser
 
-- **Core**：.NET 8.0，Avalonia。
-- **Analysis**：基于正则表达式的自定义静态分析引擎，规则可热重载。
-- **Services**：专用服务用于 Apktool 交互、文件系统监控与设置管理。
+扫描 APK 或修改后的目录。展开类别可查看匹配情况。匹配结果仅供审查，不能单凭匹配判定存在漏洞。报告支持导出为 JSON 或 TXT。
 
-## 许可证
+![APK Analyser · Calculator.apk · 104](images/desktop/scan.png)
 
-本项目为开源项目，遵循 [Apache License 2.0](LICENSE.md)。
+## Settings · Sign APK · Device Tools
 
-### ❤️ 支持项目
+内置签名默认使用本地调试密钥。更新已安装的应用时，请从 JKS 或 PKCS#12 密钥库中选择原签名密钥。配置 ADB 后，可以安装 APK 和录制屏幕。
 
-如果 PulseAPK 对你有帮助，可以点击顶部的 “Support” 按钮支持其开发。
+![Settings · JKS · PKCS#12](images/desktop/settings.png)
 
-给仓库点星也非常有帮助。
+## 快捷键
 
-### 贡献
+| Windows / Linux | macOS | PulseAPK |
+| --- | --- | --- |
+| Ctrl+O | ⌘O | Open APK |
+| Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
+| Ctrl+F | ⌘F | Filter classes |
+| Ctrl+Shift+F | ⇧⌘F | Find in code |
+| Ctrl+G | ⌘G | Next match |
+| Ctrl+S | ⌘S | Save |
+| Ctrl+Enter | ⌘Enter | Run |
+| Ctrl+, | ⌘, | Settings |
 
-我们欢迎贡献！请注意，所有贡献者必须签署 [Contributor License Agreement (CLA)](CLA.md)，以确保其工作可合法分发。
-提交 pull request 即表示你同意 CLA 条款。
+---
+
+[使用指南 (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

@@ -1,0 +1,17 @@
+[workspace]
+exclude = ["vendor/smali"]
+
+[package]
+name = "pulse-dex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+
+[dependencies]
+smali = { path = "vendor/smali" }
+rayon = "1.12"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

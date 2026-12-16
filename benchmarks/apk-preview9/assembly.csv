@@ -1,0 +1,51 @@
+pair,preview,phase,ms
+1,8,Index,11.68
+1,8,Read and parse,133.34
+1,8,Assemble,1252.94
+1,8,Write DEX,1.49
+1,8,Verify,90.00
+1,9,Index,11.67
+1,9,Read and parse,137.01
+1,9,Assemble,723.05
+1,9,Write DEX,1.56
+1,9,Verify,83.85
+2,9,Index,11.53
+2,9,Read and parse,132.18
+2,9,Assemble,708.49
+2,9,Write DEX,1.58
+2,9,Verify,88.20
+2,8,Index,11.43
+2,8,Read and parse,125.89
+2,8,Assemble,1211.15
+2,8,Write DEX,1.60
+2,8,Verify,86.99
+3,8,Index,11.62
+3,8,Read and parse,128.60
+3,8,Assemble,1222.15
+3,8,Write DEX,1.58
+3,8,Verify,85.75
+3,9,Index,11.47
+3,9,Read and parse,128.42
+3,9,Assemble,699.44
+3,9,Write DEX,1.71
+3,9,Verify,86.99
+4,9,Index,11.69
+4,9,Read and parse,131.60
+4,9,Assemble,704.89
+4,9,Write DEX,1.60
+4,9,Verify,85.98
+4,8,Index,11.79
+4,8,Read and parse,123.43
+4,8,Assemble,1213.65
+4,8,Write DEX,1.61
+4,8,Verify,88.87
+5,8,Index,11.63
+5,8,Read and parse,123.25
+5,8,Assemble,1224.38
+5,8,Write DEX,1.50
+5,8,Verify,85.94
+5,9,Index,11.66
+5,9,Read and parse,132.76
+5,9,Assemble,707.95
+5,9,Write DEX,1.57
+5,9,Verify,85.71

@@ -1,0 +1,181 @@
+use iced::widget::{button, container, svg};
+use iced::{Border, Color, Font, Theme, color, font, theme::Palette};
+
+pub const BOLD: Font = Font {
+    weight: font::Weight::Bold,
+    ..UI
+};
+pub const MEDIUM: Font = Font {
+    weight: font::Weight::Semibold,
+    ..UI
+};
+
+pub fn theme(light: bool) -> Theme {
+    let palette = if light {
+        Palette {
+            background: color!(0xf7faff),
+            text: color!(0x202329),
+            primary: color!(0x007c91),
+            ..Palette::LIGHT
+        }
+    } else {
+        Palette {
+            background: color!(0x05070d),
+            text: color!(0xf4f7ff),
+            primary: color!(0x00d9ff),
+            ..Palette::DARK
+        }
+    };
+    Theme::custom("PulseAPK", palette)
+}
+
+fn surface(t: &Theme, light: Color, dark: Color) -> Color {
+    if t.extended_palette().is_dark {
+        dark
+    } else {
+        light
+    }
+}
+pub fn panel(t: &Theme) -> container::Style {
+    container::Style::default()
+        .background(surface(t, Color::WHITE, color!(0x0c101a)))
+        .border(Border::default().rounded(9).width(1).color(surface(
+            t,
+            color!(0xb8d8e6),
+            color!(0x1c2a40),
+        )))
+}
+pub fn rail(t: &Theme) -> container::Style {
+    container::Style::default().background(surface(t, color!(0xeef4ff), color!(0x080b12)))
+}
+pub fn console(t: &Theme) -> container::Style {
+    panel(t)
+        .background(surface(t, color!(0xf0fbff), color!(0x03060b)))
+        .color(surface(t, color!(0x006e3a), color!(0x39ff88)))
+}
+pub fn highlight(t: &Theme) -> Color {
+    surface(t, color!(0xb0007c), color!(0xb292ff))
+}
+
+pub fn nav(t: &Theme, status: button::Status, active: bool) -> button::Style {
+    let mut style = button::text(t, status);
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let (bg, edge, label) = if active {
+        (
+            surface(t, color!(0xffc1ef), color!(0x20104a)),
+            surface(t, color!(0xb0007c), color!(0x7a2cff)),
+            surface(t, color!(0x6f004f), color!(0xf4f7ff)),
+        )
+    } else if hovered {
+        (
+            surface(t, color!(0xfce0f6), color!(0x111827)),
+            highlight(t),
+            highlight(t),
+        )
+    } else {
+        (
+            surface(t, color!(0xddf8ff), color!(0x0a2636)),
+            t.palette().primary,
+            surface(t, color!(0x005e70), t.palette().primary),
+        )
+    };
+    style.background = Some(bg.into());
+    style.text_color = label;
+    style.border = Border::default()
+        .rounded(if active { 4 } else { 10 })
+        .width(1)
+        .color(edge);
+    style
+}
+
+pub fn support(t: &Theme, status: button::Status) -> button::Style {
+    let mut style = nav(t, status, false);
+    style.text_color = highlight(t);
+    style.border.color = highlight(t);
+    style
+}
+
+pub const DECODE: &str = "M4 15v5h16v-5 M12 3v12 M7 10l5 5 5-5";
+pub const BUILD: &str = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M8 4.3l9 5";
+pub const SIGN: &str = "M3 21l5-1L21 7l-4-4L4 16z M14 6l4 4 M12 21h9";
+pub const REPORT: &str = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6 M7 11v1 M10 8v4 M13 10v2";
+pub const PHONE: &str = "M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2 M11 18h2";
+pub const SETTINGS: &str = "M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0";
+pub const INFO: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.5";
+pub const TERMINAL: &str = "M4 6l6 6-6 6 M12 18h8";
+
+pub fn icon(d: &'static str) -> svg::Svg<'static> {
+    let bytes = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{d}" stroke="black" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"/></svg>"#
+    );
+    svg(svg::Handle::from_memory(bytes.into_bytes()))
+        .width(19)
+        .height(19)
+        .style(|t: &Theme, _| svg::Style {
+            color: Some(t.palette().text),
+        })
+}
+
+#[cfg(target_os = "macos")]
+pub const UI: Font = Font::with_name("Helvetica Neue");
+#[cfg(target_os = "windows")]
+pub const UI: Font = Font::with_name("Segoe UI");
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const UI: Font = Font::DEFAULT;
+
+pub fn secondary(t: &Theme, status: button::Status) -> button::Style {
+    let mut style = button::secondary(t, status);
+    let (bg, fg) = match status {
+        button::Status::Hovered | button::Status::Pressed => (
+            surface(t, color!(0xcbd6dd), color!(0x494d53)),
+            t.palette().text,
+        ),
+        button::Status::Active => (
+            surface(t, color!(0xe1e8ed), color!(0x34373c)),
+            t.palette().text,
+        ),
+        button::Status::Disabled => (
+            surface(t, color!(0xeef1f4), color!(0x27292c)),
+            t.extended_palette().secondary.base.color,
+        ),
+    };
+    style.background = Some(bg.into());
+    style.text_color = fg;
+    style.border =
+        Border::default()
+            .rounded(6)
+            .width(1)
+            .color(surface(t, color!(0xc9d3da), color!(0x494d52)));
+    style
+}
+
+pub fn input(
+    t: &Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    use iced::widget::text_input;
+    let mut style = text_input::default(t, status);
+    style.border.radius = 6.into();
+    if status == text_input::Status::Active {
+        style.border.color = surface(t, color!(0xcad1d9), color!(0x46494f));
+    }
+    style.placeholder = surface(t, color!(0x606976), color!(0x9ba2ac));
+    style
+}
+pub fn muted(t: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(surface(t, color!(0x54616d), color!(0xaab1bb))),
+    }
+}
+
+pub fn checkbox(
+    t: &Theme,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox;
+    let mut style = checkbox::primary(t, status);
+    if matches!(status, checkbox::Status::Active { is_checked: false }) {
+        style.border.color = surface(t, color!(0x687c90), color!(0x7489a6));
+    }
+    style
+}

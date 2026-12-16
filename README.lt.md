@@ -1,128 +1,106 @@
-# PulseAPK
-
 <p align="center">
-  🌍 <strong>Languages</strong><br>
-  <a href="README.md">English</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.he.md">עברית</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.be.md">Беларуская</a> |
-  <a href="README.fi.md">Suomi</a> |
-  <a href="README.lv.md">Latviešu</a> |
-  <a href="README.et.md">Eesti</a> |
-  <a href="README.lt.md">Lietuvių</a> |
-  <a href="README.cs.md">Čeština</a> |
-  <a href="README.sk.md">Slovenčina</a> |
-  <a href="README.hu.md">Magyar</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.pt.md">Português</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.zh.md">中文</a>
+  <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">PulseAPK 3.0</h1>
+<p align="center">
+  <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
 </p>
 
-**PulseAPK** yra profesionali Android atvirkštinės inžinerijos ir saugumo analizės grafinė sąsaja, sukurta naudojant Avalonia (.NET 8). Ji sujungia `apktool` galią su pažangiomis statinės analizės galimybėmis, pateiktomis didelio našumo, kiberpanko įkvėptoje sąsajoje. PulseAPK supaprastina visą darbo eigą nuo dekompiliavimo iki analizės, perkompiliavimo ir pasirašymo.
+<details>
+<summary>🌐 Languages · 19</summary>
 
-[Žiūrėti demonstraciją YouTube](https://youtu.be/Mkdt0c-7Wwg)
+[English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
 
-PulseAPK organizuotas kaip vieno lango darbo eiga su viršutine navigacija kiekvienam įrankiui: **Decompile**, **Build**, **Analyser**, **Settings** ir **About**. Kiekvienas skyrius apima vieną APK gyvavimo ciklo etapą, kad galėtumėte pereiti nuo dekodavimo prie analizės ir pasirašymo nepalikdami programos.
+</details>
 
-## Pagrindinės funkcijos
+<p align="center"><strong>Tyrinėkite, redaguokite, kompiliuokite ir pasirašykite APK failus „Windows“, „macOS“ ir „Linux“ sistemose.</strong></p>
 
-- **🛡️ Statinė saugumo analizė**: automatiškai skenuoja Smali kodą dėl pažeidžiamumų, įskaitant root aptikimą, emuliatoriaus patikras, įkoduotus prisijungimo duomenis ir nesaugų SQL/HTTP naudojimą.
-- **⚙️ Dinaminis taisyklių variklis**: visiškai pritaikomos analizės taisyklės per `smali_analysis_rules.json`. Aptikimo šablonus galima keisti neperkraunant programos. Talpykla užtikrina optimalų našumą.
-- **🚀 Moderni UI/UX**: responsyvi, tamsi sąsaja efektyviam darbui su realaus laiko konsolės grįžtamuoju ryšiu.
-- **📦 Pilna darbo eiga**: dekompiliuokite, analizuokite, redaguokite, perkompiliuokite ir pasirašykite APK vienoje aplinkoje.
-- **⚡ Saugus ir patikimas**: apima išmanų tikrinimą ir avarijų prevencijos mechanizmus, kurie saugo darbo erdvę ir duomenis.
-- **🔧 Visiškai konfigūruojamas**: lengvai valdykite įrankių kelius (Java, Apktool), darbo erdvės nustatymus ir analizės parametrus.
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Vadovas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
 
-## Išplėstinės galimybės
+![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
-### Saugumo analizė
-PulseAPK turi integruotą statinį analizatorių, kuris skenuoja dekompiliuotą kodą ieškodamas dažnų saugumo indikatorių:
-- **Root aptikimas**: identifikuoja Magisk, SuperSU ir įprastų root binarinių failų patikras.
-- **Emuliatoriaus aptikimas**: randa QEMU, Genymotion ir specifinių sistemos savybių patikras.
-- **Jautrūs duomenys**: skenuoja įkoduotus API raktus, žetonus ir Basic Auth antraštes.
-- **Nesaugus tinklas**: pažymi HTTP naudojimą ir galimus duomenų nutekėjimo taškus.
+## Darbo pradžia
 
-*Taisyklės apibrėžtos `smali_analysis_rules.json` faile ir gali būti pritaikytos jūsų poreikiams.*
+Atsisiųskite savo sistemai skirtą paketą iš sėkmingos komponavimo užduoties. Jei kompiliuojate iš pirminio kodo, įdiekite stabilią „Rust“ versiją su „Cargo“, o „macOS“ sistemoje ir „Python 3“. Paleiskite scenarijų iš šakninio saugyklos aplanko.
 
-### APK valdymas
-- **Dekompliavimas**: lengvai dekoduokite resursus ir šaltinius su konfigūruojamomis parinktimis.
-- **Perkompiliavimas**: perkompiliuoja pakeistus projektus į galiojančius APK.
-- **Pasirašymas**: integruotas keystore valdymas pasirašo perkompiliuotus APK, kad jie būtų paruošti diegimui.
+| Windows x64 | macOS arm64 | Linux x64 |
+| --- | --- | --- |
+| ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
+| `.\run.cmd` | `./run.sh` | `./run.sh` |
 
-## Reikalavimai
+```sh
+git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+cd PulseAPK-Core
+```
 
-1.  **Java Runtime Environment (JRE)**: reikalinga `apktool`. Įsitikinkite, kad `java` yra sistemos `PATH`.
-2.  **Apktool**: atsisiųskite `apktool.jar` iš [ibotpeaches.github.io](https://ibotpeaches.github.io/Apktool/).
-3.  **Ubersign (Uber APK Signer)**: reikalinga perkompiliuotiems APK pasirašyti. Atsisiųskite naujausią `uber-apk-signer.jar` iš [GitHub releases](https://github.com/patrickfav/uber-apk-signer/releases).
-4.  **.NET 8.0 Runtime**: reikalinga PulseAPK paleisti palaikomose platformose (Windows, Linux ir macOS).
+<details>
+<summary>Debian / Ubuntu</summary>
 
-## Greito paleidimo gidas
+```sh
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+```
 
-1.  **Atsisiųsti ir sukurti**
-    ```powershell
-    dotnet build
-    dotnet run
-    ```
+</details>
 
-2.  **Nustatymas**
-    - Atidarykite **Settings**.
-    - Nurodykite `apktool.jar` kelią.
-    - PulseAPK automatiškai aptiks Java diegimą pagal aplinkos kintamuosius.
+## Explore Smali Code
 
-3.  **APK analizė**
-    - **Dekompliuokite** tikslinį APK Decompile skirtuke.
-    - Pereikite į **Analysis** skirtuką.
-    - Pasirinkite dekompiliuoto projekto aplanką.
-    - Spustelėkite **Analyze Smali**, kad sugeneruotumėte saugumo ataskaitą.
+Nuvilkite APK į langą. Pasirinkimas išlieka keičiant korteles. Filtruokite klases pagal paketo pavadinimą, atverkite klasę, redaguokite ir išsaugokite pakeitimus. **Rebuild & sign** sukuria pasirašytą kopiją.
 
-4.  **Keiskite ir perkompiliuokite**
-    - Redaguokite failus projekto aplanke.
-    - Naudokite **Build** skirtuką naujam APK sukurti.
-    - Naudokite **Sign** skirtuką išvesties APK pasirašyti.
+## Dekompiliavimas ir pakartotinis kompiliavimas
 
+Įjunkite abi dekodavimo parinktis. Redaguokite sukurto aplanko failus ir išsaugokite paslėptą aplanką `.pulseapk/`. APK failui siūlomas aplanko pavadinimas. Įjungus pasirašymą sukuriami du failai.
 
-## Ekrano nuotraukos
+| Decompile | Build APK |
+| --- | --- |
+| [![Decompile · Calculator.apk](images/desktop/decode.png)](images/desktop/decode.png) | [![Build APK · Calculator](images/desktop/build.png)](images/desktop/build.png) |
 
-### 1) Dekompiliavimo eiga
-![PulseAPK dekompiliavimo ekranas](images/pulse_apk_decompile.png)
-- Šiame ekrane pasirenkate įvesties APK ir išvesties aplanką, tada paleidžiate dekompiliavimą.
-- Paprasta eiga: pasirinkti APK -> nustatyti išvesties kelią -> spustelėti decompile.
+```text
+Workspace/
+├── Calculator/
+│   ├── .pulseapk/
+│   ├── AndroidManifest.xml
+│   ├── res/
+│   └── smali/
+└── build/
+    ├── Calculator.apk
+    └── Calculator_signed.apk
+```
 
-### 2) Kompiliavimo eiga
-![PulseAPK kompiliavimo ekranas](images/pulse_apk_build.png)
-- Šiame ekrane dekompiliuotas projektas perkompiliuojamas į naują APK.
-- Paprasta eiga: pasirinkti projekto aplanką -> nustatyti išvesties pavadinimą/kelią -> spustelėti build (ir prireikus įjungti pasirašymą).
+## Patch APK
 
-### 3) Statinės analizės rezultatai
-![PulseAPK analizės išvestis](images/pulse_apk_analysis.png)
-- Ši peržiūra rodo Smali/statinės analizės saugumo radinius.
-- Paprasta eiga: pirmiausia dekompiliuoti -> atidaryti analizės skirtuką/išvestį -> peržiūrėti radinius ir eksportuoti ataskaitą.
+Pakeiskite versiją arba rodomą programėlės pavadinimą. Jei norite išlaikyti pradinius DEX failus, abi dekodavimo parinktis palikite išjungtas.
 
+![Patch APK · Calculator QA · versionCode +1](images/desktop/patch.png)
 
-## Techninė architektūra
+## APK Analyser
 
-PulseAPK naudoja švarią MVVM (Model-View-ViewModel) architektūrą:
+Patikrinkite APK arba redaguotą aplanką. Išskleiskite kategoriją ir peržiūrėkite atitikmenis. Vien atitikmuo neįrodo pažeidžiamumo. Ataskaitą galima eksportuoti JSON arba TXT formatu.
 
-- **Core**: .NET 8.0, Avalonia.
-- **Analysis**: pasirinktinis regex pagrindu veikiantis statinės analizės variklis su karštu taisyklių įkėlimu.
-- **Services**: skirti servisai Apktool integracijai, failų sistemos stebėjimui ir nustatymų valdymui.
+![APK Analyser · Calculator.apk · 104](images/desktop/scan.png)
 
-## Licencija
+## Settings · Sign APK · Device Tools
 
-Šis projektas yra atvirojo kodo ir platinamas pagal [Apache License 2.0](LICENSE.md).
+Įtaisytasis pasirašymo įrankis pagal numatytąsias nuostatas naudoja vietinį bandymo raktą. Atnaujindami pasirinkite pradinį raktą iš JKS arba PKCS#12 saugyklos. Per ADB galite įdiegti APK ir įrašyti ekrano vaizdą.
 
-### ❤️ Paremkite projektą
+![Settings · JKS · PKCS#12](images/desktop/settings.png)
 
-Jei PulseAPK jums naudingas, galite paremti jo vystymą paspausdami „Support“ mygtuką puslapio viršuje.
+## Spartieji klavišai
 
-Žvaigždutės suteikimas repozitorijui taip pat labai padeda.
+| Windows / Linux | macOS | PulseAPK |
+| --- | --- | --- |
+| Ctrl+O | ⌘O | Open APK |
+| Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
+| Ctrl+F | ⌘F | Filter classes |
+| Ctrl+Shift+F | ⇧⌘F | Find in code |
+| Ctrl+G | ⌘G | Next match |
+| Ctrl+S | ⌘S | Save |
+| Ctrl+Enter | ⌘Enter | Run |
+| Ctrl+, | ⌘, | Settings |
 
-### Prisidėjimas
+---
 
-Laukiame indėlių! Atkreipkite dėmesį, kad visi prisidedantys asmenys privalo pasirašyti [Contributor License Agreement (CLA)](CLA.md), kad jų darbas galėtų būti teisėtai platinamas.
-Pateikdami pull request, sutinkate su CLA sąlygomis.
+[Vadovas (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

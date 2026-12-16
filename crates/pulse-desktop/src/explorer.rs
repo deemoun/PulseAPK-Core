@@ -1,0 +1,1304 @@
+use super::*;
+mod edit;
+mod session;
+use iced::widget::text_editor;
+use iced::widget::{
+    column, operation, row,
+    scrollable::{AbsoluteOffset, Direction},
+};
+use pulse_platform::project::explore::Edits;
+use pulse_platform::project::explore::Index;
+use pulse_workflows::reports::scanner::Location;
+use std::ops::Range;
+
+const FILES: &str = "explore-files";
+const SOURCE: &str = "explore-source";
+const CLASS_HEIGHT: f32 = 51.;
+const LINE: f32 = 21.;
+
+#[derive(Debug)]
+pub(super) struct Source {
+    text: String,
+    rows: Vec<Range<usize>>,
+    width: f32,
+}
+impl Source {
+    fn new(text: String) -> Result<Self, String> {
+        let mut rows = Vec::new();
+        let mut width = 0;
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            if rows.len() >= 500_000 {
+                return Err("Smali line count size limit".into());
+            }
+            let n = line.trim_end_matches(['\r', '\n']).len();
+            rows.push(start..start + n);
+            start += line.len();
+            width = width.max(n);
+        }
+        Ok(Self {
+            text,
+            rows,
+            width: width as f32 * 9. + 96.,
+        })
+    }
+    fn line(&self, i: usize) -> &str {
+        &self.text[self.rows[i].clone()]
+    }
+}
+#[derive(Clone, Debug)]
+pub(super) enum Event {
+    Reload,
+    Indexed(u64, Result<(Arc<Index>, Arc<Edits>), String>),
+    Toggle,
+    Save,
+    Restore,
+    Edit(text_editor::Action),
+    Build(bool),
+    Select(usize),
+    Loaded(u64, usize, Result<Arc<Source>, String>),
+    Filter(String),
+    Find(String),
+    Next(bool),
+    Copy,
+    Scroll(&'static str, AbsoluteOffset, f32),
+}
+
+#[derive(Default)]
+struct Position {
+    offset: AbsoluteOffset,
+    height: f32,
+}
+impl Position {
+    fn visible(&self, total: usize, h: f32) -> Range<usize> {
+        let start = ((self.offset.y / h) as usize).saturating_sub(4).min(total);
+        start..(start + (self.height.max(1200.) / h) as usize + 10).min(total)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Explorer {
+    epoch: u64,
+    resume: Option<session::Bookmark>,
+    original: Option<Arc<Source>>,
+    editor: Option<text_editor::Content>,
+    dirty: bool,
+    confirm: bool,
+    edits: Arc<Edits>,
+    index: Option<Arc<Index>>,
+    indexing: bool,
+    scan_target: Option<(String, Option<String>)>,
+    scan_line: Option<Location>,
+    error: Option<String>,
+    filter: String,
+    filtered: Vec<usize>,
+    files: Position,
+    selected: Option<usize>,
+    source: Option<Arc<Source>>,
+    code: Position,
+    find: String,
+    matches: Vec<usize>,
+    hit: usize,
+}
+pub(super) fn short(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.into();
+    }
+    let tail = s.char_indices().rev().nth(n / 2 - 1).unwrap().0;
+    format!(
+        "{}…{}",
+        &s[..s.char_indices().nth(n / 2 - 1).unwrap().0],
+        &s[tail..]
+    )
+}
+impl Explorer {
+    pub fn has_changes(&self) -> bool {
+        self.dirty || !self.edits.is_empty()
+    }
+    pub fn is_editing(&self) -> bool {
+        self.editor.is_some()
+    }
+    pub fn reset(&mut self) {
+        *self = Self {
+            epoch: self.epoch.wrapping_add(1),
+            ..Default::default()
+        };
+    }
+    fn filter(&mut self) {
+        if let Some(index) = &self.index {
+            let typed = self.filter.trim();
+            let dex = typed.strip_prefix("dex:");
+            let q = typed
+                .strip_prefix('L')
+                .and_then(|s| s.strip_suffix(';'))
+                .unwrap_or(typed)
+                .replace('/', ".")
+                .to_lowercase();
+            self.filtered = index
+                .classes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    match dex {
+                        Some(name) => index.dex_names[c.dex] == name,
+                        None => q.is_empty() || c.name.to_lowercase().contains(&q),
+                    }
+                    .then_some(i)
+                })
+                .collect();
+            self.files.offset = AbsoluteOffset::default();
+        }
+    }
+    fn search(&mut self) {
+        self.matches.clear();
+        self.hit = 0;
+        if !self.find.is_empty()
+            && let Some(code) = &self.source
+        {
+            let q = self.find.to_lowercase();
+            self.matches = (0..code.rows.len())
+                .filter(|i| code.line(*i).to_lowercase().contains(&q))
+                .collect();
+        }
+    }
+    fn jump(&mut self) -> Task<Msg> {
+        if let Some(n) = self.matches.get(self.hit) {
+            self.code.offset = AbsoluteOffset {
+                x: 0.,
+                y: n.saturating_sub(4) as f32 * LINE,
+            };
+            return operation::scroll_to(SOURCE, self.code.offset);
+        }
+        Task::none()
+    }
+}
+
+impl App {
+    pub(super) fn explore_scan(
+        &mut self,
+        dex: Option<String>,
+        location: Option<Location>,
+    ) -> Task<Msg> {
+        let Some(info) = self.report.as_ref().and_then(|r| r.details.as_ref()) else {
+            return Task::none();
+        };
+        let Some(digest) = info.apk_digest.clone() else {
+            return Task::none();
+        };
+        if self.page != Reports
+            || self.apk.is_empty()
+            || dex.as_ref().is_some_and(|d| !info.dex.contains_key(d))
+            || !self.save_editor()
+        {
+            return Task::none();
+        }
+        self.explorer.reset();
+        self.explorer.scan_target = Some((digest, dex));
+        self.explorer.scan_line = location;
+        self.navigate(Explore)
+    }
+
+    pub(super) fn explore(&mut self) -> Task<Msg> {
+        let e = &mut self.explorer;
+        if self.apk.is_empty() || e.indexing {
+            return Task::none();
+        }
+        if e.index.is_some() {
+            return Task::batch([
+                operation::scroll_to(FILES, e.files.offset),
+                operation::scroll_to(SOURCE, e.code.offset),
+            ]);
+        }
+        let path = PathBuf::from(&self.apk);
+        let dir = self.session.clone();
+        e.indexing = true;
+        e.error = None;
+        let epoch = e.epoch;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let index = Index::open(&path).map_err(|e| e.to_string())?;
+                    let edits = if let Some(dir) = dir {
+                        session::read(&edit::changes(&dir, &index)).map_err(|e| e.to_string())?
+                    } else {
+                        Edits::default()
+                    };
+                    Ok((Arc::new(index), Arc::new(edits)))
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            move |r| Msg::Explorer(Event::Indexed(epoch, r)),
+        )
+    }
+
+    pub(super) fn explorer_event(&mut self, event: Event) -> Task<Msg> {
+        if !matches!(
+            event,
+            Event::Loaded(..) | Event::Indexed(..) | Event::Select(_)
+        ) && self.running.is_some()
+        {
+            return Task::none();
+        }
+        if matches!(
+            event,
+            Event::Select(_) | Event::Reload | Event::Save | Event::Toggle
+        ) && !self.save_editor()
+        {
+            return Task::none();
+        }
+        let language = self.lang();
+        let e = &mut self.explorer;
+        if !matches!(event, Event::Restore | Event::Scroll(..)) {
+            e.confirm = false
+        }
+        match event {
+            Event::Edit(action) if let Some(content) = &mut e.editor => {
+                e.dirty |= action.is_edit();
+                content.perform(action);
+            }
+            Event::Toggle => {
+                if let Some(content) = e.editor.take() {
+                    e.code.offset.y =
+                        content.cursor().position.line.saturating_sub(4) as f32 * LINE;
+                    return operation::scroll_to(SOURCE, e.code.offset);
+                }
+                e.edit(
+                    e.matches
+                        .get(e.hit)
+                        .copied()
+                        .unwrap_or((e.code.offset.y / LINE) as usize),
+                );
+            }
+            Event::Restore => {
+                if !e.confirm {
+                    e.confirm = true
+                } else if self.store_edit(true) {
+                    self.explorer.editor = None;
+                    self.explorer.confirm = false;
+                }
+            }
+            Event::Build(sign) => return self.build_edits(sign),
+            Event::Reload if self.page == Explore => {
+                e.reset();
+                return self.explore();
+            }
+            Event::Indexed(epoch, result) if epoch == e.epoch => {
+                e.indexing = false;
+                match result {
+                    Err(err) => e.error = Some(err),
+                    Ok((index, edits)) => {
+                        if let Some((digest, dex)) = e.scan_target.take() {
+                            if digest != index.digest
+                                || dex.as_ref().is_some_and(|d| !index.dex_names.contains(d))
+                            {
+                                e.error = Some(i18n::label(language, "DexChanged").into());
+                                return Task::none();
+                            }
+                            if let Some(loc) = &e.scan_line {
+                                let Some(id) = index.decoded_class(&loc.path) else {
+                                    e.error = Some(i18n::label(language, "LineChanged").into());
+                                    return Task::none();
+                                };
+                                e.filter = index.classes[id].name.clone();
+                                e.edits = edits;
+                                e.index = Some(index);
+                                e.filter();
+                                let task = self.explorer_event(Event::Select(id));
+                                return Task::batch([
+                                    task,
+                                    operation::scroll_to(FILES, self.explorer.files.offset),
+                                ]);
+                            }
+                            let Some(dex) = dex else { return Task::none() };
+                            e.filter = format!("dex:{dex}");
+                            e.edits = edits;
+                            e.index = Some(index);
+                            e.filter();
+                            return operation::scroll_to(FILES, e.files.offset);
+                        }
+                        e.edits = edits;
+                        e.resume = e.resume.take().filter(|r| {
+                            r.digest == index.digest
+                                && r.selected.is_some_and(|id| id < index.classes.len())
+                        });
+                        let first = index
+                            .classes
+                            .iter()
+                            .position(|c| c.name.ends_with(".MainActivity"))
+                            .unwrap_or(0);
+                        let first = if let Some(r) = &e.resume {
+                            e.filter = r.filter.clone();
+                            e.find = r.find.clone();
+                            r.selected.unwrap_or(first)
+                        } else {
+                            first
+                        };
+                        e.index = Some(index);
+                        e.filter();
+                        if e.resume.is_some() || !e.filtered.is_empty() {
+                            e.files.offset.y = first.saturating_sub(2) as f32 * CLASS_HEIGHT;
+                            if let Some(r) = &e.resume {
+                                e.files.offset.y = r.list;
+                            }
+                            let task = self.explorer_event(Event::Select(first));
+                            return Task::batch([
+                                task,
+                                operation::scroll_to(FILES, self.explorer.files.offset),
+                            ]);
+                        }
+                    }
+                }
+            }
+            Event::Select(id) => {
+                let Some(index) = e.index.clone() else {
+                    return Task::none();
+                };
+                if id >= index.classes.len() || (e.selected == Some(id) && e.error.is_none()) {
+                    return Task::none();
+                }
+                if e.selected.is_some() {
+                    e.scan_line = None;
+                }
+                e.error = None;
+                e.resume = e.resume.take().filter(|r| r.selected == Some(id));
+                e.editor = None;
+                e.original = None;
+                e.selected = Some(id);
+                e.source = None;
+                e.code.offset = AbsoluteOffset::default();
+                e.matches.clear();
+                let epoch = e.epoch;
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            index
+                                .source(id)
+                                .map_err(|e| e.to_string())
+                                .and_then(Source::new)
+                                .map(Arc::new)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    },
+                    move |r| Msg::Explorer(Event::Loaded(epoch, id, r)),
+                );
+            }
+            Event::Loaded(epoch, id, result) if epoch == e.epoch && e.selected == Some(id) => {
+                match result {
+                    Ok(code) => {
+                        e.original = Some(code.clone());
+                        e.source = if let Some(text) = e.edits.get(&id) {
+                            match Source::new(text.clone()) {
+                                Ok(code) => Some(Arc::new(code)),
+                                Err(err) => {
+                                    e.error = Some(err);
+                                    return Task::none();
+                                }
+                            }
+                        } else {
+                            Some(code)
+                        };
+                        e.search();
+                        if let Some(loc) = e.scan_line.take() {
+                            if e.source.as_ref().is_some_and(|s| {
+                                loc.line <= s.rows.len() && loc.matches_source(&s.text)
+                            }) {
+                                e.matches = vec![loc.line - 1];
+                                return e.jump();
+                            }
+                            e.source = None;
+                            e.error = Some(i18n::label(language, "LineChanged").into());
+                            return Task::none();
+                        }
+                        if let Some(r) = e.resume.take() {
+                            e.hit = r.hit.min(e.matches.len().saturating_sub(1));
+                            e.code.offset = AbsoluteOffset { x: r.x, y: r.y };
+                            if let Some(line) = r.editing {
+                                e.edit(line)
+                            }
+                            if self.page == Explore {
+                                return operation::scroll_to(SOURCE, e.code.offset);
+                            }
+                        }
+                        if self.page == Explore {
+                            return if e.matches.is_empty() {
+                                operation::scroll_to(SOURCE, e.code.offset)
+                            } else {
+                                e.jump()
+                            };
+                        }
+                    }
+                    Err(err) => e.error = Some(err),
+                }
+            }
+            Event::Scroll(id, offset, height) => {
+                let pos = if id == FILES {
+                    &mut e.files
+                } else {
+                    &mut e.code
+                };
+                pos.offset = offset;
+                pos.height = height;
+            }
+            Event::Filter(s) => {
+                e.filter = s;
+                e.filter();
+                return operation::scroll_to(FILES, e.files.offset);
+            }
+            Event::Find(s) => {
+                e.find = s;
+                e.search();
+                return e.jump();
+            }
+            Event::Next(back) if !e.matches.is_empty() && e.editor.is_none() => {
+                let size = e.matches.len();
+                e.hit = (e.hit + if back { size - 1 } else { 1 }) % size;
+                return e.jump();
+            }
+            Event::Copy if let Some(editor) = &e.editor => {
+                return iced::clipboard::write(editor.text());
+            }
+            Event::Copy if let Some(src) = &e.source => {
+                return iced::clipboard::write(src.text.clone());
+            }
+            _ => (),
+        }
+        Task::none()
+    }
+
+    pub(super) fn explorer_view(&self) -> Element<'_, Msg> {
+        let e = &self.explorer;
+        let action = Msg::Explorer;
+        let error = || text(e.error.as_deref().unwrap_or(self.tr("Reading"))).size(14);
+        let Some(index) = &e.index else {
+            if self.apk.is_empty() {
+                return text(self.tr("DropApk")).into();
+            }
+            let mut body = column![error()].spacing(12);
+            if !e.indexing {
+                body = body.push(button(self.tr("Rescan")).on_press(action(Event::Reload)));
+            }
+            return body.into();
+        };
+        if index.classes.is_empty() {
+            return text(self.tr("NoDex")).into();
+        }
+        let range = e.files.visible(e.filtered.len(), CLASS_HEIGHT);
+        let mut files = column![space().height(range.start as f32 * CLASS_HEIGHT)].width(Fill);
+        for i in range.clone() {
+            let id = e.filtered[i];
+            let class = &index.classes[id];
+            let (pkg, name) = class
+                .name
+                .rsplit_once('.')
+                .unwrap_or(("", class.name.as_str()));
+            let label = format!("{}  ·  {}", index.dex_names[class.dex], pkg);
+            let active = e.selected == Some(id);
+            let entry = button(
+                column![
+                    text(if e.edits.contains_key(&id) || active && e.dirty {
+                        format!("● {}", short(name, 22))
+                    } else {
+                        short(name, 25)
+                    })
+                    .size(14)
+                    .font(MEDIUM)
+                    .wrapping(iced::widget::text::Wrapping::None),
+                    text(short(&label, 37))
+                        .size(11)
+                        .style(design::muted)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                ]
+                .spacing(3),
+            )
+            .height(CLASS_HEIGHT)
+            .width(Fill)
+            .padding([6, 9])
+            .style(move |t, status| {
+                if active {
+                    design::nav(t, status, true)
+                } else {
+                    button::text(t, status)
+                }
+            })
+            .on_press(action(Event::Select(id)));
+            files = files.push(
+                iced::widget::tooltip(
+                    entry,
+                    container(text(&class.name).size(13))
+                        .padding(8)
+                        .style(design::panel),
+                    iced::widget::tooltip::Position::Right,
+                )
+                .delay(Duration::from_millis(550)),
+            );
+        }
+        files = files.push(space().height((e.filtered.len() - range.end) as f32 * CLASS_HEIGHT));
+        let left = column![
+            row![
+                text(format!(
+                    "{} / {}  •  {} DEX",
+                    e.filtered.len(),
+                    index.classes.len(),
+                    index.dex_names.len()
+                ))
+                .size(13)
+                .width(Fill),
+                button("↻")
+                    .style(button::text)
+                    .on_press(action(Event::Reload))
+            ]
+            .align_y(iced::Center),
+            text_input(self.tr("ClassFilter"), &e.filter)
+                .id("classes-filter")
+                .style(design::input)
+                .padding(8)
+                .on_input(|s| Msg::Explorer(Event::Filter(s)))
+                .on_submit_maybe(e.filtered.first().map(|i| action(Event::Select(*i)))),
+            scrollable(files)
+                .id(FILES)
+                .height(Fill)
+                .on_scroll(|v| Msg::Explorer(Event::Scroll(
+                    FILES,
+                    v.absolute_offset(),
+                    v.bounds().height
+                )))
+        ]
+        .spacing(10)
+        .width(iced::Length::FillPortion(3));
+        let mut right = column![].spacing(10).width(iced::Length::FillPortion(7));
+        if let Some(n) = e.selected {
+            let c = &index.classes[n];
+            right = right.push(
+                row![
+                    text(format!("{} • {}", index.dex_names[c.dex], c.name))
+                        .size(14)
+                        .font(MEDIUM)
+                        .width(Fill),
+                    button(self.tr(if e.editor.is_some() {
+                        "ViewSmali"
+                    } else {
+                        "EditSmali"
+                    }))
+                    .on_press_maybe(
+                        (e.source.is_some() && index.editable(n)).then_some(action(Event::Toggle))
+                    ),
+                    button(self.tr("Copy"))
+                        .style(design::secondary)
+                        .on_press_maybe(e.source.is_some().then_some(action(Event::Copy)))
+                ]
+                .align_y(iced::Center)
+                .spacing(8),
+            );
+        }
+        let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
+        let idle = self.running.is_none();
+        if e.editor.is_some() || changed {
+            let mut tools = row![
+                button(self.tr("Save"))
+                    .on_press_maybe((idle && e.dirty).then_some(action(Event::Save)))
+            ]
+            .spacing(8)
+            .align_y(iced::Center);
+            if changed || e.dirty {
+                tools = tools.push(
+                    button(self.tr(if e.confirm {
+                        "ConfirmRestore"
+                    } else {
+                        "RestoreSmali"
+                    }))
+                    .style(button::danger)
+                    .on_press(action(Event::Restore)),
+                );
+            }
+            if e.dirty {
+                tools = tools.push(text(self.tr("UnsavedSmali")).size(13))
+            }
+            right = right.push(tools);
+        }
+        if let Some(content) = &e.editor {
+            right = right.push(
+                text_editor(content)
+                    .height(Fill)
+                    .font(Font::MONOSPACE)
+                    .size(14)
+                    .padding(12)
+                    .on_action(|a| Msg::Explorer(Event::Edit(a))),
+            );
+        } else if let Some(code) = &e.source {
+            let hit = e.matches.get(e.hit);
+            right = right.push(
+                row![
+                    text_input(self.tr("FindCode"), &e.find)
+                        .id("source-filter")
+                        .padding(8)
+                        .style(design::input)
+                        .on_input(|s| Msg::Explorer(Event::Find(s)))
+                        .on_submit(action(Event::Next(false))),
+                    text(if e.find.is_empty() {
+                        hit.map(|n| format!("L{} / {}", n + 1, code.rows.len()))
+                            .unwrap_or_else(|| format!("{} L", code.rows.len()))
+                    } else {
+                        format!(
+                            "{}/{}",
+                            if hit.is_some() { e.hit + 1 } else { 0 },
+                            e.matches.len()
+                        )
+                    })
+                    .size(13),
+                    button("↑")
+                        .style(design::secondary)
+                        .on_press_maybe(hit.map(|_| action(Event::Next(true)))),
+                    button("↓")
+                        .style(design::secondary)
+                        .on_press_maybe(hit.map(|_| action(Event::Next(false))))
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            );
+            let range = e.code.visible(code.rows.len(), LINE);
+            let mut lines =
+                column![space().height(range.start as f32 * LINE)].width(code.width.max(600.));
+            for i in range.clone() {
+                let raw = code.line(i);
+                let line = raw.trim_start();
+                let mut token = text(raw)
+                    .font(Font::MONOSPACE)
+                    .size(13)
+                    .wrapping(iced::widget::text::Wrapping::None);
+                if hit == Some(&i) {
+                    token = token.color(iced::Color::BLACK);
+                } else if line.starts_with('.') {
+                    token = token.style(|t| iced::widget::text::Style {
+                        color: Some(design::highlight(t)),
+                    });
+                } else if line.starts_with('#') {
+                    token = token.style(design::muted);
+                } else if line.starts_with("invoke-") {
+                    token = token.style(|t: &Theme| iced::widget::text::Style {
+                        color: Some(t.palette().primary),
+                    });
+                }
+                let row = row![
+                    text((i + 1).to_string())
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .style(design::muted)
+                        .width(55),
+                    token
+                ]
+                .height(LINE)
+                .width(Fill);
+                let mut bar = container(row);
+                if hit == Some(&i) {
+                    bar = bar.style(|_: &Theme| {
+                        container::Style::default().background(iced::color!(0xffda76))
+                    });
+                }
+                lines = lines.push(bar);
+            }
+            lines = lines.push(space().height((code.rows.len() - range.end) as f32 * LINE));
+            right = right.push(
+                container(
+                    scrollable(lines)
+                        .direction(Direction::Both {
+                            vertical: Default::default(),
+                            horizontal: Default::default(),
+                        })
+                        .id(SOURCE)
+                        .height(Fill)
+                        .width(Fill)
+                        .on_scroll(|v| {
+                            Msg::Explorer(Event::Scroll(
+                                SOURCE,
+                                v.absolute_offset(),
+                                v.bounds().height,
+                            ))
+                        }),
+                )
+                .style(design::panel)
+                .padding(12),
+            );
+        } else if e.selected.is_none() && e.filter.starts_with("dex:") {
+            right = right.push(text(self.tr("DexChoose")));
+        } else {
+            right = right.push(error());
+        }
+        let can_build = idle && e.has_changes();
+        let signer = if self.settings.custom_keystore.is_some() {
+            self.tr("CustomKey")
+        } else if self.settings.use_uber_signer {
+            "Uber APK Signer"
+        } else if self.settings.use_uber_debug_key {
+            self.tr("UberDebugKey")
+        } else {
+            self.tr("NativeSigning")
+        };
+        column![
+            row![left, right].spacing(16).height(Fill),
+            row![
+                column![
+                    text(format!(
+                        "{} • {}",
+                        self.tr("EditedClasses"),
+                        e.edits.len() + usize::from(e.dirty && !changed)
+                    ))
+                    .size(14),
+                    text(if let Some(k) = &self.settings.custom_keystore {
+                        format!("{signer} • {}", short(&k.alias, 26))
+                    } else {
+                        signer.to_string()
+                    })
+                    .size(12)
+                    .style(design::muted)
+                ]
+                .width(Fill),
+                button(self.tr("MenuBuild"))
+                    .style(design::secondary)
+                    .on_press_maybe(can_build.then_some(action(Event::Build(false)))),
+                button(self.tr("RebuildSign"))
+                    .on_press_maybe(can_build.then_some(action(Event::Build(true))))
+            ]
+            .align_y(iced::Center)
+            .spacing(8)
+        ]
+        .spacing(12)
+        .height(Fill)
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::futures::StreamExt;
+    async fn finish(app: &mut App, task: Task<Msg>) {
+        let mut queue = vec![task];
+        while let Some(task) = queue.pop() {
+            if let Some(mut events) = iced_runtime::task::into_stream(task) {
+                while let Some(action) = events.next().await {
+                    if let iced_runtime::Action::Output(msg) = action {
+                        queue.push(app.update(msg));
+                    }
+                }
+            }
+        }
+    }
+    #[tokio::test]
+    async fn build_decode_and_analyse_share_the_selected_folder() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = root.join("Demo");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("AndroidManifest.xml"),r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pulse.demo" android:versionCode="1"><application/></manifest>"#).unwrap();
+        let mut app = App::new();
+        app.session = Some(root.join("session"));
+        app.settings = pulse_core::Settings {
+            sign_apk: false,
+            decode_sources: false,
+            extract_to_apk_folder: false,
+            use_apktool: false,
+            ..Default::default()
+        };
+        let _ = app.update(Msg::Edit(Field::OpenFolder, source.display().to_string()));
+        assert_eq!(app.page, Tool(Job::Build));
+        assert_eq!(app.name, "Demo.apk");
+        let _ = app.update(Msg::Edit(Field::Output, root.display().to_string()));
+        let task = app.update(Msg::Start(Job::Build));
+        finish(&mut app, task).await;
+        let apk = root.join("Demo.apk");
+        assert_eq!(PathBuf::from(&app.unsigned), apk, "{}", app.status);
+        let task = app.update(Msg::Dropped(apk));
+        finish(&mut app, task).await;
+        let _ = app.update(Msg::Page(Tool(Job::Decode)));
+        let _ = app.update(Msg::Edit(Field::Output, root.display().to_string()));
+        let task = app.update(Msg::Start(Job::Decode));
+        finish(&mut app, task).await;
+        assert_eq!(
+            PathBuf::from(&app.project),
+            root.join("Demo (2)"),
+            "{}",
+            app.status
+        );
+        assert_eq!(app.name, "Demo (2).apk");
+        let _ = app.update(Msg::Page(Reports));
+        let task = app.update(Msg::Project);
+        finish(&mut app, task).await;
+        assert!(app.running.is_none());
+        assert!(
+            app.report.as_ref().is_some_and(|r| r.details.is_some()),
+            "{}",
+            app.status
+        );
+        let _ = app.update(Msg::Edit(Field::Project, source.display().to_string()));
+        assert!(app.report.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "runs via scripts/test-rust-package.py with the packaged helper and generated APK"]
+    async fn packaged_editor_roundtrip() {
+        let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let tmp = tempfile::tempdir().unwrap();
+        let session = tmp.path().join("session");
+        let mut app = App::new();
+        app.session = Some(session.clone());
+        let _ = app.update(Msg::Dropped(apk.clone()));
+        let task = app.update(Msg::Page(Explore));
+        finish(&mut app, task).await;
+        let _ = app.explorer_event(Event::Toggle);
+        let original = app.explorer.source.as_ref().unwrap().text.clone();
+        let changed = original.replace(".class public ", ".class public final ");
+        assert_ne!(changed, original);
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::SelectAll));
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new(changed.clone())),
+        )));
+        assert!(app.explorer.dirty);
+        let _ = app.update(Msg::Shortcut(navigation::Action::SaveEdit));
+        assert!(!app.explorer.dirty);
+        app.checkpoint().unwrap();
+        drop(app);
+
+        let mut app = App::new();
+        let task = app.restore(session);
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        assert_eq!(
+            app.explorer.editor.as_ref().unwrap().text().trim_end(),
+            changed.trim_end()
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        let (_stop, cancel) = oneshot::channel();
+        let result = edit::assemble(
+            app.explorer.index.clone().unwrap(),
+            app.explorer.edits.clone(),
+            apk,
+            Settings {
+                sign_apk: false,
+                ..Default::default()
+            },
+            tmp.path().into(),
+            "edited.apk".into(),
+            tx,
+            cancel,
+        )
+        .await
+        .unwrap();
+        let _ = app.explorer_event(Event::Restore);
+        assert_eq!(app.explorer.edits.len(), 1);
+        let _ = app.explorer_event(Event::Restore);
+        assert!(app.explorer.edits.is_empty());
+        assert_eq!(app.explorer.source.as_ref().unwrap().text, original);
+
+        let mut rebuilt = App::new();
+        rebuilt.session = Some(tmp.path().join("fresh"));
+        let _ = rebuilt.update(Msg::Dropped(result.unsigned));
+        let task = rebuilt.update(Msg::Page(Explore));
+        finish(&mut rebuilt, task).await;
+        assert_eq!(
+            rebuilt.explorer.source.as_ref().unwrap().text.trim_end(),
+            changed.trim_end()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a multi-DEX PULSE_TEST_APK and pulse-dex"]
+    async fn scan_to_explorer() {
+        let mut app = App::new();
+        app.session = None;
+        app.apk = std::env::var("PULSE_TEST_APK").unwrap();
+        app.page = Reports;
+        app.exclude = false;
+        let task = app.update(Msg::ScanApk);
+        finish(&mut app, task).await;
+        assert!(app.report.is_some(), "{}", app.status);
+        let loc = app
+            .report
+            .as_ref()
+            .unwrap()
+            .details
+            .as_ref()
+            .unwrap()
+            .signals
+            .iter()
+            .flat_map(|s| s.locations.iter())
+            .next()
+            .unwrap()
+            .clone();
+        let task = app.update(Msg::ExploreLine(loc.clone()));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        assert_eq!(
+            app.explorer.matches,
+            vec![loc.line - 1],
+            "{:?}",
+            app.explorer.error
+        );
+        assert!(loc.matches_source(&app.explorer.source.as_ref().unwrap().text));
+        let _ = app.update(Msg::Page(Reports));
+        let task = app.update(Msg::ExploreDex("classes2.dex".into()));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        let e = &app.explorer;
+        let index = e.index.as_ref().unwrap();
+        assert!(!e.filtered.is_empty());
+        assert!(
+            e.filtered
+                .iter()
+                .all(|i| index.dex_names[index.classes[*i].dex] == "classes2.dex")
+        );
+        assert!(e.selected.is_none());
+        let _ = app.update(Msg::Page(Reports));
+        let report = Arc::get_mut(app.report.as_mut().unwrap()).unwrap();
+        report.details.as_mut().unwrap().apk_digest = Some("stale".into());
+        let task = app.update(Msg::ExploreDex("classes.dex".into()));
+        finish(&mut app, task).await;
+        assert!(app.explorer.index.is_none() && app.explorer.error.is_some());
+    }
+    #[tokio::test]
+    #[ignore = "requires PulseDebugFixture, pulse-dex and an empty output folder"]
+    async fn edit_restart_build() {
+        let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let out = PathBuf::from(std::env::var_os("PULSE_EDIT_OUT").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new();
+        app.session = Some(dir.path().to_owned());
+        let _ = app.update(Msg::Dropped(apk.clone()));
+        let task = app.update(Msg::Page(Explore));
+        finish(&mut app, task).await;
+        let _ = app.explorer_event(Event::Filter("MainActivity".into()));
+        let _ = app.explorer_event(Event::Find("fixture".into()));
+        let _ = app.explorer_event(Event::Toggle);
+        let _ = app.view();
+        let original = &app.explorer.source.as_ref().unwrap().text;
+        // Exercise a real instruction as well as the UI string. The fixture starts
+        // at zero and calls checkpoint on launch and after each tap.
+        let instruction = "add-int/lit8 v0, p1, 1";
+        assert_eq!(original.matches(instruction).count(), 1);
+        assert!(original.contains("Pulse debug fixture"));
+        let updated = original
+            .replace("Pulse debug fixture", "Pulse editor test")
+            .replace(instruction, "add-int/lit8 v0, p1, 3");
+        assert_ne!(original, &updated);
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::SelectAll));
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new(updated.clone())),
+        )));
+        assert!(app.explorer.dirty);
+        let _ = app.update(Msg::Shortcut(navigation::Action::SaveEdit));
+        assert!(!app.explorer.dirty);
+        let _ = app.update(Msg::Close);
+        drop(app);
+        let mut app = App::new();
+        let task = app.restore(dir.path().to_owned());
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        assert_eq!(app.explorer.filter, "MainActivity");
+        assert_eq!(app.explorer.find, "fixture");
+        assert_eq!(
+            app.explorer.editor.as_ref().unwrap().text().trim_end(),
+            updated.trim_end()
+        );
+        let index = app.explorer.index.clone().unwrap();
+        let edits = app.explorer.edits.clone();
+        let (tx, _rx) = mpsc::channel(64);
+        let (_stop, cancel) = oneshot::channel();
+        app.settings = Settings::default();
+        // Optional disposable test stores generated with keytool, never user credentials.
+        if let Some(path) = std::env::var_os("PULSE_FIXTURE_STORE") {
+            let path = PathBuf::from(path);
+            let _ = app.update(Msg::Signing(Signing::Custom));
+            let _ = app.update(Msg::Edit(Field::Keystore, path.display().to_string()));
+            let _ = app.update(Msg::Alias("pulse-test".into()));
+            let _ = app.update(Msg::StorePassword("wrong".to_string().into()));
+            let check = |app: &App| {
+                pulse_platform::signing::check_keystore(
+                    app.settings.custom_keystore.as_ref().unwrap(),
+                )
+            };
+            assert!(check(&app).is_err());
+            let _ = app.update(Msg::StorePassword("fixture-only".to_string().into()));
+            if path.ends_with("JKS.store") {
+                assert!(check(&app).is_err());
+                let _ = app.update(Msg::KeyPassword("distinct-fixture".to_string().into()));
+            }
+            assert_eq!(check(&app).unwrap().len(), 64);
+        }
+        let built = edit::assemble(
+            index.clone(),
+            edits.clone(),
+            apk.clone(),
+            app.settings.clone(),
+            out.clone(),
+            "edited.apk".into(),
+            tx,
+            cancel,
+        )
+        .await
+        .unwrap();
+        let signed = built.signed.unwrap().unwrap();
+        assert!(built.unsigned.is_file());
+        if app.settings.custom_keystore.is_some() {
+            let (tx, _rx) = mpsc::channel(64);
+            let (_stop, cancel) = oneshot::channel();
+            let upgrade = pulse_workflows::patch::patch(
+                app.settings.clone(),
+                signed.clone(),
+                out,
+                "upgrade.apk".into(),
+                tx,
+                cancel,
+            )
+            .await
+            .unwrap();
+            assert!(upgrade.signed.unwrap().unwrap().is_file());
+        }
+        let result = Index::open(&signed).unwrap();
+        let selected = app.explorer.selected.unwrap();
+        assert!(
+            result
+                .source(selected)
+                .unwrap()
+                .contains("Pulse editor test")
+        );
+        assert!(
+            index
+                .source(selected)
+                .unwrap()
+                .contains("Pulse debug fixture")
+        );
+        assert!(
+            index
+                .prepare(&signed, &dir.path().join("wrong"), &edits)
+                .unwrap_err()
+                .to_string()
+                .contains("changed")
+        );
+        let _ = app.explorer_event(Event::Restore);
+        assert_eq!(app.explorer.edits.len(), 1);
+        let _ = app.explorer_event(Event::Restore);
+        assert!(app.explorer.edits.is_empty());
+        assert!(
+            app.explorer
+                .source
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("Pulse debug fixture")
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_rechecks_selection_and_ignores_old_results() {
+        let mut app = App::new();
+        app.settings.fixture_scripts = true;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("PulseDebugFixture-arm64.apk");
+        std::fs::write(&fake, b"unrelated").unwrap();
+        let other = std::env::var_os("PULSE_OTHER_APK")
+            .map(PathBuf::from)
+            .unwrap_or(fake);
+        assert!(other.is_file());
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let previous = app.script_check;
+        let _ = app.update(Msg::ScriptSupport(previous, true));
+        let _ = app.update(Msg::PatchMode(PatchMode::Hello));
+        assert_eq!(app.patch.mode, PatchMode::Hello);
+        let task = app.update(Msg::Dropped(other));
+        assert_eq!(app.patch.mode, PatchMode::Version);
+        finish(&mut app, task).await;
+        let _ = app.update(Msg::ScriptSupport(previous, true));
+        let _ = app.update(Msg::PatchMode(PatchMode::Hello));
+        assert_eq!(app.script_support, Some(false));
+        assert_eq!(app.patch.mode, PatchMode::Version);
+        let _ = app.view();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a trusted Gradle project configured with pulseDebugAssets"]
+    async fn source_gui_debug_build() {
+        use crate::source_debug::Event as Source;
+        let mut app = App::new();
+        app.settings = Settings {
+            is_device_tools_enabled: true,
+            ..Settings::default()
+        };
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let root = PathBuf::from(std::env::var_os("PULSE_SOURCE_TEST").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("custom.js");
+        std::fs::write(&script, "console.log('Desktop QA');").unwrap();
+        for event in [
+            Source::Switch(true),
+            Source::Root(root),
+            Source::Setup(true),
+            Source::Script(Some(script)),
+        ] {
+            let _ = app.update(Msg::Source(event));
+        }
+        assert!(app.run_action().is_none());
+        let _ = app.view();
+        let task = app.update(Msg::Source(Source::Build));
+        finish(&mut app, task).await;
+        assert!(
+            app.source.output.is_some(),
+            "{} {}",
+            app.status,
+            app.console
+        );
+        let task = app.update(Msg::Source(Source::Use));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Tool(Job::Devices));
+        assert!(app.can_log_source());
+        app.device.package.clear();
+        assert!(!app.can_log_source());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PULSE_PATCH_INPUTS and PULSE_PATCH_TEST_OUT"]
+    async fn native_patch_profiles() {
+        let mut app = App::new();
+        app.settings = Settings {
+            sign_apk: true,
+            ..Settings::default()
+        };
+        let out = PathBuf::from(std::env::var_os("PULSE_PATCH_TEST_OUT").unwrap());
+        let inputs = PathBuf::from(std::env::var_os("PULSE_PATCH_INPUTS").unwrap());
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        for (index, filename) in [
+            "net.gsantner.markor_164.apk",
+            "org.fossify.math_10.apk",
+            "rkr.simplekeyboard.inputmethod_150.apk",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let task = app.update(Msg::Dropped(inputs.join(filename)));
+            finish(&mut app, task).await;
+            assert_eq!(app.script_support, Some(false));
+            assert!(app.patch.label.is_empty());
+            for msg in [
+                Msg::Edit(Field::Output, out.display().to_string()),
+                Msg::PatchName(format!("qa-{index}")),
+                Msg::PatchCode("901".into()),
+                Msg::PatchVersion("9.0.1".into()),
+                Msg::PatchLabel("Pulse QA & Test".into()),
+            ] {
+                let _ = app.update(msg);
+            }
+            let _ = app.view();
+            let task = app.update(Msg::Start(Job::Patch));
+            finish(&mut app, task).await;
+            assert!(
+                out.join(format!("qa-{index}_signed.apk")).is_file(),
+                "{} {}",
+                app.status,
+                app.console
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the original PulseDebugFixture, release helper and empty output folder"]
+    async fn fixture_script_patch() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let out = PathBuf::from(std::env::var_os("PULSE_PATCH_OUT").unwrap());
+        let _ = app.update(Msg::Dropped(apk));
+        let task = app.update(Msg::Page(Tool(Job::Patch)));
+        finish(&mut app, task).await;
+        assert_eq!(app.script_support, Some(true));
+        let _ = app.update(Msg::PatchMode(PatchMode::Hello));
+        assert_eq!(app.patch.mode, PatchMode::Version);
+        let _ = app.update(Msg::FixtureScripts(true));
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/tools/PulseDebugFixture/scripts/step-counter.js");
+        for (name, mode) in [
+            ("hello", PatchMode::Hello),
+            ("custom", PatchMode::File(file)),
+            ("normal", PatchMode::Version),
+        ] {
+            let _ = app.update(Msg::PatchMode(mode));
+            let _ = app.update(Msg::Edit(Field::Output, out.display().to_string()));
+            let _ = app.update(Msg::PatchName(format!("{name}.apk")));
+            let _ = app.view();
+            let task = app.update(Msg::Start(Job::Patch));
+            finish(&mut app, task).await;
+            assert!(
+                out.join(format!("{name}_signed.apk")).is_file(),
+                "{}",
+                app.status
+            );
+        }
+    }
+    #[test]
+    fn search_lines_wrap_and_reset() {
+        let mut app = App::new();
+        let code = Source::new("í\r\n.method\n  return-void\n.end method\n".into()).unwrap();
+        assert_eq!(code.line(0), "í");
+        app.explorer.source = Some(Arc::new(code));
+        let _ = app.explorer_event(Event::Find("METHOD".into()));
+        assert_eq!(app.explorer.matches, [1, 3]);
+        let _ = app.explorer_event(Event::Next(true));
+        assert_eq!(app.explorer.hit, 1);
+        let _ = app.explorer_event(Event::Next(false));
+        assert_eq!(app.explorer.hit, 0);
+        app.explorer.reset();
+        assert!(app.explorer.source.is_none());
+    }
+    #[tokio::test]
+    #[ignore = "requires Markor and the release helper"]
+    async fn real() {
+        let mut app = App::new();
+        let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let _ = app.update(Msg::Dropped(path));
+        let task = app.update(Msg::Page(Explore));
+        let _ = app.update(Msg::Page(About));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, About);
+        let _ = app.update(Msg::Page(Explore));
+        let index = app.explorer.index.clone().unwrap();
+        assert_eq!(index.dex_names.len(), 2);
+        assert!(
+            app.explorer
+                .source
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("MainActivity;")
+        );
+        let _ = app.explorer_event(Event::Filter("net/gsantner/markor".into()));
+        let _ = app.explorer_event(Event::Find("onCreate".into()));
+        assert!(!app.explorer.matches.is_empty());
+        let selected = app.explorer.selected;
+        let pos = app.explorer.code.offset.y;
+        assert!(pos > 0.);
+        for (page, _, _) in navigation::PAGES {
+            let _ = app.update(Msg::Page(page));
+            let _ = app.view();
+        }
+        let _ = app.update(Msg::Page(Explore));
+        assert_eq!(app.explorer.selected, selected);
+        assert_eq!(app.explorer.code.offset.y, pos);
+        assert_eq!(app.explorer.filter, "net/gsantner/markor");
+        assert_eq!(app.explorer.find, "onCreate");
+        let other = index.classes.iter().position(|c| c.dex == 1).unwrap();
+        let task = app.explorer_event(Event::Select(other));
+        finish(&mut app, task).await;
+        assert!(
+            app.explorer
+                .source
+                .as_ref()
+                .unwrap()
+                .text
+                .contains(".class")
+        );
+        let old = app.explorer_event(Event::Select(selected.unwrap()));
+        let _ = app.update(Msg::Dropped("changed.apk".into()));
+        finish(&mut app, old).await;
+        assert!(app.explorer.source.is_none() && app.explorer.index.is_none());
+    }
+}

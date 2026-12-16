@@ -1,0 +1,16 @@
+0 6010 6cb2745ee74e0df52c4b4504b3482c5cfa2432685958fb71b107a9129d38f11e 10 classes
+apktool decode_ms median 360.342 min 333.0249 max 373.2679
+apktool build_ms median 338.10630000000003 min 328.4844 max 350.0458
+rust decode_ms median 3.32475 min 3.1242 max 4.0253
+rust build_ms median 3.26715 min 3.056 max 3.3388
+1 4309574 59e04c3f8d4c504f4fa0f5cb7541cfee4b7d10640ef4eb1e61c32b294a727568 300 classes
+apktool decode_ms median 388.3266 min 376.7935 max 419.419
+apktool build_ms median 333.2839 min 308.4232 max 346.476
+rust decode_ms median 26.0435 min 24.9206 max 27.6005
+rust build_ms median 25.82635 min 24.967 max 27.6429
+2 25624994 7d7f9c0da3635279b211aeaf4fc427c346bf37942e4ed7a9c8337c057889f096 1500 classes
+apktool decode_ms median 428.762 min 414.028 max 459.9022
+apktool build_ms median 577.46255 min 554.3854 max 604.735
+rust decode_ms median 119.6125 min 113.8951 max 131.6688
+rust build_ms median 125.90010000000001 min 122.3095 max 128.1962
+66 verified outputs

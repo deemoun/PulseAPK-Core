@@ -1,0 +1,12 @@
+17
+37
+16384
+0-original PASS net.gsantner.markor/net.gsantner.markor.activity.IntroActivity ['View', 'graphics', 'NEXT']
+0-rust PASS net.gsantner.markor/net.gsantner.markor.activity.IntroActivity ['View', 'graphics', 'NEXT']
+0-apktool PASS net.gsantner.markor/net.gsantner.markor.activity.IntroActivity ['View', 'graphics', 'NEXT']
+1-original PASS org.fossify.math/org.fossify.math.activities.MainActivity ['History', 'Unit converter', 'More options']
+1-rust PASS org.fossify.math/org.fossify.math.activities.MainActivity ['History', 'Unit converter', 'More options']
+1-apktool PASS org.fossify.math/org.fossify.math.activities.MainActivity ['History', 'Unit converter', 'More options']
+2-original PASS rkr.simplekeyboard.inputmethod/rkr.simplekeyboard.inputmethod.latin.settings.SettingsActivity ['Auto-capitalization', 'Capitalize the first word of each sentence', 'Show separate number row']
+2-rust PASS rkr.simplekeyboard.inputmethod/rkr.simplekeyboard.inputmethod.latin.settings.SettingsActivity ['Auto-capitalization', 'Capitalize the first word of each sentence', 'Show separate number row']
+2-apktool PASS rkr.simplekeyboard.inputmethod/rkr.simplekeyboard.inputmethod.latin.settings.SettingsActivity ['Auto-capitalization', 'Capitalize the first word of each sentence', 'Show separate number row']

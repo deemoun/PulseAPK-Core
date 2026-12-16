@@ -1,0 +1,18 @@
+17
+37
+16384
+net.gsantner.markor embedded 1e08a903aef9 SDK/native 62d22d84f0da
+net.gsantner.markor mismatch INSTALL_FAILED_UPDATE_INCOMPATIBLE version 164 same UID and first install time original retained
+net.gsantner.markor legacy Success version 165 same UID and first install time foreground
+net.gsantner.markor shared Success version 165 same UID and first install time foreground
+net.gsantner.markor native Success version 166 same UID and first install time foreground
+org.fossify.math embedded 1e08a903aef9 SDK/native 62d22d84f0da
+org.fossify.math mismatch INSTALL_FAILED_UPDATE_INCOMPATIBLE version 10 same UID and first install time original retained
+org.fossify.math legacy Success version 11 same UID and first install time foreground
+org.fossify.math shared Success version 11 same UID and first install time foreground
+org.fossify.math native Success version 12 same UID and first install time foreground
+rkr.simplekeyboard.inputmethod embedded 1e08a903aef9 SDK/native 62d22d84f0da
+rkr.simplekeyboard.inputmethod mismatch INSTALL_FAILED_UPDATE_INCOMPATIBLE version 150 same UID and first install time original retained
+rkr.simplekeyboard.inputmethod legacy Success version 151 same UID and first install time foreground
+rkr.simplekeyboard.inputmethod shared Success version 151 same UID and first install time foreground
+rkr.simplekeyboard.inputmethod native Success version 152 same UID and first install time foreground

@@ -1,0 +1,25 @@
+net.gsantner.markor_164.apk input signer warnings 87
+0 net.gsantner.markor_164.apk 11849016 c29412e02d03e4f0511746a1bcef48c6b73fc1f70c1024fbf04903b0b3f4c485 7484 IDs 987 XML
+rust 5 checked, 5 identical aapt2 resource dumps
+decode_ms median 1230.384 min 1209.6757 max 1317.3139
+build_ms median 1465.34515 min 1450.3402 max 1601.0012
+apktool 5 checked, 0 identical aapt2 resource dumps
+decode_ms median 2420.067 min 2400.9113 max 2451.22
+build_ms median 4935.5171 min 4882.651 max 5230.3098
+org.fossify.math_10.apk input signer warnings 0
+1 org.fossify.math_10.apk 7047681 7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed 7263 IDs 773 XML
+rust 5 checked, 5 identical aapt2 resource dumps
+decode_ms median 671.92665 min 627.6223 max 770.1519
+build_ms median 718.99235 min 676.5602 max 746.928
+apktool 5 checked, 0 identical aapt2 resource dumps
+decode_ms median 1736.8193999999999 min 1734.2523 max 1811.4499
+build_ms median 2614.91215 min 2557.4942 max 2744.5347
+rkr.simplekeyboard.inputmethod_150.apk input signer warnings 0
+2 rkr.simplekeyboard.inputmethod_150.apk 666818 7a311681c6d13444938656152a9bbfa6d9e4b7c076cf057f05069b0bb8563efb 815 IDs 487 XML
+rust 5 checked, 5 identical aapt2 resource dumps
+decode_ms median 61.78 min 58.9812 max 65.0142
+build_ms median 106.3334 min 102.9748 max 111.7249
+apktool 5 checked, 0 identical aapt2 resource dumps
+decode_ms median 660.95655 min 623.3338 max 714.6166
+build_ms median 575.00485 min 560.6935 max 587.6207
+30 outputs checked
