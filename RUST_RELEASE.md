@@ -2,8 +2,17 @@
 
 ## Build packages or prepare a draft
 
-Once the workflow is on the default branch, open **Actions → Rust desktop →
-Run workflow** and select the branch to build. Leave the version blank to use
+In GitHub Actions, choose a manual workflow and select **Run workflow**.
+
+- **Rust desktop** includes Java and Android SDK integration checks with generated APKs.
+- **Rust-desktop-no-emulator** skips Java, Android SDK setup and APK integration
+  checks. It keeps formatting, Clippy, Rust tests, package and checksum checks,
+  and a build and index test using the bundled DEX helper.
+
+Neither workflow starts an emulator. Both build the same three packages
+and offer the same draft release options.
+
+Select the branch to build. Leave the version blank to use
 the root Cargo workspace version, or enter a numeric version such as
 `3.0.1` without the `v` prefix. The override updates the app and packages
 only in the runner checkout. It does not commit a version bump.

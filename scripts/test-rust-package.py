@@ -1,4 +1,5 @@
 """Check the host package and run the native folder test with its shipped helper."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -64,6 +65,21 @@ def unpack(work):
     return package, helper
 
 
+def test_helper(work, helper):
+    """Smoke-test the packaged binary without the SDK or a device."""
+    source = work / "smali"
+    source.mkdir()
+    (source / "Example.smali").write_text(
+        ".class public Lorg/pulse/ci/Example;\n.super Ljava/lang/Object;\n", encoding="ascii"
+    )
+    dex = work / "classes.dex"
+    index = work / "classes.txt"
+    subprocess.run([helper, "build", source, dex], check=True)
+    subprocess.run([helper, "index", dex, index], check=True)
+    if index.read_text(encoding="utf-8").splitlines() != ["Lorg/pulse/ci/Example;"]:
+        raise ValueError("Unexpected class index from packaged helper")
+
+
 def test_folder(work, helper):
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     tools = sdk / "build-tools" / os.environ.get("PULSE_BUILD_TOOLS", "35.0.0")
@@ -122,10 +138,17 @@ def test_folder(work, helper):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--no-android", action="store_true",
+                        help="Check the bundled DEX helper without Android SDK integration tests")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
         artifact, tool = unpack(folder)
-        test_folder(folder, tool)
+        if args.no_android:
+            test_helper(folder, tool)
+        else:
+            test_folder(folder, tool)
         print(f"Verified {artifact.name}")
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
