@@ -41,7 +41,17 @@ impl std::fmt::Debug for Index {
     }
 }
 impl Index {
+    pub fn matches_apk(&self, path: &Path) -> Result<bool> {
+        Ok(fingerprint(&mut File::open(path)?)? == self.digest)
+    }
     pub fn open(apk: &Path) -> Result<Self> {
+        Self::open_with_progress(apk, |_, _| true)
+    }
+    /// Counts visited ZIP entries. Returning false stops before the next entry.
+    pub fn open_with_progress(
+        apk: &Path,
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Self> {
         let mut file = File::open(apk)?;
         let digest = fingerprint(&mut file)?;
         let mut archive = ZipArchive::new(file)?;
@@ -53,6 +63,9 @@ impl Index {
         let mut remaining = 512 * 1024 * 1024u64;
         let mut text_budget = 64 * 1024 * 1024usize;
         for i in 0..archive.len() {
+            if !progress(i, archive.len()) {
+                return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+            }
             let mut entry = archive.by_index(i)?;
             let name = entry.name()?.into_owned();
             if entry.is_dir() || !name.to_ascii_lowercase().ends_with(".dex") {
@@ -87,6 +100,9 @@ impl Index {
                 classes.push(Class { name, dex, ordinal });
             }
             dex_names.push(name);
+        }
+        if !progress(archive.len(), archive.len()) {
+            return Err(io::Error::from(io::ErrorKind::Interrupted).into());
         }
         classes.sort_unstable_by(|a, b| {
             a.name

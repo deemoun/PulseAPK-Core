@@ -1,0 +1,842 @@
+use super::*;
+use iced::widget::column;
+use pulse_dex::{CancellationToken, Change, Job, Navigation, Progress, Scope};
+use std::sync::Mutex;
+
+#[derive(Clone, Debug)]
+pub(crate) enum Action {
+    Query(String),
+    Scope(Scope),
+    Search,
+    Compare,
+    Baseline(u64, Option<PathBuf>),
+    Pick(usize),
+    Symbol(String),
+    Lookup(bool),
+    Open(usize),
+    Page(usize),
+    Close,
+    Cancel,
+    Done(u64, Result<Arc<Report>, String>),
+}
+
+enum Work {
+    Search(Scope, String),
+    Lookup(String, bool),
+    Diff(PathBuf),
+}
+
+struct Entry {
+    class: String,
+    dex: String,
+    line: usize,
+    detail: String,
+    available: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Report {
+    entries: Vec<Entry>,
+    count: usize,
+    navigation: Option<Arc<Navigation>>,
+    title: String,
+    diff: bool,
+}
+impl std::fmt::Debug for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Report")
+            .field("count", &self.count)
+            .finish()
+    }
+}
+const LIMIT: usize = 10000;
+const PAGE: usize = 50;
+impl Report {
+    fn add(&mut self, class: &str, dex: &str, line: usize, detail: &str, available: bool) {
+        self.count += 1;
+        if self.entries.len() < LIMIT {
+            self.entries.push(Entry {
+                class: class.into(),
+                dex: dex.into(),
+                line,
+                detail: if line == 0 {
+                    detail.to_owned()
+                } else {
+                    short(detail, 180)
+                },
+                available,
+            });
+        }
+    }
+}
+
+fn mark(change: Change) -> &'static str {
+    match change {
+        Change::Added => "+",
+        Change::Removed => "−",
+        Change::Modified => "~",
+    }
+}
+
+fn run(
+    job: &mut Job<'_>,
+    path: &std::path::Path,
+    work: Work,
+    cached: Option<Arc<Navigation>>,
+) -> pulse_dex::Result<Report> {
+    let mut report = Report::default();
+    match work {
+        Work::Search(scope, query) => {
+            report.title = query.clone();
+            let needle = if scope == Scope::Class {
+                query.replace('.', "/")
+            } else {
+                query
+            };
+            job.search(path, scope, &needle, |hit| {
+                report.add(&hit.class, &hit.dex, hit.line, hit.text.trim(), true);
+                Ok(())
+            })?;
+        }
+        Work::Lookup(key, refs) => {
+            let nav = match cached {
+                Some(n) => n,
+                None => Arc::new(job.navigation(path)?),
+            };
+            let mut add = |loc: pulse_dex::Location<'_>| {
+                report.add(
+                    loc.class,
+                    loc.dex,
+                    loc.line,
+                    loc.method.unwrap_or(&key),
+                    true,
+                );
+            };
+            if refs {
+                nav.usages(&key).for_each(add)
+            } else if let Some(loc) = nav.definition(&key) {
+                add(loc)
+            }
+            report.title = key;
+            report.navigation = Some(nav);
+        }
+        Work::Diff(old) => {
+            report.diff = true;
+            report.title = format!(
+                "{} → {}",
+                old.file_name().unwrap_or_default().to_string_lossy(),
+                path.file_name().unwrap_or_default().to_string_lossy()
+            );
+            for c in job.diff(old, path)? {
+                let Some((dex, _)) = c.after.as_ref().or(c.before.as_ref()) else {
+                    continue;
+                };
+                report.add(&c.class, dex, 0, mark(c.change), c.after.is_some());
+                for (name, kind) in c.methods {
+                    report.add(
+                        &c.class,
+                        dex,
+                        0,
+                        &format!("{} {}", mark(kind), name),
+                        kind != Change::Removed,
+                    );
+                }
+            }
+        }
+    }
+    Ok(report)
+}
+
+#[derive(Default)]
+struct Active {
+    token: CancellationToken,
+    progress: Arc<Mutex<Option<Progress>>>,
+    jump: bool,
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.token.cancel()
+    }
+}
+#[derive(Default)]
+pub(super) struct Tools {
+    query: String,
+    scope: Option<Scope>,
+    pub(super) symbol: String,
+    active: Option<Active>,
+    navigation: Option<Arc<Navigation>>,
+    report: Option<Arc<Report>>,
+    page: usize,
+    message: Option<String>,
+    pub(super) target: Option<(usize, usize, String)>,
+}
+
+impl Entry {
+    fn resolve(&self, index: &Index) -> Option<usize> {
+        let name = self
+            .class
+            .strip_prefix('L')?
+            .strip_suffix(';')?
+            .replace('/', ".");
+        let first = index.classes.partition_point(|c| c.name < name);
+        (first..index.classes.len())
+            .take_while(|&i| index.classes[i].name == name)
+            .find(|&i| index.dex_names[index.classes[i].dex] == self.dex)
+    }
+}
+
+// A locally edited class can have different line numbers from the APK.
+fn locate(original: &Source, current: &Source, row: usize) -> Option<usize> {
+    if row >= original.rows.len() {
+        return None;
+    }
+    let wanted = original.line(row);
+    if row < current.rows.len() && current.line(row) == wanted {
+        return Some(row);
+    }
+    let mut candidates = (0..current.rows.len()).filter(|&i| current.line(i) == wanted);
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
+}
+
+fn line_symbol(owner: &str, line: &str) -> Option<String> {
+    // Prefer a member over its declaring type. Offsets are UTF-8 byte positions.
+    let offset = line.find("->").map(|i| i + 2).or_else(|| {
+        if line.trim_start().starts_with(".method ") || line.trim_start().starts_with(".field ") {
+            let end = line.find(['(', ':'])?;
+            Some(line[..end].rfind(char::is_whitespace)? + 1)
+        } else {
+            line.find('L')
+        }
+    })?;
+    pulse_dex::symbol_at(owner, line, offset)
+}
+
+impl Explorer {
+    pub(crate) fn working(&self) -> bool {
+        self.indexing || self.tools.active.is_some()
+    }
+    fn start(&mut self, path: PathBuf, work: Work, changed: &'static str) -> Task<Msg> {
+        let Some(index) = self.index.clone() else {
+            return Task::none();
+        };
+        let epoch = self.epoch;
+        let active = Active {
+            jump: matches!(work, Work::Lookup(_, false)),
+            token: Default::default(),
+            progress: Default::default(),
+        };
+        let token = active.token.clone();
+        let progress = active.progress.clone();
+        let cached = self.tools.navigation.clone();
+        self.tools.active = Some(active);
+        self.tools.report = None;
+        self.tools.message = None;
+        self.tools.page = 0;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    if !index.matches_apk(&path).map_err(|e| e.to_string())? {
+                        return Err(changed.into());
+                    }
+                    let mut job = Job::new(token, move |p| *progress.lock().unwrap() = Some(p));
+                    run(&mut job, &path, work, cached)
+                        .map(Arc::new)
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            move |r| msg(Action::Done(epoch, r)),
+        )
+    }
+    pub(super) fn land(&mut self, id: usize, stale: &'static str) -> Task<Msg> {
+        let Some((target, line, detail)) = self.tools.target.take() else {
+            return Task::none();
+        };
+        if id != target {
+            return Task::none();
+        }
+        self.find.clear();
+        let Some(source) = self.source.as_ref() else {
+            return Task::none();
+        };
+        let at = if line > 0 {
+            self.original
+                .as_ref()
+                .and_then(|original| locate(original, source, line - 1))
+        } else if let Some((_, method)) = detail.split_once(' ') {
+            source.text.lines().position(|l| {
+                l.trim_start().starts_with(".method ")
+                    && l.split_whitespace().next_back() == Some(method)
+            })
+        } else {
+            Some(0)
+        };
+        let Some(at) = at else {
+            self.tools.message = Some(stale.into());
+            self.matches.clear();
+            self.code.offset = AbsoluteOffset::default();
+            return operation::scroll_to(SOURCE, self.code.offset);
+        };
+        self.focus_line(at)
+    }
+}
+fn msg(a: Action) -> Msg {
+    Msg::Explorer(Event::Tools(a))
+}
+impl App {
+    pub(super) fn tools_event(&mut self, a: Action) -> Task<Msg> {
+        use Action::*;
+        let changed = self.tr("DexChanged");
+        let stale = self.tr("LineChanged");
+        let e = &mut self.explorer;
+        let t = &mut e.tools;
+        match a {
+            Cancel if e.indexing => e.index_cancel.cancel(),
+            Cancel => {
+                if let Some(job) = &t.active {
+                    job.token.cancel()
+                }
+            }
+            Done(epoch, r) if epoch == e.epoch => {
+                let Some(active) = t.active.take() else {
+                    return Task::none();
+                };
+                if !active.token.is_cancelled() {
+                    match r {
+                        Ok(report) => {
+                            if let Some(n) = &report.navigation {
+                                t.navigation = Some(n.clone())
+                            }
+                            let jump = active.jump
+                                && report.count == 1
+                                && !e.dirty
+                                && self.running.is_none()
+                                && self.page == Explore;
+                            t.report = Some(report);
+                            if jump {
+                                return self.tools_event(Open(0));
+                            }
+                        }
+                        Err(err) => t.message = Some(err),
+                    }
+                }
+            }
+            _ if t.active.is_some() || self.running.is_some() => (),
+            Query(q) => t.query = q,
+            Scope(s) => t.scope = Some(s),
+            Symbol(s) => t.symbol = s,
+            Pick(i) => {
+                if let (Some(idx), Some(id), Some(src)) = (&e.index, e.selected, &e.source) {
+                    let owner = format!("L{};", idx.classes[id].name.replace('.', "/"));
+                    let n = e.smali_row(i);
+                    if n < src.rows.len() {
+                        e.tools.symbol = line_symbol(&owner, src.line(n)).unwrap_or_default();
+                        e.matches = vec![i];
+                        e.hit = 0;
+                        e.find.clear();
+                    }
+                }
+            }
+            Search if !t.query.trim().is_empty() => {
+                let work = Work::Search(t.scope.unwrap_or(pulse_dex::Scope::Line), t.query.clone());
+                return e.start(self.apk.clone().into(), work, changed);
+            }
+            Compare => {
+                let epoch = e.epoch;
+                let title = self.tr("CodeOld");
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(title)
+                            .add_filter("APK", &["apk"])
+                            .pick_file()
+                            .await
+                            .map(|p| p.path().to_owned())
+                    },
+                    move |p| msg(Baseline(epoch, p)),
+                );
+            }
+            Baseline(epoch, Some(path)) if epoch == e.epoch => {
+                return e.start(self.apk.clone().into(), Work::Diff(path), changed);
+            }
+            Lookup(refs) if !t.symbol.trim().is_empty() => {
+                let key = t.symbol.trim();
+                let key = if key.ends_with(';') || key.contains("->") {
+                    key.to_owned()
+                } else {
+                    format!("L{};", key.replace('.', "/"))
+                };
+                return e.start(self.apk.clone().into(), Work::Lookup(key, refs), changed);
+            }
+            Page(p) => {
+                t.page = p;
+                return operation::scroll_to("code-results", AbsoluteOffset::<f32>::default());
+            }
+            Close => {
+                t.report = None;
+                t.message = None
+            }
+            Open(i) => {
+                let Some(row) = t
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.entries.get(i))
+                    .filter(|r| r.available)
+                else {
+                    return Task::none();
+                };
+                let Some(id) = e.index.as_ref().and_then(|idx| row.resolve(idx)) else {
+                    t.message = Some(changed.into());
+                    return Task::none();
+                };
+                let line = row.line;
+                let detail = row.detail.clone();
+                if !self.save_editor() {
+                    return Task::none();
+                }
+                let e = &mut self.explorer;
+                e.tools.message = None;
+                e.java = None;
+                e.prefer_java = false;
+                e.editor = None;
+                e.tools.target = Some((id, line, detail));
+                if e.selected == Some(id) && e.source.is_some() {
+                    return e.land(id, stale);
+                }
+                return self.explorer_event(Event::Select(id));
+            }
+            _ => (),
+        }
+        Task::none()
+    }
+}
+
+impl App {
+    pub(super) fn code_toolbar(&self) -> Element<'_, Msg> {
+        let e = &self.explorer;
+        let t = &e.tools;
+        let mut bar = column![].spacing(5);
+        if let Some(a) = &t.active {
+            let p = a.progress.lock().unwrap();
+            let (name, done, total) = p
+                .as_ref()
+                .map(|p| {
+                    (
+                        format!(
+                            "{} · {}",
+                            self.tr(match p.phase {
+                                pulse_dex::Phase::Before => "CodeOld",
+                                pulse_dex::Phase::After => "CodeNew",
+                                pulse_dex::Phase::Compare => "CodeCompare",
+                                pulse_dex::Phase::Navigation => "CodeIndex",
+                                _ => "CodeSearch",
+                            }),
+                            p.item
+                        ),
+                        p.completed,
+                        p.total,
+                    )
+                })
+                .unwrap_or((self.tr("Reading").into(), 0, 0));
+            bar = bar.push(
+                row![
+                    text(format!("{name}  {done}/{total}")).size(13),
+                    iced::widget::progress_bar(0.0..=total.max(1) as f32, done as f32).girth(8),
+                    button(self.tr("Cancel"))
+                        .on_press_maybe((!a.token.is_cancelled()).then_some(msg(Action::Cancel)))
+                ]
+                .align_y(iced::Center)
+                .spacing(10),
+            );
+        } else {
+            let mut search = row![
+                text_input(self.tr("CodeGlobal"), &t.query)
+                    .style(design::input)
+                    .on_input(|q| msg(Action::Query(q)))
+                    .on_submit(msg(Action::Search))
+            ]
+            .spacing(5)
+            .align_y(iced::Center);
+            for (scope, key) in [
+                (Scope::Line, "CodeAll"),
+                (Scope::Class, "CodeClass"),
+                (Scope::Method, "CodeMethod"),
+                (Scope::String, "CodeString"),
+            ] {
+                let b = button(text(self.tr(key)).size(13)).on_press(msg(Action::Scope(scope)));
+                search = search.push(if scope == t.scope.unwrap_or(Scope::Line) {
+                    b
+                } else {
+                    b.style(design::secondary)
+                });
+            }
+            bar = bar.push(
+                search
+                    .push(
+                        button(text(self.tr("CodeSearch")).size(13))
+                            .on_press_maybe((!t.query.is_empty()).then_some(msg(Action::Search))),
+                    )
+                    .push(
+                        button("APK Diff…")
+                            .style(design::secondary)
+                            .on_press(msg(Action::Compare)),
+                    ),
+            );
+            let ready = !t.symbol.trim().is_empty();
+            bar = bar.push(
+                row![
+                    text_input(self.tr("CodeSymbol"), &t.symbol)
+                        .style(design::input)
+                        .on_input(|q| msg(Action::Symbol(q)))
+                        .on_submit(msg(Action::Lookup(false))),
+                    button(text(self.tr("CodeDef")).size(13))
+                        .style(design::secondary)
+                        .on_press_maybe(ready.then_some(msg(Action::Lookup(false)))),
+                    button(text(self.tr("CodeRefs")).size(13))
+                        .style(design::secondary)
+                        .on_press_maybe(ready.then_some(msg(Action::Lookup(true))))
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            );
+        }
+        if let Some(error) = &t.message {
+            bar = bar.push(
+                row![
+                    text(error).size(13),
+                    button("×").on_press(msg(Action::Close))
+                ]
+                .spacing(6),
+            )
+        }
+        if e.has_changes() {
+            bar = bar.push(text(self.tr("CodeDisk")).size(12))
+        }
+        bar.into()
+    }
+    pub(super) fn code_results(&self) -> Option<Element<'_, Msg>> {
+        let t = &self.explorer.tools;
+        let r = t.report.as_ref()?;
+        let from = t.page * PAGE;
+        let end = (from + PAGE).min(r.entries.len());
+        let mut list = column![].spacing(4);
+        if r.count == 0 {
+            list = list.push(text(self.tr(if r.diff { "CodeSame" } else { "CodeEmpty" })).size(14));
+        } else if r.count > LIMIT {
+            list = list.push(text(self.tr("CodeLimit")).size(12));
+        }
+        for (i, entry) in r.entries.iter().enumerate().take(end).skip(from) {
+            let loc = if entry.line > 0 {
+                format!(" · L{}", entry.line)
+            } else {
+                String::new()
+            };
+            let body = column![
+                text(short(&entry.detail, 180)).size(13).font(MEDIUM),
+                text(format!("{}{}  {}", entry.dex, loc, entry.class)).size(12)
+            ]
+            .spacing(3);
+            list = list.push(
+                button(body)
+                    .width(Fill)
+                    .padding(7)
+                    .style(design::secondary)
+                    .on_press_maybe(entry.available.then_some(msg(Action::Open(i)))),
+            );
+        }
+        Some(
+            column![
+                row![
+                    text(format!("{}–{} / {}", (from + 1).min(end), end, r.count))
+                        .size(13)
+                        .width(Fill),
+                    button("‹").on_press_maybe(
+                        (from > 0).then_some(msg(Action::Page(t.page.saturating_sub(1))))
+                    ),
+                    button("›").on_press_maybe(
+                        (end < r.entries.len()).then_some(msg(Action::Page(t.page + 1)))
+                    ),
+                    button("×").on_press(msg(Action::Close))
+                ]
+                .align_y(iced::Center)
+                .spacing(4),
+                text(short(&r.title, 95)).size(12),
+                scrollable(list).id("code-results").height(Fill)
+            ]
+            .spacing(6)
+            .width(iced::Length::FillPortion(3))
+            .into(),
+        )
+    }
+}
+
+pub(super) struct Java {
+    map: pulse_dex::JavaView,
+    source: Source,
+    anchor: (usize, usize),
+}
+impl Explorer {
+    pub(super) fn visible_source(&self) -> Option<&Source> {
+        self.java
+            .as_ref()
+            .map(|j| &j.source)
+            .or(self.source.as_deref())
+    }
+    fn smali_row(&self, i: usize) -> usize {
+        match &self.java {
+            Some(j) if j.anchor.0 == i => j.anchor.1,
+            Some(j) => j.map.smali_line(i + 1).unwrap_or(1).saturating_sub(1),
+            None => i,
+        }
+    }
+    fn focus_line(&mut self, i: usize) -> Task<Msg> {
+        self.matches = vec![
+            i.min(
+                self.visible_source()
+                    .map_or(0, |s| s.rows.len().saturating_sub(1)),
+            ),
+        ];
+        self.hit = 0;
+        self.jump()
+    }
+    pub(super) fn switch_view(&mut self) -> Task<Msg> {
+        let Some(src) = self.source.as_ref() else {
+            return Task::none();
+        };
+        let first = (self.code.offset.y / LINE) as usize;
+        let at = self
+            .editor
+            .as_ref()
+            .map(|c| c.cursor().position.line)
+            .or_else(|| {
+                self.matches.get(self.hit).copied().filter(|&n| {
+                    n >= first && n <= first + (self.code.height.max(210.) / LINE) as usize
+                })
+            })
+            .unwrap_or(first);
+        let target = if self.java.is_some() {
+            let target = self.smali_row(at);
+            self.java = None;
+            target
+        } else {
+            let mut map = match pulse_dex::java_view(&src.text) {
+                Ok(j) => j,
+                Err(err) => {
+                    self.tools.message = Some(err.to_string());
+                    return Task::none();
+                }
+            };
+            let source = match Source::new(std::mem::take(&mut map.text)) {
+                Ok(s) => s,
+                Err(err) => {
+                    self.tools.message = Some(err);
+                    return Task::none();
+                }
+            };
+            let target = map.java_line(at + 1).map(|n| n - 1).unwrap_or_else(|| {
+                (0..source.rows.len())
+                    .min_by_key(|n| map.smali_line(n + 1).unwrap_or(1).abs_diff(at + 1))
+                    .unwrap_or(0)
+            });
+            self.java = Some(Java {
+                map,
+                source,
+                anchor: (target, at),
+            });
+            self.editor = None;
+            target
+        };
+        self.find.clear();
+        self.prefer_java = self.java.is_some();
+        self.focus_line(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::finish;
+    use super::*;
+    use std::{io::Write, path::Path};
+
+    #[test]
+    fn local_edits_relocate_only_unique_lines() {
+        let original = Source::new("first\ncall\n".into()).unwrap();
+        let moved = Source::new("insert\nfirst\ncall\n".into()).unwrap();
+        let repeated = Source::new("call\nfirst\ncall\n".into()).unwrap();
+        assert_eq!(locate(&original, &moved, 1), Some(2));
+        assert_eq!(locate(&original, &repeated, 1), None);
+        assert_eq!(locate(&original, &repeated, 8), None);
+    }
+    fn fixture(path: &Path, value: &str) {
+        let mut apk = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name,body) in [
+          ("classes.dex",format!(".class public Ldemo/Z;\n.super Ljava/lang/Object;\n.method public static run()V\n    .locals 1\n    const-string v0, \"{value}\"\n    return-void\n.end method\n")),
+          ("classes2.dex",".class public Ldemo/A;\n.super Ljava/lang/Object;\n.method public static call()V\n    .locals 0\n    invoke-static {}, Ldemo/Z;->run()V\n    return-void\n.end method\n".into())]{
+            let bytes=pulse_dex::assemble(&[body]).unwrap();
+            apk.start_file(name,zip::write::SimpleFileOptions::default()).unwrap();
+            apk.write_all(&bytes).unwrap();
+        }
+        apk.finish().unwrap();
+    }
+    async fn send(app: &mut App, a: Action) {
+        let task = app.update(msg(a));
+        finish(app, task).await;
+        assert_eq!(app.explorer.tools.message, None);
+        let _ = app.view();
+    }
+    async fn open(path: &Path) -> App {
+        let mut app = App::new();
+        app.session = None;
+        let _ = app.update(Msg::Dropped(path.to_owned()));
+        let task = app.update(Msg::Page(Explore));
+        finish(&mut app, task).await;
+        assert!(app.explorer.index.is_some(), "{:?}", app.explorer.error);
+        app
+    }
+    fn selected(e: &Explorer) -> &str {
+        e.source.as_ref().unwrap().line(e.matches[e.hit])
+    }
+    #[tokio::test]
+    async fn multidex_navigation_java_search_and_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.apk");
+        let new = dir.path().join("new.apk");
+        fixture(&old, "before");
+        fixture(&new, "after");
+        let mut app = open(&new).await;
+        for (scope, q) in [
+            (Scope::Class, "demo.A"),
+            (Scope::Method, "run"),
+            (Scope::String, "after"),
+            (Scope::Line, "invoke-static"),
+        ] {
+            send(&mut app, Action::Scope(scope)).await;
+            send(&mut app, Action::Query(q.into())).await;
+            send(&mut app, Action::Search).await;
+            assert_eq!(app.explorer.tools.report.as_ref().unwrap().count, 1);
+            send(&mut app, Action::Open(0)).await;
+        }
+        assert!(selected(&app.explorer).contains("invoke-static"));
+        let row = app.explorer.matches[0];
+        send(&mut app, Action::Pick(row)).await;
+        assert_eq!(app.explorer.tools.symbol, "Ldemo/Z;->run()V");
+        send(&mut app, Action::Lookup(false)).await;
+        assert!(selected(&app.explorer).starts_with(".method"));
+        assert_eq!(app.explorer.selected, Some(1));
+        let at = app.explorer.matches[0];
+        let _ = app.explorer_event(Event::SwitchView);
+        assert!(
+            app.explorer
+                .visible_source()
+                .unwrap()
+                .text
+                .contains("after")
+        );
+        assert!(app.explorer.java.is_some());
+        let _ = app.explorer_event(Event::SwitchView);
+        assert_eq!(app.explorer.matches, [at]);
+        send(&mut app, Action::Lookup(true)).await;
+        send(&mut app, Action::Open(0)).await;
+        assert!(selected(&app.explorer).contains("invoke-static"));
+        let epoch = app.explorer.epoch;
+        send(&mut app, Action::Baseline(epoch, Some(old))).await;
+        assert_eq!(app.explorer.tools.report.as_ref().unwrap().count, 2);
+        send(&mut app, Action::Open(1)).await;
+        assert!(selected(&app.explorer).contains("run()V"));
+    }
+    #[tokio::test]
+    async fn index_progress_and_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.apk");
+        fixture(&path, "demo");
+        let mut entries = Vec::new();
+        assert!(
+            Index::open_with_progress(&path, |i, n| {
+                entries.push((i, n));
+                i == 0
+            })
+            .is_err()
+        );
+        assert_eq!(entries, [(0, 2), (1, 2)]);
+        let token = CancellationToken::default();
+        let mut events = Vec::new();
+        let mut job = Job::new(token.clone(), |p| {
+            events.push((p.item, p.completed, p.total));
+            token.cancel()
+        });
+        assert!(job.search(&path, Scope::Class, "demo", |_| Ok(())).is_err());
+        drop(job);
+        assert_eq!(events[0], ("classes.dex".to_owned(), 0, 1));
+    }
+    #[tokio::test]
+    async fn cancelled_and_stale_results_are_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.apk");
+        fixture(&path, "demo");
+        let mut app = open(&path).await;
+        send(&mut app, Action::Query("demo".into())).await;
+        let task = app.tools_event(Action::Search);
+        let _ = app.tools_event(Action::Cancel);
+        finish(&mut app, task).await;
+        assert!(app.explorer.tools.report.is_none() && !app.explorer.working());
+        let task = app.tools_event(Action::Search);
+        app.explorer.reset();
+        finish(&mut app, task).await;
+        assert!(app.explorer.tools.report.is_none());
+    }
+    #[tokio::test]
+    #[ignore = "requires PULSE_TEST_APK"]
+    async fn real_code_explorer() {
+        let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let mut app = open(&path).await;
+        let idx = app.explorer.index.clone().unwrap();
+        let id = idx
+            .classes
+            .iter()
+            .position(|c| c.name.ends_with(".MainActivity"))
+            .unwrap_or(idx.classes.len() / 2);
+        let name = idx.classes[id].name.clone();
+        send(&mut app, Action::Scope(Scope::Class)).await;
+        send(&mut app, Action::Query(name.clone())).await;
+        send(&mut app, Action::Search).await;
+        let pos = app
+            .explorer
+            .tools
+            .report
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|r| r.resolve(&idx) == Some(id))
+            .unwrap();
+        send(&mut app, Action::Open(pos)).await;
+        assert_eq!(app.explorer.selected, Some(id));
+        let _ = app.explorer_event(Event::SwitchView);
+        assert!(
+            app.explorer.java.is_some(),
+            "{:?}",
+            app.explorer.tools.message
+        );
+        let _ = app.explorer_event(Event::SwitchView);
+        if std::env::var_os("PULSE_TEST_FULL_INDEX").is_some() {
+            send(&mut app, Action::Symbol(name.clone())).await;
+            send(&mut app, Action::Lookup(false)).await;
+            assert_eq!(app.explorer.tools.report.as_ref().unwrap().count, 1);
+            send(&mut app, Action::Lookup(true)).await;
+            eprintln!(
+                "{} references",
+                app.explorer.tools.report.as_ref().unwrap().count
+            );
+            let epoch = app.explorer.epoch;
+            send(&mut app, Action::Baseline(epoch, Some(path))).await;
+            assert_eq!(app.explorer.tools.report.as_ref().unwrap().count, 0);
+        }
+        eprintln!(
+            "{} classes, {} dex, {name}",
+            idx.classes.len(),
+            idx.dex_names.len()
+        );
+    }
+}

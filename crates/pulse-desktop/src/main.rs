@@ -364,6 +364,11 @@ impl App {
         Subscription::batch([
             events,
             menu_keys,
+            if self.explorer.working() {
+                iced::time::every(Duration::from_millis(120)).map(|_| Msg::Tick)
+            } else {
+                Subscription::none()
+            },
             iced::time::every(Duration::from_secs(3)).map(|_| Msg::Checkpoint),
             iced::window::close_requests().map(|_| Msg::Close),
         ])

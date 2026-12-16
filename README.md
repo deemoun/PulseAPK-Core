@@ -23,7 +23,7 @@ Open an APK once and use the same selection across the Smali editor, analyser, p
 
 [Get started](#get-started) · [Rebuild an APK](#rebuild-an-apk) · [Read a scan](#read-a-scan) · [Desktop guide](RUST_DESKTOP.md) · [Benchmarks](benchmarks/apk-2.0.6/README.md)
 
-![PulseAPK in dark mode with Fossify Calculator’s MainActivity open in Explore Smali Code and the class declaration highlighted](images/desktop/explore.png)
+![PulseAPK in dark mode with Fossify Calculator’s MainActivity open in Explore Code and the class declaration highlighted](images/desktop/explore.png)
 
 *PulseAPK 3.0.0 in dark mode. The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`.*
 
@@ -60,12 +60,21 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 | What you want to do | Where to start |
 | --- | --- |
-| Read or edit one class | **Explore Smali Code** loads classes on demand across DEX files. Filter by package or class, choose **Edit**, then **Save** and **Rebuild & sign**. |
+| Read or edit one class | **Explore Code** loads classes on demand across DEX files. Filter by package or class, choose **Edit**, then **Save** and **Rebuild & sign**. |
 | Edit resources, the manifest or several files | **Decompile** creates a folder you can edit in your usual tools. **Build APK** picks up that folder. |
 | Change the app label or version | **Patch APK** previews the output names and which DEX files will be rebuilt. |
 | Review permissions and code patterns | **APK Analyser** scans the APK directly or checks a decoded folder with your edits. |
 | Sign an existing build | **Sign APK** aligns and signs an unsigned APK with the key selected in Settings. |
 | Test on Android | Enable **Device Tools** in Settings, configure ADB and select an authorized device or emulator. |
+
+## Explore Code
+
+Select a class and click **Java →** to read Java-like pseudocode. **← Smali** returns to the corresponding instruction. Some instructions share a Java line or remain as Smali comments. Edit in Smali and rebuild to apply changes.
+
+- Use the top search box for a case-sensitive search across all DEX files. Choose all Smali lines, classes, methods or string literals. The lower search box filters the open class. Results show up to 10,000 matches in pages of 50.
+- Click a line to select a symbol, or type a class name or a full signature such as `Ldemo/Z;->run()V`. Choose **Go to definition** or **Find references**. Click a result to open its Smali line. Close the results with **×** to return to the class list.
+- Click **APK Diff** and choose the previous APK. The sidebar APK is the current version. The report lists added (+), removed (−) and changed (~) classes and methods. It compares DEX code only.
+- Search, navigation and comparison read the APK on disk. Open the rebuilt APK to include edits. Progress counts restart per DEX or phase. **Cancel** stops at the next processing boundary.
 
 ## Rebuild an APK
 
@@ -97,7 +106,7 @@ Choose **Scan APK** for the sidebar selection or **Scan folder** for the files y
 
 The **Patterns** column counts rules. **Files** and **Matching lines** count what matched. For example, the SQL row above shows 12 patterns, 9 files and 28 matching lines. A match is a prompt for review. It does not establish a vulnerability.
 
-- Expand a category to see its explanation and counts by DEX. In a direct APK scan, **Explore Smali Code** opens the corresponding DEX.
+- Expand a category to see its explanation and counts by DEX. In a direct APK scan, **Explore Code** opens the corresponding DEX.
 - SQL and web results also link to individual lines when the APK and class contents still match the scan. Root, emulator and credential results show DEX totals.
 - Export the complete report as **JSON** or **TXT**. Reopen JSON to filter findings. Scan again to recreate the session-only source links.
 

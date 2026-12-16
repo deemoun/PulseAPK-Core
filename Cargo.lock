@@ -3568,6 +3568,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "winresource",
+ "zip",
 ]
 
 [[package]]
@@ -3589,6 +3590,7 @@ dependencies = [
  "serde",
  "sha1 0.10.7",
  "sha2 0.11.3",
+ "zip",
 ]
 
 [[package]]

@@ -17,6 +17,8 @@ pub(super) struct Bookmark {
     pub x: f32,
     pub y: f32,
     pub editing: Option<usize>,
+    #[serde(default)]
+    pub java: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -161,6 +163,7 @@ impl App {
             list: e.files.offset.y,
             x: e.code.offset.x,
             y: e.code.offset.y,
+            java: e.java.is_some(),
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
         let mut tabs = vec![(

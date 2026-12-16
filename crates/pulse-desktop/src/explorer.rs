@@ -1,6 +1,7 @@
 use super::*;
 mod edit;
 mod session;
+mod tools;
 use iced::widget::text_editor;
 use iced::widget::{
     column, operation, row,
@@ -48,6 +49,8 @@ impl Source {
 }
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    SwitchView,
+    Tools(tools::Action),
     Reload,
     Indexed(u64, Result<(Arc<Index>, Arc<Edits>), String>),
     Toggle,
@@ -78,6 +81,8 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    tools: tools::Tools,
+    java: Option<tools::Java>,
     epoch: u64,
     resume: Option<session::Bookmark>,
     original: Option<Arc<Source>>,
@@ -87,6 +92,9 @@ pub(super) struct Explorer {
     edits: Arc<Edits>,
     index: Option<Arc<Index>>,
     indexing: bool,
+    index_progress: Arc<std::sync::Mutex<(usize, usize)>>,
+    index_cancel: pulse_dex::CancellationToken,
+    prefer_java: bool,
     scan_target: Option<(String, Option<String>)>,
     scan_line: Option<Location>,
     error: Option<String>,
@@ -119,6 +127,7 @@ impl Explorer {
         self.editor.is_some()
     }
     pub fn reset(&mut self) {
+        self.index_cancel.cancel();
         *self = Self {
             epoch: self.epoch.wrapping_add(1),
             ..Default::default()
@@ -153,7 +162,7 @@ impl Explorer {
         self.matches.clear();
         self.hit = 0;
         if !self.find.is_empty()
-            && let Some(code) = &self.source
+            && let Some(code) = self.visible_source()
         {
             let q = self.find.to_lowercase();
             self.matches = (0..code.rows.len())
@@ -212,12 +221,20 @@ impl App {
         let path = PathBuf::from(&self.apk);
         let dir = self.session.clone();
         e.indexing = true;
+        let progress = e.index_progress.clone();
+        let cancel = e.index_cancel.clone();
         e.error = None;
         let epoch = e.epoch;
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let index = Index::open(&path).map_err(|e| e.to_string())?;
+                    let index = Index::open_with_progress(&path, move |done, total| {
+                        if done % 64 == 0 || done == total {
+                            *progress.lock().unwrap() = (done, total)
+                        }
+                        !cancel.is_cancelled()
+                    })
+                    .map_err(|e| e.to_string())?;
                     let edits = if let Some(dir) = dir {
                         session::read(&edit::changes(&dir, &index)).map_err(|e| e.to_string())?
                     } else {
@@ -233,6 +250,9 @@ impl App {
     }
 
     pub(super) fn explorer_event(&mut self, event: Event) -> Task<Msg> {
+        if let Event::Tools(a) = event {
+            return self.tools_event(a);
+        }
         if !matches!(
             event,
             Event::Loaded(..) | Event::Indexed(..) | Event::Select(_)
@@ -242,7 +262,7 @@ impl App {
         }
         if matches!(
             event,
-            Event::Select(_) | Event::Reload | Event::Save | Event::Toggle
+            Event::Select(_) | Event::Reload | Event::Save | Event::Toggle | Event::SwitchView
         ) && !self.save_editor()
         {
             return Task::none();
@@ -257,7 +277,8 @@ impl App {
                 e.dirty |= action.is_edit();
                 content.perform(action);
             }
-            Event::Toggle => {
+            Event::SwitchView if e.source.is_some() => return e.switch_view(),
+            Event::Toggle if e.java.is_none() => {
                 if let Some(content) = e.editor.take() {
                     e.code.offset.y =
                         content.cursor().position.line.saturating_sub(4) as f32 * LINE;
@@ -285,6 +306,10 @@ impl App {
             }
             Event::Indexed(epoch, result) if epoch == e.epoch => {
                 e.indexing = false;
+                if e.index_cancel.is_cancelled() {
+                    e.error = Some(i18n::label(language, "Cancelled").into());
+                    return Task::none();
+                }
                 match result {
                     Err(err) => e.error = Some(err),
                     Ok((index, edits)) => {
@@ -364,6 +389,11 @@ impl App {
                 e.resume = e.resume.take().filter(|r| r.selected == Some(id));
                 e.editor = None;
                 e.original = None;
+                e.java = None;
+                e.tools.target = e.tools.target.take().filter(|v| v.0 == id);
+                if e.tools.target.is_none() {
+                    e.tools.symbol.clear();
+                }
                 e.selected = Some(id);
                 e.source = None;
                 e.code.offset = AbsoluteOffset::default();
@@ -399,6 +429,9 @@ impl App {
                         } else {
                             Some(code)
                         };
+                        if e.tools.target.is_some() {
+                            return e.land(id, i18n::label(language, "LineChanged"));
+                        }
                         e.search();
                         if let Some(loc) = e.scan_line.take() {
                             if e.source.as_ref().is_some_and(|s| {
@@ -411,10 +444,18 @@ impl App {
                             e.error = Some(i18n::label(language, "LineChanged").into());
                             return Task::none();
                         }
+                        if e.prefer_java || e.resume.as_ref().is_some_and(|r| r.java) {
+                            let find = e.find.clone();
+                            let _ = e.switch_view();
+                            e.find = find;
+                            e.search();
+                        }
                         if let Some(r) = e.resume.take() {
                             e.hit = r.hit.min(e.matches.len().saturating_sub(1));
                             e.code.offset = AbsoluteOffset { x: r.x, y: r.y };
-                            if let Some(line) = r.editing {
+                            if let Some(line) = r.editing
+                                && e.java.is_none()
+                            {
                                 e.edit(line)
                             }
                             if self.page == Explore {
@@ -459,7 +500,7 @@ impl App {
             Event::Copy if let Some(editor) = &e.editor => {
                 return iced::clipboard::write(editor.text());
             }
-            Event::Copy if let Some(src) = &e.source => {
+            Event::Copy if let Some(src) = e.visible_source() => {
                 return iced::clipboard::write(src.text.clone());
             }
             _ => (),
@@ -476,7 +517,21 @@ impl App {
                 return text(self.tr("DropApk")).into();
             }
             let mut body = column![error()].spacing(12);
-            if !e.indexing {
+            if e.indexing {
+                let (done, total) = *e.index_progress.lock().unwrap();
+                body = body.push(
+                    row![
+                        text(format!("{done} / {total}")),
+                        iced::widget::progress_bar(0.0..=total.max(1) as f32, done as f32).girth(8),
+                        button(self.tr("Cancel")).on_press_maybe(
+                            (!e.index_cancel.is_cancelled())
+                                .then_some(action(Event::Tools(tools::Action::Cancel)))
+                        )
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                );
+            } else {
                 body = body.push(button(self.tr("Rescan")).on_press(action(Event::Reload)));
             }
             return body.into();
@@ -567,6 +622,7 @@ impl App {
         ]
         .spacing(10)
         .width(iced::Length::FillPortion(3));
+        let left = self.code_results().unwrap_or_else(|| left.into());
         let mut right = column![].spacing(10).width(iced::Length::FillPortion(7));
         if let Some(n) = e.selected {
             let c = &index.classes[n];
@@ -576,13 +632,21 @@ impl App {
                         .size(14)
                         .font(MEDIUM)
                         .width(Fill),
+                    button(if e.java.is_some() {
+                        "← Smali"
+                    } else {
+                        "Java →"
+                    })
+                    .style(design::secondary)
+                    .on_press_maybe(e.source.is_some().then_some(action(Event::SwitchView))),
                     button(self.tr(if e.editor.is_some() {
                         "ViewSmali"
                     } else {
                         "EditSmali"
                     }))
                     .on_press_maybe(
-                        (e.source.is_some() && index.editable(n)).then_some(action(Event::Toggle))
+                        (e.java.is_none() && e.source.is_some() && index.editable(n))
+                            .then_some(action(Event::Toggle))
                     ),
                     button(self.tr("Copy"))
                         .style(design::secondary)
@@ -594,7 +658,9 @@ impl App {
         }
         let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
         let idle = self.running.is_none();
-        if e.editor.is_some() || changed {
+        if e.java.is_some() {
+            right = right.push(text(self.tr("CodeJava")).size(12));
+        } else if e.editor.is_some() || changed {
             let mut tools = row![
                 button(self.tr("Save"))
                     .on_press_maybe((idle && e.dirty).then_some(action(Event::Save)))
@@ -626,7 +692,7 @@ impl App {
                     .padding(12)
                     .on_action(|a| Msg::Explorer(Event::Edit(a))),
             );
-        } else if let Some(code) = &e.source {
+        } else if let Some(code) = e.visible_source() {
             let hit = e.matches.get(e.hit);
             right = right.push(
                 row![
@@ -696,7 +762,11 @@ impl App {
                         container::Style::default().background(iced::color!(0xffda76))
                     });
                 }
-                lines = lines.push(bar);
+                lines = lines.push(
+                    iced::widget::mouse_area(bar)
+                        .on_press(action(Event::Tools(tools::Action::Pick(i))))
+                        .interaction(iced::mouse::Interaction::Pointer),
+                );
             }
             lines = lines.push(space().height((code.rows.len() - range.end) as f32 * LINE));
             right = right.push(
@@ -736,6 +806,7 @@ impl App {
             self.tr("NativeSigning")
         };
         column![
+            self.code_toolbar(),
             row![left, right].spacing(16).height(Fill),
             row![
                 column![
@@ -773,7 +844,7 @@ impl App {
 mod tests {
     use super::*;
     use iced::futures::StreamExt;
-    async fn finish(app: &mut App, task: Task<Msg>) {
+    pub(super) async fn finish(app: &mut App, task: Task<Msg>) {
         let mut queue = vec![task];
         while let Some(task) = queue.pop() {
             if let Some(mut events) = iced_runtime::task::into_stream(task) {
