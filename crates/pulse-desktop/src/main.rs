@@ -160,6 +160,7 @@ enum Msg {
     Filter(String),
     Offset(usize),
     ExploreDex(String),
+    ExploreLine(pulse_workflows::reports::scanner::Location),
     ToggleSignal(usize),
     SignalOffset(usize),
     CopyLocation(String),
@@ -722,7 +723,8 @@ impl App {
                 }
             }
             Msg::SignalOffset(start) => self.table.signal_offset = start,
-            Msg::ExploreDex(dex) => return self.explore_scan_dex(dex),
+            Msg::ExploreDex(dex) => return self.explore_scan(Some(dex), None),
+            Msg::ExploreLine(location) => return self.explore_scan(None, Some(location)),
             Msg::ToggleSignal(index) => self.table.toggle_signal(index),
             Msg::CopyLocation(path) => return iced::clipboard::write(path),
             Msg::Offset(start) => self.table.offset = start,

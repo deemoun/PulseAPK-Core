@@ -102,6 +102,21 @@ impl Index {
         })
     }
 
+    // Native decode writes DEX ordinals before class names. The explorer list
+    // is sorted by name, so an ordinal is never a list position.
+    pub fn decoded_class(&self, path: &str) -> Option<usize> {
+        let (dir, file) = path.split_once('/')?;
+        let dex = if dir == "smali" {
+            "classes.dex".to_string()
+        } else {
+            let n = dir.strip_prefix("smali_classes")?.parse::<u32>().ok()?;
+            format!("classes{n}.dex")
+        };
+        let ordinal = file.split_once('_')?.0.parse::<usize>().ok()?;
+        self.classes
+            .iter()
+            .position(|c| c.ordinal == ordinal && self.dex_names[c.dex] == dex)
+    }
     pub fn editable(&self, id: usize) -> bool {
         self.classes
             .get(id)

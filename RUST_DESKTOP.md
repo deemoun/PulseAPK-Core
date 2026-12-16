@@ -507,7 +507,10 @@ selecting a particular match. Scanning takes a temporary copy of the APK.
 Folder scans and imported reports have no verified APK link.
 
 SQL and web categories also show up to 10,000 session-only Smali file and
-line references per category. Copy a reference to locate it in a matching
+line references per category. For direct APK scans, use **Explore Smali Code**
+beside a reference to open the class, scroll to the matching line and
+highlight it. The link checks both the APK and class contents. Saved edits
+that change the class invalidate the line reference. Copy a reference to locate it in a matching
 decode. Paths are relative to the decoded tree, including for temporary APK
 scans. Imported reports require a new scan for this detail. Click the same
 row again to collapse it.

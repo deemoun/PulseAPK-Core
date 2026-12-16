@@ -8,6 +8,7 @@ use iced::widget::{
 };
 use pulse_platform::project::explore::Edits;
 use pulse_platform::project::explore::Index;
+use pulse_workflows::reports::scanner::Location;
 use std::ops::Range;
 
 const FILES: &str = "explore-files";
@@ -86,7 +87,8 @@ pub(super) struct Explorer {
     edits: Arc<Edits>,
     index: Option<Arc<Index>>,
     indexing: bool,
-    scan_target: Option<(String, String)>,
+    scan_target: Option<(String, Option<String>)>,
+    scan_line: Option<Location>,
     error: Option<String>,
     filter: String,
     filtered: Vec<usize>,
@@ -172,7 +174,11 @@ impl Explorer {
 }
 
 impl App {
-    pub(super) fn explore_scan_dex(&mut self, dex: String) -> Task<Msg> {
+    pub(super) fn explore_scan(
+        &mut self,
+        dex: Option<String>,
+        location: Option<Location>,
+    ) -> Task<Msg> {
         let Some(info) = self.report.as_ref().and_then(|r| r.details.as_ref()) else {
             return Task::none();
         };
@@ -181,13 +187,14 @@ impl App {
         };
         if self.page != Reports
             || self.apk.is_empty()
-            || !info.dex.contains_key(&dex)
+            || dex.as_ref().is_some_and(|d| !info.dex.contains_key(d))
             || !self.save_editor()
         {
             return Task::none();
         }
         self.explorer.reset();
         self.explorer.scan_target = Some((digest, dex));
+        self.explorer.scan_line = location;
         self.navigate(Explore)
     }
 
@@ -282,10 +289,28 @@ impl App {
                     Err(err) => e.error = Some(err),
                     Ok((index, edits)) => {
                         if let Some((digest, dex)) = e.scan_target.take() {
-                            if digest != index.digest || !index.dex_names.contains(&dex) {
+                            if digest != index.digest
+                                || dex.as_ref().is_some_and(|d| !index.dex_names.contains(d))
+                            {
                                 e.error = Some(i18n::label(language, "DexChanged").into());
                                 return Task::none();
                             }
+                            if let Some(loc) = &e.scan_line {
+                                let Some(id) = index.decoded_class(&loc.path) else {
+                                    e.error = Some(i18n::label(language, "LineChanged").into());
+                                    return Task::none();
+                                };
+                                e.filter = index.classes[id].name.clone();
+                                e.edits = edits;
+                                e.index = Some(index);
+                                e.filter();
+                                let task = self.explorer_event(Event::Select(id));
+                                return Task::batch([
+                                    task,
+                                    operation::scroll_to(FILES, self.explorer.files.offset),
+                                ]);
+                            }
+                            let Some(dex) = dex else { return Task::none() };
                             e.filter = format!("dex:{dex}");
                             e.edits = edits;
                             e.index = Some(index);
@@ -332,6 +357,9 @@ impl App {
                 if id >= index.classes.len() || (e.selected == Some(id) && e.error.is_none()) {
                     return Task::none();
                 }
+                if e.selected.is_some() {
+                    e.scan_line = None;
+                }
                 e.error = None;
                 e.resume = e.resume.take().filter(|r| r.selected == Some(id));
                 e.editor = None;
@@ -372,6 +400,17 @@ impl App {
                             Some(code)
                         };
                         e.search();
+                        if let Some(loc) = e.scan_line.take() {
+                            if e.source.as_ref().is_some_and(|s| {
+                                loc.line <= s.rows.len() && loc.matches_source(&s.text)
+                            }) {
+                                e.matches = vec![loc.line - 1];
+                                return e.jump();
+                            }
+                            e.source = None;
+                            e.error = Some(i18n::label(language, "LineChanged").into());
+                            return Task::none();
+                        }
                         if let Some(r) = e.resume.take() {
                             e.hit = r.hit.min(e.matches.len().saturating_sub(1));
                             e.code.offset = AbsoluteOffset { x: r.x, y: r.y };
@@ -598,7 +637,8 @@ impl App {
                         .on_input(|s| Msg::Explorer(Event::Find(s)))
                         .on_submit(action(Event::Next(false))),
                     text(if e.find.is_empty() {
-                        format!("{} L", code.rows.len())
+                        hit.map(|n| format!("L{} / {}", n + 1, code.rows.len()))
+                            .unwrap_or_else(|| format!("{} L", code.rows.len()))
                     } else {
                         format!(
                             "{}/{}",
@@ -756,6 +796,30 @@ mod tests {
         let task = app.update(Msg::ScanApk);
         finish(&mut app, task).await;
         assert!(app.report.is_some(), "{}", app.status);
+        let loc = app
+            .report
+            .as_ref()
+            .unwrap()
+            .details
+            .as_ref()
+            .unwrap()
+            .signals
+            .iter()
+            .flat_map(|s| s.locations.iter())
+            .next()
+            .unwrap()
+            .clone();
+        let task = app.update(Msg::ExploreLine(loc.clone()));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        assert_eq!(
+            app.explorer.matches,
+            vec![loc.line - 1],
+            "{:?}",
+            app.explorer.error
+        );
+        assert!(loc.matches_source(&app.explorer.source.as_ref().unwrap().text));
+        let _ = app.update(Msg::Page(Reports));
         let task = app.update(Msg::ExploreDex("classes2.dex".into()));
         finish(&mut app, task).await;
         assert_eq!(app.page, Explore);

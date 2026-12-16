@@ -97,6 +97,8 @@ impl App {
                     details = details.push(
                         row![
                             text(label.clone()).size(14).width(Fill),
+                            linked.then(|| button(self.tr("ExploreSmali"))
+                                .on_press(Msg::ExploreLine(loc.clone()))),
                             button(self.tr("Copy"))
                                 .style(design::secondary)
                                 .on_press(Msg::CopyLocation(label))

@@ -1,6 +1,7 @@
 // Keep navigation metadata local to a scan. No source text is retained.
 use regex::{RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io, sync::OnceLock};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -22,10 +23,17 @@ pub struct DexMatches {
     pub lines: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Location {
+    digest: [u8; 32],
     pub path: std::sync::Arc<str>,
     pub line: usize,
+}
+
+impl Location {
+    pub fn matches_source(&self, src: &str) -> bool {
+        self.line > 0 && Sha256::digest(src.as_bytes()).as_slice() == self.digest
+    }
 }
 
 impl Signal {
@@ -102,6 +110,7 @@ impl Scanner {
     ) -> io::Result<()> {
         let mut hits = vec![0u64; counts.len()];
         let mut shared = None;
+        let mut digest = None;
         const MAX_LOCATIONS: usize = 10_000;
         for (n, line) in src.lines().enumerate() {
             if n % 512 == 0 && cancelled() {
@@ -126,6 +135,8 @@ impl Scanner {
                         signal.locations.push(Location {
                             path: std::sync::Arc::clone(shared.get_or_insert_with(|| path.into())),
                             line: n + 1,
+                            digest: *digest
+                                .get_or_insert_with(|| Sha256::digest(src.as_bytes()).into()),
                         });
                     }
                     previous = Some(i);
@@ -166,7 +177,6 @@ impl super::Report {
         // Decode exactly the bytes identified by the explorer link, even if the original is replaced.
         let snapshot = temp.path().join("input.apk");
         let (snapshot, digest) = tokio::task::spawn_blocking(move || -> io::Result<_> {
-            use sha2::{Digest, Sha256};
             std::fs::copy(apk, &snapshot)?;
             let mut hash = Sha256::new();
             io::copy(&mut std::fs::File::open(&snapshot)?, &mut hash)?;
