@@ -130,6 +130,7 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    CopyNotice(String),
     WindowWidth(f32),
     Notice(&'static str),
     Expire,
@@ -507,6 +508,10 @@ impl App {
         }
         match msg {
             Msg::Palette(a) => return self.palette_event(a),
+            Msg::CopyNotice(label) => {
+                self.toast = Some(feedback::Toast::copied(label));
+                return Task::none();
+            }
             Msg::Notice(label) => {
                 self.toast = Some(feedback::Toast::new(label));
                 return Task::none();

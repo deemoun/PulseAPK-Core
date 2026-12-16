@@ -66,9 +66,9 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
     let action = match key {
         Key::Character(s) if s.eq_ignore_ascii_case("f") => {
             if mods.shift() {
-                Action::Code
-            } else {
                 Action::Find
+            } else {
+                Action::Code
             }
         }
         Key::Character(s) if mods.shift() && s.eq_ignore_ascii_case("o") => Action::Folder,
@@ -115,19 +115,13 @@ impl App {
                 Some(m) => m,
                 None => return Task::none(),
             },
-            Action::Find | Action::Code if self.page == Explore => {
-                if action == Action::Code && self.explorer.is_editing() {
-                    if !self.save_editor() {
-                        return Task::none();
-                    }
-                    let task = self.explorer_event(explorer::Event::Toggle);
-                    return Task::batch([task, iced::widget::operation::focus("source-filter")]);
-                }
-                return iced::widget::operation::focus(if action == Action::Find {
-                    "classes-filter"
-                } else {
-                    "source-filter"
-                });
+            Action::Code if self.page == Explore => {
+                return self.explorer_event(explorer::Event::Selection(
+                    explorer::selection::Action::Find,
+                ));
+            }
+            Action::Find if self.page == Explore => {
+                return iced::widget::operation::focus("classes-filter");
             }
             Action::Next if self.page == Explore => Msg::Explorer(explorer::Event::Next(false)),
             _ => return Task::none(),

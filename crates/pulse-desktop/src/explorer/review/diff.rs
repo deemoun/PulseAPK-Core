@@ -22,6 +22,22 @@ fn unique(s: &Source, range: Range<usize>) -> HashMap<&str, Option<usize>> {
     lines
 }
 impl Diff {
+    pub(super) fn markers(&self) -> std::collections::BTreeMap<usize, u8> {
+        // Project deleted lines onto the next surviving line (or EOF).
+        let mut out = std::collections::BTreeMap::new();
+        let mut delta = 0isize;
+        for &(added, i) in &self.rows {
+            let n = if added {
+                i
+            } else {
+                i.saturating_add_signed(delta)
+            };
+            let n = n.min(self.after.rows.len().saturating_sub(1));
+            *out.entry(n).or_default() |= if added { 1 } else { 2 };
+            delta += if added { 1 } else { -1 };
+        }
+        out
+    }
     pub(super) fn new(before: Arc<Source>, after: Arc<Source>) -> Self {
         let mut d = Self {
             before,
@@ -188,6 +204,14 @@ mod tests {
     }
     #[test]
     fn insert_delete_and_replace() {
+        assert_eq!(
+            compare("a\nb\nc\nd", "a\nx\nc\ny\nd")
+                .markers()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec![(1, 3), (3, 1)]
+        );
+        assert_eq!(compare("a\nb", "a").markers().get(&0), Some(&2));
         assert_eq!(
             compare("a\nb\nc\nd", "a\nx\nc\ny\nd").rows,
             vec![(false, 1), (true, 1), (true, 3)]

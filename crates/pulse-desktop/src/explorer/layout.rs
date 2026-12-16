@@ -28,11 +28,17 @@ impl Layout {
             let line = src.line(i);
             let s = line.trim();
             // PulseDEX emits Java member declarations at indentation depth one.
+            // PulseDEX emits bodyless declarations and static initializers as well.
+            let member = java
+                && line.starts_with("    ")
+                && !line.starts_with("     ")
+                && !s.starts_with("//");
+            if member && s.ends_with(");") && s.contains('(') && !s.contains('=') {
+                self.methods.insert(i, i);
+                continue;
+            }
             let open = if java {
-                line.starts_with("    ")
-                    && !line.starts_with("     ")
-                    && s.ends_with('{')
-                    && s.contains('(')
+                member && (s == "static {" || (s.ends_with('{') && s.contains('(')))
             } else {
                 s.starts_with(".method ")
             };
@@ -143,12 +149,18 @@ impl Explorer {
         match c {
             Change::Format(v) => l.formatted = v,
             Change::Hide(v) => l.hide = v,
-            Change::Fold(i) if l.methods.contains_key(&i) => {
+            Change::Fold(i) if l.methods.get(&i).is_some_and(|end| *end > i) => {
                 if !l.folded.remove(&i) {
                     l.folded.insert(i);
                 }
             }
-            Change::All(true) => l.folded = l.methods.keys().copied().collect(),
+            Change::All(true) => {
+                l.folded = l
+                    .methods
+                    .iter()
+                    .filter_map(|(&i, &end)| (i < end).then_some(i))
+                    .collect()
+            }
             Change::All(false) => l.folded.clear(),
             _ => return Task::none(),
         }
@@ -199,7 +211,10 @@ impl App {
                     .on_toggle(|v| msg(Change::Hide(v))),
             );
         }
-        let fold = l.folded.len() < l.methods.len();
+        let fold = l
+            .methods
+            .iter()
+            .any(|(s, end)| s < end && !l.folded.contains(s));
         bar.push(space().width(Fill))
             .push(
                 button(text(self.tr(if fold { "FoldMethods" } else { "ExpandMethods" })).size(13))

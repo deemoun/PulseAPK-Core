@@ -4,13 +4,21 @@ use std::time::Instant;
 
 pub(super) struct Toast {
     label: &'static str,
+    detail: Option<String>,
     started: Instant,
 }
 impl Toast {
     pub fn new(label: &'static str) -> Self {
         Self {
             label,
+            detail: None,
             started: Instant::now(),
+        }
+    }
+    pub fn copied(detail: String) -> Self {
+        Self {
+            detail: Some(detail),
+            ..Self::new("CopiedText")
         }
     }
     pub fn expired(&self) -> bool {
@@ -27,7 +35,9 @@ impl App {
             let body = container(
                 row![
                     design::icon("M4 12l5 5L20 6"),
-                    text(self.tr(t.label)).font(MEDIUM).size(14),
+                    text(t.detail.as_deref().unwrap_or_else(|| self.tr(t.label)))
+                        .font(MEDIUM)
+                        .size(14),
                     button("×")
                         .padding(3)
                         .style(button::text)

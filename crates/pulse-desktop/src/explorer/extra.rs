@@ -24,6 +24,7 @@ pub(crate) enum Action {
     Mark(usize, usize),
     Go(usize, usize),
     CopyMethod(bool),
+    CopyAt(usize, bool),
     Ratio(f32),
     Export,
     Done(u64, Result<PathBuf, String>),
@@ -45,27 +46,39 @@ impl Explorer {
     pub(super) fn side_width(&self) -> iced::Length {
         iced::Length::Fixed(self.panel_width())
     }
-    fn current_method(&self) -> Option<(usize, usize)> {
-        let n = self.active_row();
-        let (&start, &end) = self.layout.methods.range(..=n).next_back()?;
-        (n <= end).then_some((start, end))
+    pub(super) fn current_method(&self) -> Option<(usize, usize)> {
+        let row = self.matches.get(self.hit).copied()?;
+        let (&start, &end) = self.layout.methods.range(..=row).next_back()?;
+        (row <= end).then_some((start, end))
     }
     pub(super) fn active_row(&self) -> usize {
-        let top = (self.code.offset.y / self.height()) as usize;
         self.editor
             .as_ref()
-            .map(|c| c.cursor().position.line)
-            .or_else(|| {
-                self.matches.get(self.hit).copied().filter(|&n| {
-                    let pos = self.layout.position(n);
-                    pos >= top
-                        && pos
-                            <= top
-                                + (self.code.height.max(self.height()) / self.height()).max(10.)
-                                    as usize
-                })
+            .map(|ed| ed.cursor().position.line)
+            .or_else(|| self.matches.get(self.hit).copied())
+            .unwrap_or_else(|| {
+                self.layout
+                    .original((self.code.offset.y / self.height()) as usize)
             })
-            .unwrap_or_else(|| self.layout.original(top))
+    }
+    pub(super) fn method_label(&self) -> Option<String> {
+        let (start, _) = self.current_method()?;
+        let n = self.method_header(start)?;
+        let line = self.source.as_ref()?.line(n);
+        line.split('#')
+            .next()?
+            .split_whitespace()
+            .last()
+            .map(str::to_owned)
+    }
+    fn method_header(&self, start: usize) -> Option<usize> {
+        let n = if let Some(java) = &self.java {
+            java.map.smali_line(start + 1)?.checked_sub(1)?
+        } else {
+            start
+        };
+        let src = self.source.as_ref()?;
+        (n < src.rows.len() && src.line(n).trim_start().starts_with(".method ")).then_some(n)
     }
     pub(super) fn method_text(&self) -> Option<String> {
         let (first, last) = self.current_method()?;
@@ -95,13 +108,17 @@ impl Explorer {
             (&view.src, &view.layout, at)
         } else {
             smali.index(source, false);
-            (source.as_ref(), &smali, self.smali_row(start))
+            (
+                source.as_ref(),
+                &smali,
+                self.method_header(start).ok_or("No mapped method")?,
+            )
         };
         let (&a, &b) = layout
             .methods
             .range(..=n)
             .next_back()
-            .filter(|(_, last)| n <= **last)
+            .filter(|(first, _)| n == **first)
             .ok_or("No mapped method")?;
         Ok(src.text[src.rows[a].start..src.rows[b].end].to_owned())
     }
@@ -220,10 +237,27 @@ impl App {
                 e.browser.pending = Some(p);
                 return self.explorer_event(Event::Select(id));
             }
-            CopyMethod(java) => match e.copy_as(java) {
-                Ok(s) => return crate::feedback::copy(s),
-                Err(err) => e.tools.message = Some(err),
-            },
+            CopyAt(n, java) => {
+                e.matches = vec![n];
+                e.hit = 0;
+                e.find.clear();
+                e.selection.clear();
+                if let Some(other) = &mut e.browser.other {
+                    other.highlight = other.map.java_line(n + 1).and_then(|i| i.checked_sub(1));
+                }
+                return self.extra_event(CopyMethod(java));
+            }
+            CopyMethod(java) => {
+                if let (Some(name), Ok(s)) = (e.method_label(), e.copy_as(java)) {
+                    let lang = if java { "Java" } else { "Smali" };
+                    let label = self
+                        .tr("MethodCopied")
+                        .replace("{0}", &short(&name, 38))
+                        .replace("{1}", lang);
+                    return iced::clipboard::write(s).chain(Task::done(Msg::CopyNotice(label)));
+                }
+                self.explorer.tools.message = Some(self.tr("NoMethodHere").into())
+            }
             Export => {
                 let (Some(index), Some(id)) = (&e.index, e.selected) else {
                     return Task::none();
@@ -291,6 +325,13 @@ impl App {
         };
         iced::widget::row![
             b(if marked { "UnmarkCode" } else { "MarkCode" }).on_press(msg(Action::Mark(id, n))),
+            text(
+                e.method_label()
+                    .map(|s| short(&s, 28))
+                    .unwrap_or_else(|| self.tr("NoMethodHere").into())
+            )
+            .font(design::CODE)
+            .size(12),
             text(self.tr("CopyAs")).size(12),
             button(text("Smali").size(12))
                 .style(design::secondary)
@@ -359,5 +400,88 @@ impl App {
             .width(e.side_width())
             .height(Fill)
             .into()
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn clipboard_writes_only_selected_method_in_all_views() {
+    use iced::futures::StreamExt;
+    let code = ".class public abstract Ldemo/A;\n.super Ljava/lang/Object;\n.method public static f()I\n    .locals 1\n    const/4 v0, 0x1\n    return v0\n.end method\n.method public static f(I)I\n    .locals 0\n    return p0\n.end method\n.method public abstract g()V\n.end method\n.method public native h()I\n.end method\n.method static constructor <clinit>()V\n    .locals 0\n    return-void\n.end method\n.method public constructor <init>()V\n    .locals 0\n    invoke-direct {p0}, Ljava/lang/Object;-><init>()V\n    return-void\n.end method\n";
+    let mut app = App::new();
+    app.explorer.source = Some(Arc::new(Source::new(code.into()).unwrap()));
+    app.explorer.relayout(true);
+    for phase in 0..3 {
+        if phase == 1 {
+            app.explorer.browser.split = true;
+            app.explorer.rebuild_split();
+        }
+        if phase == 2 {
+            let _ = app.explorer_event(Event::SwitchView);
+        }
+        let src = app.explorer.visible_source().unwrap();
+        let lines: Vec<_> = (0..src.rows.len())
+            .filter(|&i| {
+                let s = src.line(i).trim();
+                if phase == 2 {
+                    s.starts_with("public ") || s == "static {"
+                } else {
+                    s.starts_with(".method ")
+                }
+            })
+            .collect();
+        let expected_java = [
+            "    public static int f() {\n        return 0x1;\n    }",
+            "    public static int f(int arg0) {\n        return arg0;\n    }",
+            "    public abstract void g();",
+            "    public native int h();",
+            "    static {\n        return;\n    }",
+            "    public A() {\n        super();\n        return;\n    }",
+        ];
+        let lines: Vec<_> = lines
+            .into_iter()
+            .filter(|&i| !src.line(i).contains("class A"))
+            .collect();
+        assert_eq!(lines.len(), expected_java.len());
+        for (idx, i) in lines.into_iter().enumerate() {
+            app.explorer.matches = vec![i];
+            app.explorer.hit = 0;
+            app.explorer.code.height = 140.;
+            app.explorer.code.offset.y = 9999.;
+            let name = app
+                .explorer
+                .visible_source()
+                .unwrap()
+                .line(i)
+                .trim()
+                .to_string();
+            for java in [false, true] {
+                let task = app.update(msg(Action::CopyMethod(java)));
+                let mut data = None;
+                if let Some(mut stream) = iced_runtime::task::into_stream(task) {
+                    while let Some(ev) = stream.next().await {
+                        if let iced_runtime::Action::Clipboard(
+                            iced_runtime::clipboard::Action::Write { contents, .. },
+                        ) = ev
+                        {
+                            data = Some(contents);
+                        }
+                    }
+                }
+                let expected_smali = format!(
+                    ".method {}",
+                    code.split(".method ").nth(idx + 1).unwrap().trim_end()
+                );
+                assert_eq!(
+                    data.as_deref(),
+                    Some(if java {
+                        expected_java[idx]
+                    } else {
+                        &expected_smali
+                    }),
+                    "{phase} {name} java={java}"
+                );
+            }
+        }
     }
 }

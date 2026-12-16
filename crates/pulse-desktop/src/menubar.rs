@@ -64,12 +64,12 @@ impl App {
             1 => {
                 add(
                     "ClassFilter",
-                    "F",
+                    "Shift+F",
                     explore.then_some(Msg::Shortcut(Action::Find)),
                 );
                 add(
                     "FindCode",
-                    "Shift+F",
+                    "F",
                     explore.then_some(Msg::Shortcut(Action::Code)),
                 );
                 add(

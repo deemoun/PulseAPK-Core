@@ -3580,6 +3580,7 @@ dependencies = [
  "pulse-dex",
  "pulse-platform",
  "pulse-workflows",
+ "regex",
  "rfd",
  "roxmltree 0.20.0",
  "serde",

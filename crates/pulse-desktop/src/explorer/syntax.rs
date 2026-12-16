@@ -227,8 +227,7 @@ fn lex(line: &str, java: bool) -> Vec<Token> {
     out
 }
 pub(super) struct Links<'a> {
-    pub row: usize,
-    pub second: bool,
+    pub selection: Option<Range<usize>>,
     pub word: &'a str,
 }
 fn identifiers(raw: &str, java: bool) -> Vec<Token> {
@@ -252,6 +251,26 @@ fn identifiers(raw: &str, java: bool) -> Vec<Token> {
     }
     out
 }
+pub(super) fn token_at(line: &str, java: bool, n: usize) -> Option<Range<usize>> {
+    identifiers(line, java)
+        .into_iter()
+        .find(|(r, k)| {
+            r.contains(&n)
+                && matches!(
+                    k,
+                    Kind::Method
+                        | Kind::Field
+                        | Kind::Type
+                        | Kind::Register
+                        | Kind::Plain
+                        | Kind::Label
+                )
+                && line[r.clone()]
+                    .chars()
+                    .any(|c| c.is_alphanumeric() || c == '_')
+        })
+        .map(|(r, _)| r)
+}
 pub(super) fn line<'a>(
     raw: &'a str,
     java: bool,
@@ -261,43 +280,41 @@ pub(super) fn line<'a>(
     size: f32,
     links: Links<'_>,
 ) -> Element<'a, Msg> {
-    let mut spans = identifiers(raw, java)
-        .into_iter()
-        .map(|(r, k)| {
-            let word = &raw[r.clone()];
-            let s = span::<Range<usize>, Font>(word).color(if selected {
+    let mut spans = vec![];
+    for (r, k) in identifiers(raw, java) {
+        let mut cuts = vec![r.start, r.end];
+        if let Some(sel) = &links.selection {
+            cuts.extend(
+                [sel.start, sel.end]
+                    .into_iter()
+                    .filter(|&x| r.contains(&x) && raw.is_char_boundary(x)),
+            );
+        }
+        cuts.sort_unstable();
+        for p in cuts.windows(2) {
+            let (a, b) = (p[0], p[1]);
+            if a == b {
+                continue;
+            }
+            let mut s = span::<(), Font>(&raw[a..b]).color(if selected {
                 Color::BLACK
             } else {
                 k.color(t)
             });
-            if !matches!(
-                k,
-                Kind::Method
-                    | Kind::Field
-                    | Kind::Type
-                    | Kind::Register
-                    | Kind::Plain
-                    | Kind::Label
-            ) || !word.chars().any(|c| c.is_alphanumeric() || c == '_')
-            {
-                return s;
+            if links.selection.as_ref().is_some_and(|sel| sel.contains(&a)) {
+                s = s
+                    .background(t.palette().primary)
+                    .color(t.extended_palette().primary.base.text)
+            } else if &raw[r.clone()] == links.word && !links.word.is_empty() {
+                s = s.background(t.palette().primary.scale_alpha(0.34))
             }
-            let s = s.link(r);
-            if word == links.word {
-                s.background(t.palette().primary.scale_alpha(0.34))
-            } else {
-                s
-            }
-        })
-        .collect::<Vec<_>>();
+            spans.push(s)
+        }
+    }
     if folded {
         spans.push(span("  …"))
     }
-    let Links { row, second, .. } = links;
     rich_text(spans)
-        .on_link_click(move |range| {
-            Msg::Explorer(Event::Tools(tools::Action::Token(row, second, range)))
-        })
         .font(design::CODE)
         .size(size)
         .wrapping(iced::widget::text::Wrapping::None)

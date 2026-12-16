@@ -1028,7 +1028,9 @@ mod tests {
         let java = app.explorer.browser.other.as_ref().unwrap();
         let row = java.highlight.unwrap();
         assert_eq!(java.map.smali_line(row + 1), Some(member + 1));
+        app.explorer.browser.second.offset.y = 21.;
         let _ = app.browse(B::JavaLine(row));
+        assert_eq!(app.explorer.browser.second.offset.y, 21.);
         assert_eq!(app.explorer.matches, [member]);
         let _ = app.browse(B::Zoom(1));
         let _ = app.browse(B::Control(true));
@@ -1229,8 +1231,26 @@ mod tests {
                     .is_some()
             );
         }
+        let header = *app.explorer.layout.methods.keys().next().unwrap();
+        let _ = app.tools_event(Action::Pick(header));
+        let smali = app.explorer.copy_as(false).unwrap();
+        assert!(smali.starts_with(".method ") && smali.trim_end().ends_with(".end method"));
+        let java_method = app.explorer.copy_as(true).unwrap();
+        assert!(!java_method.trim().is_empty());
+        let point = iced::Point::new(80., 80.);
+        let _ = app.selection_event(selection::Action::Press(
+            false,
+            selection::Pos(header, 1),
+            1,
+            point,
+            true,
+        ));
+        assert!(app.context_open());
+        let _ = app.view();
+        let _ = app.selection_event(selection::Action::Dismiss);
         let temp = tempfile::tempdir().unwrap();
         let java = app.explorer.java_text().unwrap();
+        assert!(java.contains(&java_method));
         let path_out = temp.path().join(extra::file_name(&name));
         extra::write_java(path_out.clone().into(), &java)
             .await

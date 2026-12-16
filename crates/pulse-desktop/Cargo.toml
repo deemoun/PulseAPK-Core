@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 pulse-dex = { workspace = true, features = ["apk"] }
 pulse-core.workspace = true

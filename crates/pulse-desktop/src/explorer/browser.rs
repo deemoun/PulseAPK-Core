@@ -169,6 +169,9 @@ impl Explorer {
         }
     }
     pub(super) fn rebuild_split(&mut self) {
+        if self.selection.second {
+            self.selection.clear()
+        }
         self.browser.other = None;
         if self.browser.split
             && self.java.is_none()
@@ -328,11 +331,13 @@ impl App {
                 else {
                     return Task::none();
                 };
-                e.remember();
+                // Keep the pane under the pointer stationary throughout a drag.
+                let offset = e.browser.second.offset;
                 let n = line.saturating_sub(1);
                 let _ = self.tools_event(tools::Action::Pick(n));
                 let e = &mut self.explorer;
-                let task = e.focus_line(n);
+                e.browser.second.offset = offset;
+                let task = e.scroll_primary(n);
                 if let Some(other) = &mut e.browser.other {
                     other.highlight = Some(i);
                 }
@@ -522,10 +527,19 @@ impl App {
     }
 }
 
-pub(crate) fn keys(event: iced::Event, _: iced::event::Status, _: iced::window::Id) -> Option<Msg> {
+pub(crate) fn keys(
+    event: iced::Event,
+    status: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Msg> {
     use iced::keyboard::{Event, Key, key::Named};
     match event {
-        iced::Event::Window(iced::window::Event::Unfocused) => Some(msg(Action::Control(false))),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+            Some(selection::msg(selection::Action::Release))
+        }
+        iced::Event::Window(iced::window::Event::Unfocused) => {
+            Some(selection::msg(selection::Action::Blur))
+        }
         iced::Event::Keyboard(Event::ModifiersChanged(m)) => {
             Some(msg(Action::Control(m.command() || m.control())))
         }
@@ -536,6 +550,9 @@ pub(crate) fn keys(event: iced::Event, _: iced::event::Status, _: iced::window::
                 Key::Named(Named::Escape) => Some(work::Action::Escape),
                 Key::Named(Named::Tab) if modifiers.control() => {
                     Some(work::Action::Next(modifiers.shift()))
+                }
+                Key::Character("c") if ctrl && status == iced::event::Status::Ignored => {
+                    return Some(selection::msg(selection::Action::Copy));
                 }
                 Key::Character("g") if ctrl => Some(work::Action::Go),
                 Key::Character("h") if ctrl => Some(work::Action::Replace),

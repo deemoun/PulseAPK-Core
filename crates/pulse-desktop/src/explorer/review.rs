@@ -111,6 +111,15 @@ fn check(s: String, version: Option<u32>) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 impl Explorer {
+    pub(super) fn refresh_markers(&mut self) {
+        self.markers.clear();
+        if let (Some(a), Some(b)) = (&self.original, &self.source)
+            && !Arc::ptr_eq(a, b)
+        {
+            self.markers = diff::Diff::new(a.clone(), b.clone()).markers()
+        }
+    }
+
     fn snapshot_text(&self) -> Option<String> {
         self.editor
             .as_ref()

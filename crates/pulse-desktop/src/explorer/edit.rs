@@ -40,6 +40,7 @@ impl Explorer {
         };
         session::save(&changes(dir, index), &edits).map_err(|e| e.to_string())?;
         self.source = Some(code);
+        self.refresh_markers();
         self.relayout(true);
         self.rebuild_members();
         self.rebuild_split();

@@ -5,6 +5,7 @@ mod extra;
 mod layout;
 mod recovery;
 pub(crate) mod review;
+pub(crate) mod selection;
 mod session;
 mod strip;
 mod syntax;
@@ -69,6 +70,7 @@ pub(super) struct Snapshot {
 }
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    Selection(selection::Action),
     SwitchView,
     Tools(tools::Action),
     Layout(layout::Change),
@@ -106,6 +108,9 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    selection: selection::State,
+    options: selection::Options,
+    markers: std::collections::BTreeMap<usize, u8>,
     browser: browser::Browser,
     work: work::Workspace,
     review: review::State,
@@ -201,28 +206,37 @@ impl Explorer {
     fn search(&mut self) {
         self.matches.clear();
         self.hit = 0;
-        if !self.find.is_empty()
-            && let Some(code) = self.visible_source()
-        {
-            let q = self.find.to_lowercase();
-            self.matches = (0..code.rows.len())
-                .filter(|i| code.line(*i).to_lowercase().contains(&q))
-                .collect();
+        self.options.compile(&self.find);
+        if let (Some(pattern), Some(code)) = (&self.options.pattern, self.visible_source()) {
+            self.matches = if self.find.contains('\n') {
+                pattern
+                    .find_iter(&code.text)
+                    .map(|m| {
+                        code.rows
+                            .partition_point(|r| r.start <= m.start())
+                            .saturating_sub(1)
+                    })
+                    .collect()
+            } else {
+                (0..code.rows.len())
+                    .filter(|i| pattern.is_match(code.line(*i)))
+                    .collect()
+            };
         }
     }
     fn jump(&mut self) -> Task<Msg> {
         if let Some(&n) = self.matches.get(self.hit) {
-            self.reveal(n);
-            self.code.offset = AbsoluteOffset {
-                x: 0.,
-                y: self.layout.position(n).saturating_sub(4) as f32 * self.height(),
-            };
-            return Task::batch([
-                operation::scroll_to(SOURCE, self.code.offset),
-                self.sync_java(n),
-            ]);
+            return Task::batch([self.scroll_primary(n), self.sync_java(n)]);
         }
         Task::none()
+    }
+    fn scroll_primary(&mut self, n: usize) -> Task<Msg> {
+        self.reveal(n);
+        self.code.offset = AbsoluteOffset {
+            x: 0.,
+            y: self.layout.position(n).saturating_sub(4) as f32 * self.height(),
+        };
+        operation::scroll_to(SOURCE, self.code.offset)
     }
 }
 
@@ -312,6 +326,31 @@ impl App {
     }
 
     pub(super) fn explorer_event(&mut self, event: Event) -> Task<Msg> {
+        if let Event::Selection(a) = event {
+            return self.selection_event(a);
+        }
+        if self.context_open() && matches!(event, Event::Work(work::Action::Escape)) {
+            return self.selection_event(selection::Action::Dismiss);
+        }
+        if !matches!(
+            event,
+            Event::Scroll(..) | Event::Browse(browser::Action::Control(_))
+        ) {
+            self.explorer.selection.menu = None
+        }
+        if matches!(
+            event,
+            Event::Find(_)
+                | Event::Next(_)
+                | Event::Toggle
+                | Event::SwitchView
+                | Event::Select(_)
+                | Event::Loaded(..)
+                | Event::Reload
+                | Event::Restore
+        ) {
+            self.explorer.selection.clear()
+        }
         if let Event::Review(a) = event {
             return self.review_event(a);
         }
@@ -569,6 +608,7 @@ impl App {
                         } else {
                             Some(code)
                         };
+                        e.refresh_markers();
                         if let Some(r) = &e.resume {
                             e.layout.formatted = r.formatted;
                             e.layout.hide = r.hide;
@@ -960,6 +1000,24 @@ impl App {
                         .style(design::input)
                         .on_input(|s| Msg::Explorer(Event::Find(s)))
                         .on_submit(action(Event::Next(false))),
+                    self.find_option(
+                        "Aa",
+                        "CaseSensitive",
+                        selection::OptionKey::Case,
+                        e.options.case
+                    ),
+                    self.find_option(
+                        "Ab|",
+                        "WholeWord",
+                        selection::OptionKey::Word,
+                        e.options.word
+                    ),
+                    self.find_option(
+                        ".*",
+                        "RegexSearch",
+                        selection::OptionKey::Regex,
+                        e.options.regex
+                    ),
                     text(if e.find.is_empty() {
                         hit.map(|n| format!("L{} / {}", n + 1, code.rows.len()))
                             .unwrap_or_else(|| format!("{} L", code.rows.len()))
@@ -981,6 +1039,9 @@ impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
+            if e.options.invalid {
+                right = right.push(text(self.tr("BadRegex")).size(13));
+            }
             let light = self.settings.theme_mode == "light_mode";
             if let Some(other) = &e.browser.other {
                 right = right.push(
@@ -1098,9 +1159,17 @@ impl Explorer {
             (&e.layout, &e.code, e.matches.get(e.hit), SOURCE)
         };
         let theme = design::theme(light);
+        let method = hit.and_then(|n| {
+            layout
+                .methods
+                .range(..=*n)
+                .next_back()
+                .filter(|(_, end)| *n <= **end)
+                .map(|(&a, &b)| a..=b)
+        });
         let range = pos.visible(layout.rows.len(), height);
         let mut lines = column![space().height(range.start as f32 * height)]
-            .width((code.width * (CODE_SIZE + zoom) / CODE_SIZE).max(350.) + 48.);
+            .width((code.width * (CODE_SIZE + zoom) / CODE_SIZE).max(350.) + 110.);
         for row_index in range.clone() {
             let (i, blank) = layout.rows[row_index];
             if blank {
@@ -1109,16 +1178,17 @@ impl Explorer {
             }
             let folded = layout.folded.contains(&i);
             let selected = hit == Some(&i);
-            let arrow: Element<'_, Msg> = if !second && layout.methods.contains_key(&i) {
-                button(if folded { "▸" } else { "▾" })
-                    .padding(0)
-                    .width(22)
-                    .style(button::text)
-                    .on_press(layout::msg(layout::Change::Fold(i)))
-                    .into()
-            } else {
-                space().width(22).into()
-            };
+            let arrow: Element<'_, Msg> =
+                if !second && layout.methods.get(&i).is_some_and(|end| *end > i) {
+                    button(if folded { "▸" } else { "▾" })
+                        .padding(0)
+                        .width(22)
+                        .style(button::text)
+                        .on_press(layout::msg(layout::Change::Fold(i)))
+                        .into()
+                } else {
+                    space().width(22).into()
+                };
             let token = syntax::line(
                 code.line(i),
                 second || e.java.is_some(),
@@ -1127,8 +1197,7 @@ impl Explorer {
                 &theme,
                 CODE_SIZE + zoom,
                 syntax::Links {
-                    row: i,
-                    second,
+                    selection: e.selection.span(second, i, code.line(i).len()),
                     word: &e.occurrence,
                 },
             );
@@ -1137,7 +1206,44 @@ impl Explorer {
                 bar = bar.style(|_: &Theme| {
                     container::Style::default().background(iced::color!(0xffda76))
                 });
+            } else if method.as_ref().is_some_and(|r| r.contains(&i)) {
+                bar = bar.style(|t: &Theme| {
+                    container::Style::default().background(t.palette().primary.scale_alpha(0.10))
+                });
             }
+            let n = if second {
+                e.browser
+                    .other
+                    .as_ref()
+                    .and_then(|o| o.map.smali_line(i + 1))
+                    .and_then(|n| n.checked_sub(1))
+            } else {
+                Some(e.smali_row(i))
+            };
+            let copy: Element<'_, Msg> =
+                if layout.methods.contains_key(&i) {
+                    button(design::icon(design::DUP).width(14).height(14))
+                        .padding(1)
+                        .width(20)
+                        .style(button::text)
+                        .on_press_maybe(if second { n } else { Some(i) }.map(|n| {
+                            extra::msg(extra::Action::CopyAt(n, second || e.java.is_some()))
+                        }))
+                        .into()
+                } else {
+                    space().width(20).into()
+                };
+            let mark = n.and_then(|n| e.markers.get(&n)).copied();
+            let marker = container(space().width(3).height(height - 2.)).style(move |t: &Theme| {
+                let palette = t.palette();
+                let style = container::Style::default();
+                match mark {
+                    Some(1) => style.background(palette.success),
+                    Some(2) => style.background(palette.danger),
+                    Some(_) => style.background(palette.primary),
+                    None => style,
+                }
+            });
             lines = lines.push(
                 row![
                     if second {
@@ -1168,14 +1274,22 @@ impl Explorer {
                             .on_press(extra::msg(extra::Action::Mark(id, n))),
                         )
                     },
+                    marker,
                     arrow,
-                    iced::widget::mouse_area(bar)
-                        .on_press(if second {
-                            browser::msg(browser::Action::JavaLine(i))
-                        } else {
-                            Msg::Explorer(Event::Tools(tools::Action::Pick(i)))
+                    copy,
+                    iced::widget::stack![
+                        bar,
+                        Element::new(selection::Hit {
+                            line: code.line(i),
+                            row: i,
+                            second,
+                            size: CODE_SIZE + zoom,
+                            dragging: e.selection.dragging,
+                            offset: pos.offset
                         })
-                        .interaction(iced::mouse::Interaction::Pointer)
+                    ]
+                    .width(Fill)
+                    .height(height)
                 ]
                 .height(height)
                 .align_y(iced::Center)
