@@ -1,10 +1,23 @@
 # PulseAPK desktop release checks
 
-The working version is 2.0.6, chosen after the local v2.0.5 tag. This does
-not reserve or publish a version. The root Cargo workspace version drives
-the sidebar, About, package filenames and macOS metadata. Confirm the next
-unused version against the release repository before tagging. The C# build
-and publication workflow remain independent.
+## Build packages or prepare a draft
+
+Once the workflow is on the default branch, open **Actions → Rust desktop →
+Run workflow** and select the branch to build. Leave the version blank to use
+the root Cargo workspace version, or enter a numeric version such as
+`3.0.1` without the `v` prefix. The override updates the app and packages
+only in the runner checkout. It does not commit a version bump.
+
+By default the workflow uploads verified packages and checksums to the run.
+Select **Create draft release after all builds pass** to also create an
+unpublished GitHub release targeting the selected commit. The workflow
+checks all three packages against their SHA-256 files and refuses an existing
+tag or release for the same version. It attaches the Windows x64 ZIP,
+Linux x64 AppImage, macOS ARM64 ZIP and three individual checksums.
+
+Review the generated notes and assets under **Releases** before publishing
+manually. The separate **Build draft release** workflow builds the legacy
+C# app.
 
 ## Java dependency plan
 
@@ -48,5 +61,3 @@ APK with Rust creates a new project and does not transfer existing edits.
 - Check upgrades from existing settings, saved tool paths and debug keys.
   Test localization, accessibility, small screens and right-to-left layouts.
   Review the [remaining parity limits](RUST_DESKTOP.md#parity-limits).
-- The existing draft-release workflow still builds the C# app. Validate the
-  Rust artifacts separately before changing what gets published.
