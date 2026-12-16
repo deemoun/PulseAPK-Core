@@ -34,6 +34,22 @@ def check_windows_runtime(executable):
         raise ValueError(f"{executable.name} requires the Visual C++ Redistributable: {external}")
 
 
+def check_linux_runtime(executable):
+    # Inspect version requirements, not the glibc installed on the CI host.
+    output = subprocess.check_output(
+        ["readelf", "--version-info", "--wide", executable],
+        text=True, errors="replace", env=dict(os.environ, LC_ALL="C")
+    )
+    versions = re.findall(r"Name: GLIBC_([0-9.]+)", output)
+    if not versions:
+        raise ValueError(f"No glibc requirements found in {executable.name}")
+    newest = max(tuple(map(int, v.split("."))) for v in versions)
+    required = ".".join(map(str, newest))
+    if newest > (2, 36):
+        raise ValueError(f"{executable.name} needs glibc {required}, exceeding the 2.36 baseline")
+    print(f"{executable.name} requires glibc {required}")
+
+
 def unpack(work):
     host = platform.system()
     suffix = {"Darwin": "macos-arm64.zip", "Windows": "windows-x64.zip",
@@ -86,6 +102,9 @@ def unpack(work):
     if host == "Windows":
         check_windows_runtime(executable)
         check_windows_runtime(helper)
+    elif host == "Linux":
+        for binary in (package, executable, helper):
+            check_linux_runtime(binary)
     return package, helper
 
 

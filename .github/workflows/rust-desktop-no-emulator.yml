@@ -55,7 +55,11 @@ jobs:
       - name: Install Windows import table inspector
         if: runner.os == 'Windows'
         run: rustup component add llvm-tools-preview --toolchain stable
+      - name: Build Linux AppImage on Debian 12 (glibc 2.36)
+        if: runner.os == 'Linux'
+        run: bash scripts/package-linux-ci.sh
       - name: Build desktop package
+        if: runner.os != 'Linux'
         run: python scripts/package-rust.py
       - name: Verify package, icons and bundled DEX helper
         id: package
