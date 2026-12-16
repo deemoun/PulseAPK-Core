@@ -82,6 +82,7 @@ impl App {
             Tool(Job::Devices) if self.settings.is_device_tools_enabled => {
                 Some(Msg::Start(Job::Devices))
             }
+            Tool(Job::Patch) if self.source.active => None,
             Tool(Job::Build) if !self.project.is_empty() => Some(Msg::Start(Job::Build)),
             Tool(job @ (Job::Decode | Job::Patch | Job::Sign)) if !self.apk.is_empty() => {
                 Some(Msg::Start(job))

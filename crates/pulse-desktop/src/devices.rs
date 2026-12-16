@@ -260,7 +260,16 @@ impl App {
             .spacing(9)
         ]
         .spacing(12);
-        if self.settings.frida_fixture_debug && self.settings.is_device_tools_enabled {
+        if self.can_log_source() {
+            body = body.push(
+                button(self.tr("DebugLog"))
+                    .on_press_maybe(selected.then_some(Msg::Source(source_debug::Event::Logs))),
+            );
+        }
+        if self.script_support == Some(true)
+            && self.settings.frida_fixture_debug
+            && self.settings.is_device_tools_enabled
+        {
             body = body.push(self.fixture_panel(selected));
             if self.debug.is_some() {
                 return body;

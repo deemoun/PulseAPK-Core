@@ -229,3 +229,4 @@ pub mod device;
 pub mod project;
 pub mod screenshot;
 pub mod signing;
+pub mod source_debug;

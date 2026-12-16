@@ -7,6 +7,7 @@ mod fixture;
 mod menubar;
 mod navigation;
 mod patch_ui;
+mod source_debug;
 use design::{BOLD, MEDIUM, icon};
 mod i18n;
 mod table;
@@ -112,6 +113,7 @@ enum Msg {
     FixtureEnabled(bool),
     Fixture(fixture::Event),
     Debugger(debugger::Event),
+    Source(source_debug::Event),
     PatchName(String),
     PatchCode(String),
     KeepCode(bool),
@@ -186,6 +188,7 @@ struct App {
     explorer: explorer::Explorer,
     tabs: Vec<(Page, navigation::TabState)>,
     project: String,
+    source: source_debug::Source,
     patch_name: String,
     script_check: u64,
     script_support: Option<bool>,
@@ -248,6 +251,7 @@ impl App {
             explorer: Default::default(),
             tabs: Vec::new(),
             project: String::new(),
+            source: Default::default(),
             patch_name: "patched.apk".into(),
             script_check: 0,
             script_support: None,
@@ -375,6 +379,7 @@ impl App {
                 self.closing = true;
                 return self.update(Msg::Cancel);
             }
+            Msg::Source(event) => return self.source_event(event),
             Msg::Debugger(event) => return self.debugger_event(event),
             Msg::Fixture(event) => return self.fixture_event(event),
             Msg::Device(event) => return self.device_event(event),
@@ -1383,12 +1388,14 @@ impl App {
         ]
         .spacing(12);
         if s.is_device_tools_enabled {
-            devices = devices.push(
-                checkbox(s.frida_fixture_debug)
-                    .style(design::checkbox)
-                    .label(self.tr("FixtureDebug"))
-                    .on_toggle_maybe(idle.then_some(Msg::FixtureEnabled)),
-            );
+            if self.script_support == Some(true) {
+                devices = devices.push(
+                    checkbox(s.frida_fixture_debug)
+                        .style(design::checkbox)
+                        .label(self.tr("FixtureDebug"))
+                        .on_toggle_maybe(idle.then_some(Msg::FixtureEnabled)),
+                );
+            }
             devices = devices.push(
                 row![
                     self.field("ADB", Field::Adb, &s.adb_path),
@@ -1482,6 +1489,9 @@ impl App {
         let mut body = column![heading]
             .spacing(18)
             .padding(iced::Padding::default().right(10));
+        if self.page == Tool(Job::Patch) {
+            body = body.push(self.patch_tabs());
+        }
         let s = &self.settings;
         match self.page {
             About => {
@@ -1522,6 +1532,7 @@ impl App {
             Reports => body = body.push(self.report_view()),
             Tool(Job::Check) => body = body.push(self.settings_view()),
             Tool(Job::Devices | Job::DeviceInfo) => body = body.push(self.devices_view()),
+            Tool(Job::Patch) if self.source.active => body = body.push(self.source_panel()),
             Tool(job) => {
                 if job == Job::Build {
                     body = body.push(self.project_input());

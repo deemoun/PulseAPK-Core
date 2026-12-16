@@ -76,24 +76,14 @@ impl App {
                 Msg::PreserveSecondary,
             ));
         }
-        let mut panel = column![
-            manifest,
-            choices.wrap(),
-            text("Frida Gadget").size(16).font(MEDIUM),
-            check("FixtureScripts", enabled, supported, Msg::FixtureScripts),
-            text(self.tr(if supported {
-                "FixtureGadget"
-            } else if self.apk.is_empty() {
-                "DropApk"
-            } else if self.script_support.is_none() {
-                "CheckingApk"
-            } else {
-                "ScriptUnavailable"
-            }))
-            .size(13)
-            .style(design::muted),
-        ]
-        .spacing(10);
+        let mut panel = column![manifest, choices.wrap()].spacing(10);
+        if !supported {
+            return panel;
+        }
+        panel = panel
+            .push(text("Frida Gadget").size(16).font(MEDIUM))
+            .push(check("FixtureScripts", enabled, true, Msg::FixtureScripts))
+            .push(text(self.tr("FixtureGadget")).size(13).style(design::muted));
         let mode = |label, selected, msg| {
             button(text(self.tr(label)).size(14))
                 .padding([8, 12])

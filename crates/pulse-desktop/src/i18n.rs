@@ -286,7 +286,19 @@ fn embedded_catalogs() {
             "PatchLabel",
             "KeepCode",
             "NoScript",
-            "CheckingApk",
+            "SourceDebug",
+            "DebugIntro",
+            "DebugRoot",
+            "DebugSetup",
+            "DebugTrust",
+            "BuildDebug",
+            "NoNativeLibs",
+            "DebugLog",
+            "DebugLaunch",
+            "DebugProject",
+            "DebugAsset",
+            "DebugOnly",
+            "PatchScriptProfile",
             "Unchanged",
             "KeepDex",
             "PrimaryDex",
@@ -297,7 +309,6 @@ fn embedded_catalogs() {
             "PatchVersionError",
             "FixtureScripts",
             "FixtureGadget",
-            "ScriptUnavailable",
             "HelloScript",
             "AttachScript",
             "ScriptHint",
@@ -378,13 +389,13 @@ fn embedded_catalogs() {
 
 pub fn error(index: usize, e: &str) -> String {
     let key = match e {
-        "ScriptDisabled" | "ScriptFixtureOnly" | "ScriptInvalid" | "StorePathError"
-        | "StoreOpenError" | "StoreAliasError" | "StoreKeyError" | "FixtureUnavailable"
-        | "PatchLiteral" | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid"
-        | "UpdateKeyMismatch" | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned"
-        | "NoDevice" | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed"
-        | "Timeout" | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo"
-        | "NewVideo" => {
+        "DebugLaunch" | "DebugProject" | "DebugAsset" | "DebugOnly" | "ScriptDisabled"
+        | "ScriptFixtureOnly" | "ScriptInvalid" | "StorePathError" | "StoreOpenError"
+        | "StoreAliasError" | "StoreKeyError" | "FixtureUnavailable" | "PatchLiteral"
+        | "PatchVersionError" | "UberKeyMissing" | "UberKeyInvalid" | "UpdateKeyMismatch"
+        | "ApktoolDisabled" | "SignerDisabled" | "AlreadySigned" | "NoDevice"
+        | "InvalidActivity" | "InvalidPackage" | "InvalidApk" | "DetectFailed" | "Timeout"
+        | "DeviceFailed" | "Cancelled" | "RecordingFailed" | "InvalidVideo" | "NewVideo" => {
             return lookup(LANGUAGES[index].0, e).unwrap_or(e).into();
         }
         "Choose an existing APK file." | "Select an APK file." => "InvalidApk",

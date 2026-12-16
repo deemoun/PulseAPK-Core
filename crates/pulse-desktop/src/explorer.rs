@@ -866,6 +866,46 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires a trusted Gradle project configured with pulseDebugAssets"]
+    async fn source_gui_debug_build() {
+        use crate::source_debug::Event as Source;
+        let mut app = App::new();
+        app.settings = Settings {
+            is_device_tools_enabled: true,
+            ..Settings::default()
+        };
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let root = PathBuf::from(std::env::var_os("PULSE_SOURCE_TEST").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("custom.js");
+        std::fs::write(&script, "console.log('Desktop QA');").unwrap();
+        for event in [
+            Source::Switch(true),
+            Source::Root(root),
+            Source::Setup(true),
+            Source::Script(Some(script)),
+        ] {
+            let _ = app.update(Msg::Source(event));
+        }
+        assert!(app.run_action().is_none());
+        let _ = app.view();
+        let task = app.update(Msg::Source(Source::Build));
+        finish(&mut app, task).await;
+        assert!(
+            app.source.output.is_some(),
+            "{} {}",
+            app.status,
+            app.console
+        );
+        let task = app.update(Msg::Source(Source::Use));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Tool(Job::Devices));
+        assert!(app.can_log_source());
+        app.device.package.clear();
+        assert!(!app.can_log_source());
+    }
+
+    #[tokio::test]
     #[ignore = "requires PULSE_PATCH_INPUTS and PULSE_PATCH_TEST_OUT"]
     async fn native_patch_profiles() {
         let mut app = App::new();

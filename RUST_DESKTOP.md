@@ -240,15 +240,38 @@ Markor 165, Fossify Calculator 11 and Simple Keyboard 151 passed SDK signature
 and alignment checks and reached the foreground after fresh installs.
 All four DEX payloads were byte-identical to the input files.
 
+### Debug builds from Android source
+
+Select **Patch APK → Frida · Debug from source**. This mode is independent
+of the shared APK picker. It builds a trusted Android source project using
+its Gradle wrapper and the configured JDK. It does not modify compiled APKs.
+
+1. Use an Android project with an `app` module, a standard Gradle wrapper
+   and a single `:app:assembleDebug` output. The app must provide a debug-only
+   Frida runtime that reads the asset `pulse-debug/script.js` via Android's
+   AssetManager. PulseAPK packages the script and does not supply the runtime.
+2. **Show setup** displays the [Kotlin DSL snippet](crates/pulse-platform/src/source_debug/assets.gradle.kts)
+   for the app module's `android` block. The property adds an assets directory
+   to the debug source set and redirects that invocation's build directory.
+   The desktop leaves Android source files untouched.
+3. Choose the project root, then **Hello world sample** or a trusted UTF-8
+   JavaScript file up to 256 KiB. The sample logs a greeting and the process
+   architecture when the app's runtime executes it. Scripts are packaged in
+   plaintext. Never include credentials.
+4. **Build debug APK** runs project code. Only build projects you trust.
+   PulseAPK checks the debug flag and the exact script bytes. It reports
+   the package ID and architectures found in the APK's native libraries.
+   This check cannot confirm that the runtime executed the script.
+5. The verified APK is saved under `app/build/outputs/pulse-debug/` with a
+   unique name. Gradle supplies its debug signature. Enable **Device Tools**
+   to select the build for installation and launch. Use **Live app log** to
+   follow its current process on the selected device, and cancel to stop.
+   Restart the log after relaunching the app.
+
 ### Frida scripts in the Pulse test app
 
-The original C# Patch screen uses profiles and a scripts folder. The Rust
-**Patch APK** screen offers **No script**,
-**Hello world sample** and **Attach script…**. The script modes use the Frida
-runtime already included in the original ARM64 PulseDebugFixture. They check
-its exact input digest before decoding. Patch APK checks the selection in the
-background. Script controls stay visible and are disabled for other APKs.
-No platform selection is required.
+The older test controls appear only when the original ARM64 PulseDebugFixture
+has been verified on the APK tab. They are independent of source builds.
 
 1. Open the original `PulseDebugFixture-arm64.apk` and go to **Patch APK**.
    The fixture already includes Frida Gadget. Patching reuses it without

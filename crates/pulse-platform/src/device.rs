@@ -235,9 +235,91 @@ pub async fn detect(apk: &Path) -> Result<String, String> {
     .map_err(|_| "DetectFailed".to_owned())?
 }
 
+/// Follow the selected debug build's main process, never the entire device log.
+pub async fn debug_log(
+    settings: Settings,
+    serial: String,
+    package: String,
+    log: mpsc::Sender<String>,
+    mut cancel: oneshot::Receiver<()>,
+) -> Result<(), String> {
+    if !valid_package(&package) {
+        return Err("InvalidPackage".into());
+    }
+    let command = |args: &[&str]| -> Result<CommandSpec, String> {
+        let mut spec = base(&settings, &serial)?;
+        spec.args.extend(args.iter().map(Into::into));
+        Ok(spec)
+    };
+    let (tx, mut rx) = mpsc::channel(4);
+    let pidof = command(&["shell", "pidof", "-s", &package])?;
+    if let Err(e) = tokio::time::timeout(
+        Duration::from_secs(10),
+        crate::execute(&pidof, &tx, &mut cancel),
+    )
+    .await
+    .map_err(|_| "Timeout")?
+    {
+        return Err(if e == "Cancelled" {
+            e
+        } else {
+            "DebugLaunch".into()
+        });
+    }
+    drop(tx);
+    let mut value = String::new();
+    while let Some(chunk) = rx.recv().await {
+        value.push_str(&chunk);
+    }
+    let pid = value
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or("DebugLaunch")?;
+    let _ = log.try_send(format!("{serial} · {package} · PID {pid}\n"));
+    let spec = command(&["logcat", "-T", "1", "-v", "brief", &format!("--pid={pid}")])?;
+    crate::execute(&spec, &log, &mut cancel).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "requires a disposable emulator and the org.pulse.contract debug activity"]
+    async fn live_debug_log() {
+        let serial = std::env::var("PULSE_LOG_TEST_SERIAL").unwrap();
+        assert!(serial.starts_with("emulator-"));
+        let settings = Settings {
+            adb_path: std::env::var("PULSE_LOG_TEST_ADB").unwrap(),
+            is_device_tools_enabled: true,
+            ..Settings::default()
+        };
+        let (tx, mut rx) = mpsc::channel(128);
+        let (stop, cancel) = oneshot::channel();
+        let job = tokio::spawn(debug_log(
+            settings,
+            serial,
+            "org.pulse.contract".into(),
+            tx,
+            cancel,
+        ));
+        let found = tokio::time::timeout(Duration::from_secs(20), async {
+            let mut text = String::new();
+            while let Some(line) = rx.recv().await {
+                text.push_str(&line);
+                if text.contains("Desktop log check") {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        let _ = stop.send(());
+        assert_eq!(job.await.unwrap().unwrap_err(), "Cancelled");
+        assert!(found.unwrap());
+    }
+
     fn request(action: Action) -> Request {
         Request {
             serial: "emulator-5554".into(),
