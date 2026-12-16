@@ -13,8 +13,8 @@ mod source_debug;
 use design::{BOLD, MEDIUM, icon};
 use settings_ui::Signing;
 mod i18n;
+mod startup_dialog;
 mod table;
-mod update_dialog;
 use iced::widget::{Column, pick_list};
 use pulse_workflows::{patch::Mode as PatchMode, reports::Report};
 use std::sync::Arc;
@@ -99,7 +99,7 @@ enum Field {
 #[derive(Clone, Debug)]
 enum Msg {
     ReleaseChecked(Option<pulse_platform::updates::Update>),
-    ReleaseAnswer(bool),
+    PromptAnswer(bool),
     Blocked,
 
     Menu(Option<usize>),
@@ -190,7 +190,7 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 struct App {
-    release: Option<pulse_platform::updates::Update>,
+    prompt: Option<startup_dialog::Prompt>,
     session: Option<PathBuf>,
     last_session: Vec<u8>,
     settings: Settings,
@@ -247,7 +247,7 @@ impl App {
             settings,
             status,
             session: None,
-            release: None,
+            prompt: None,
             last_session: vec![],
             page: Tool(Job::Decode),
             closing: false,
@@ -293,7 +293,7 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.show_release() {
+        let events = if self.show_prompt() {
             Subscription::none()
         } else if self.running.is_some() {
             iced::time::every(Duration::from_millis(80)).map(|_| Msg::Tick)
@@ -388,11 +388,11 @@ impl App {
         match msg {
             Msg::Blocked => return Task::none(),
             Msg::ReleaseChecked(update) => {
-                self.release = update;
+                self.choose_prompt(update);
                 return Task::none();
             }
-            Msg::ReleaseAnswer(yes) => {
-                if let Some(site) = self.answer_release(yes) {
+            Msg::PromptAnswer(yes) => {
+                if let Some(site) = self.answer_prompt(yes) {
                     return self.update(Msg::Website(site));
                 }
                 return Task::none();
@@ -1783,7 +1783,7 @@ impl App {
         } else {
             row![sidebar, main]
         };
-        self.with_release_dialog(self.with_menubar(body.height(Fill).into()))
+        self.with_startup_dialog(self.with_menubar(body.height(Fill).into()))
     }
 }
 

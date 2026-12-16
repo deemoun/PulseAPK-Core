@@ -423,6 +423,14 @@ the skipped version in your local profile. The prompt returns only for a newer
 version. If GitHub is unavailable, PulseAPK starts normally and checks again
 next time.
 
+## Supporting PulseAPK
+
+When there is no update to show, PulseAPK may ask once at startup whether
+you would like to support development. **Yes** opens the [donation page](https://yarygintech.com/support-work/)
+in your browser. **No** dismisses the invitation. Either choice is remembered
+in your local profile across app updates. You can always use **Support Work**
+in the sidebar or Help menu. Donations are optional.
+
 ## First run
 
 1. In-app APK operations need no downloads. To use an external tool,
