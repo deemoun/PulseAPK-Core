@@ -22,7 +22,11 @@ pub enum Mode {
     File(PathBuf),
 }
 
-pub(super) fn snapshot(input: &Path, temp: &Path) -> Result<PathBuf, String> {
+fn verified_bytes(input: &Path) -> Result<Vec<u8>, String> {
+    // Skip hashing unrelated APKs. The digest remains authoritative.
+    if !fs::metadata(input).is_ok_and(|m| m.is_file() && m.len() == 10_109_786) {
+        return Err("ScriptFixtureOnly".into());
+    }
     let mut bytes = Vec::new();
     fs::File::open(input)
         .and_then(|f| f.take(16 * 1024 * 1024).read_to_end(&mut bytes))
@@ -30,6 +34,15 @@ pub(super) fn snapshot(input: &Path, temp: &Path) -> Result<PathBuf, String> {
     if format!("{:x}", Sha256::digest(&bytes)) != FIXTURE {
         return Err("ScriptFixtureOnly".into());
     }
+    Ok(bytes)
+}
+
+pub fn supports_scripts(input: &Path) -> bool {
+    verified_bytes(input).is_ok()
+}
+
+pub(super) fn snapshot(input: &Path, temp: &Path) -> Result<PathBuf, String> {
+    let bytes = verified_bytes(input)?;
     let path = temp.join("PulseDebugFixture.apk");
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path)

@@ -840,6 +840,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn patch_rechecks_selection_and_ignores_old_results() {
+        let mut app = App::new();
+        app.settings.fixture_scripts = true;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("PulseDebugFixture-arm64.apk");
+        std::fs::write(&fake, b"unrelated").unwrap();
+        let other = std::env::var_os("PULSE_OTHER_APK")
+            .map(PathBuf::from)
+            .unwrap_or(fake);
+        assert!(other.is_file());
+        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let previous = app.script_check;
+        let _ = app.update(Msg::ScriptSupport(previous, true));
+        let _ = app.update(Msg::PatchMode(PatchMode::Hello));
+        assert_eq!(app.patch_mode, PatchMode::Hello);
+        let task = app.update(Msg::Dropped(other));
+        assert_eq!(app.patch_mode, PatchMode::Version);
+        finish(&mut app, task).await;
+        let _ = app.update(Msg::ScriptSupport(previous, true));
+        let _ = app.update(Msg::PatchMode(PatchMode::Hello));
+        assert_eq!(app.script_support, Some(false));
+        assert_eq!(app.patch_mode, PatchMode::Version);
+        let _ = app.view();
+    }
+
+    #[tokio::test]
     #[ignore = "requires the original PulseDebugFixture, release helper and empty output folder"]
     async fn fixture_script_patch() {
         let mut app = App::new();
@@ -847,7 +873,9 @@ mod tests {
         let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
         let out = PathBuf::from(std::env::var_os("PULSE_PATCH_OUT").unwrap());
         let _ = app.update(Msg::Dropped(apk));
-        let _ = app.update(Msg::Page(Tool(Job::Patch)));
+        let task = app.update(Msg::Page(Tool(Job::Patch)));
+        finish(&mut app, task).await;
+        assert_eq!(app.script_support, Some(true));
         let _ = app.update(Msg::PatchMode(PatchMode::Hello));
         assert_eq!(app.patch_mode, PatchMode::Version);
         let _ = app.update(Msg::FixtureScripts(true));

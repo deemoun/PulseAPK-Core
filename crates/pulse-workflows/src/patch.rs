@@ -1,7 +1,7 @@
 // Version-only patching is the default. Fixture scripts are explicitly opt-in.
 mod fixture;
 use crate::build::{self, BuildResult};
-pub use fixture::{Mode, SAMPLE};
+pub use fixture::{Mode, SAMPLE, supports_scripts};
 use pulse_core::Settings;
 use std::{fs, path::PathBuf};
 use tokio::sync::{mpsc, oneshot};

@@ -155,10 +155,29 @@ impl App {
             },
         ));
         self.page = page;
+        if page == Tool(Job::Patch) && self.script_support.is_none() {
+            return self.check_script_support();
+        }
         if page == Explore {
             return self.explore();
         }
         Task::none()
+    }
+
+    fn check_script_support(&mut self) -> Task<Msg> {
+        if self.apk.is_empty() {
+            return Task::none();
+        }
+        let path = PathBuf::from(&self.apk);
+        let id = self.script_check;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || pulse_workflows::patch::supports_scripts(&path))
+                    .await
+                    .unwrap_or(false)
+            },
+            move |supported| Msg::ScriptSupport(id, supported),
+        )
     }
 
     pub(super) fn select_apk(&mut self, value: String) -> Task<Msg> {
@@ -167,11 +186,16 @@ impl App {
                 return Task::none();
             }
             self.apk = value;
-            self.patch_mode = PatchMode::Version;
             self.device.package.clear();
             self.device.activity.clear();
             self.device.pending = None;
             self.explorer.reset();
+        }
+        self.patch_mode = PatchMode::Version;
+        self.script_check += 1;
+        self.script_support = None;
+        if self.page == Tool(Job::Patch) {
+            return self.check_script_support();
         }
         if self.page == Explore {
             return self.explore();

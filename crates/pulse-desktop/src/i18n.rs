@@ -287,6 +287,7 @@ fn embedded_catalogs() {
             "PatchVersionError",
             "FixtureScripts",
             "FixtureGadget",
+            "ScriptUnavailable",
             "VersionOnly",
             "HelloScript",
             "AttachScript",

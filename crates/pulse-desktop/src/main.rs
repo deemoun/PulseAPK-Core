@@ -75,6 +75,7 @@ enum Msg {
     Debugger(debugger::Event),
     PatchName(String),
     FixtureScripts(bool),
+    ScriptSupport(u64, bool),
     PatchMode(PatchMode),
     PickScript,
     CopySample,
@@ -140,6 +141,8 @@ struct App {
     tabs: Vec<(Page, navigation::TabState)>,
     project: String,
     patch_name: String,
+    script_check: u64,
+    script_support: Option<bool>,
     patch_mode: PatchMode,
     name: String,
     reveal: Option<PathBuf>,
@@ -200,6 +203,8 @@ impl App {
             tabs: Vec::new(),
             project: String::new(),
             patch_name: "patched.apk".into(),
+            script_check: 0,
+            script_support: None,
             patch_mode: PatchMode::Version,
             name: "rebuilt.apk".into(),
             reveal: None,
@@ -292,6 +297,7 @@ impl App {
         if !matches!(
             &msg,
             Msg::Tick
+                | Msg::ScriptSupport(..)
                 | Msg::Checkpoint
                 | Msg::Explorer(
                     explorer::Event::Scroll(..)
@@ -531,14 +537,27 @@ impl App {
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::FixtureEnabled(on) => self.settings.frida_fixture_debug = on,
             Msg::FridaDiagnostics(value) => self.settings.frida_diagnostics = value,
+            Msg::ScriptSupport(id, supported) => {
+                if id == self.script_check {
+                    self.script_support = Some(supported);
+                    if !supported {
+                        self.patch_mode = PatchMode::Version;
+                    }
+                }
+            }
             Msg::FixtureScripts(on) => {
+                if on && self.script_support != Some(true) {
+                    return Task::none();
+                }
                 self.settings.fixture_scripts = on;
                 if !on {
                     self.patch_mode = PatchMode::Version
                 }
             }
             Msg::PatchMode(mode) => {
-                if self.settings.fixture_scripts || mode == PatchMode::Version {
+                if (self.script_support == Some(true) && self.settings.fixture_scripts)
+                    || mode == PatchMode::Version
+                {
                     self.patch_mode = mode
                 }
             }
@@ -546,7 +565,7 @@ impl App {
                 return iced::clipboard::write(pulse_workflows::patch::SAMPLE.to_owned());
             }
             Msg::PickScript => {
-                if self.settings.fixture_scripts {
+                if self.script_support == Some(true) && self.settings.fixture_scripts {
                     return Task::perform(
                         async {
                             rfd::AsyncFileDialog::new()
@@ -1107,6 +1126,14 @@ impl App {
 
     fn patch_controls(&self) -> Column<'_, Msg> {
         let idle = self.running.is_none();
+        if self.script_support != Some(true) {
+            let panel = column![text(self.tr("PatchVersionHint")).size(14)].spacing(6);
+            return if self.script_support == Some(false) && !self.apk.is_empty() {
+                panel.push(text(self.tr("ScriptUnavailable")).size(13))
+            } else {
+                panel
+            };
+        }
         let mut panel = column![
             checkbox(self.settings.fixture_scripts)
                 .style(design::checkbox)

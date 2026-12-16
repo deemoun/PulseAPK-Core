@@ -235,7 +235,9 @@ The original C# Patch screen uses profiles and a scripts folder. The Rust
 **Patch APK** screen offers **Version only**,
 **Hello world sample** and **Attach script…**. The script modes use the Frida
 runtime already included in the original ARM64 PulseDebugFixture. They check
-its exact input digest before decoding. Other APKs support version-only mode.
+its exact input digest before decoding. Patch APK checks the selection in the
+background and shows script controls only for the original fixture. Other
+APKs support version-only mode. No platform selection is required.
 
 1. Open the original `PulseDebugFixture-arm64.apk` and go to **Patch APK**.
    The fixture already includes Frida Gadget. Patching reuses it without
