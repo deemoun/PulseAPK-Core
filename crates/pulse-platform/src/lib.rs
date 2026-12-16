@@ -79,6 +79,45 @@ async fn stop(child: &mut tokio::process::Child) {
     let _ = child.kill().await;
 }
 
+// The Windows Java launcher can replace non-ANSI command-line characters
+// with '?'. Use an existing short alias only for absolute JAR tool paths.
+// A new output doesn't have an alias yet, so resolve its parent instead.
+#[cfg(windows)]
+fn java_path_arg(arg: &std::ffi::OsStr) -> std::ffi::OsString {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    fn alias(path: &Path) -> Option<PathBuf> {
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut buf = vec![0u16; wide.len().max(260)];
+        // SAFETY: wide is NUL-terminated and buf holds the supplied number
+        // of UTF-16 units. A larger required size means no usable result.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
+            as usize;
+        (n > 0 && n < buf.len()).then(|| PathBuf::from(OsString::from_wide(&buf[..n])))
+    }
+
+    let path = Path::new(arg);
+    if !path.is_absolute()
+        || arg.as_encoded_bytes().is_ascii()
+        || arg.as_encoded_bytes().contains(&0)
+    {
+        return arg.to_owned();
+    }
+    let shortened = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if name.as_encoded_bytes().is_ascii() => {
+            alias(parent).map(|dir| dir.join(name))
+        }
+        _ => alias(path),
+    };
+    shortened
+        .filter(|p| p.as_os_str().as_encoded_bytes().is_ascii())
+        .map(PathBuf::into_os_string)
+        .unwrap_or_else(|| arg.to_owned())
+}
+
 pub async fn execute(
     spec: &CommandSpec,
     log: &mpsc::Sender<String>,
@@ -90,8 +129,15 @@ pub async fn execute(
     let mut command = Command::new(&spec.program);
     #[cfg(unix)]
     command.process_group(0);
+    #[cfg(windows)]
+    if spec.args.first().is_some_and(|a| a == "-jar") {
+        command.args(spec.args.iter().map(|arg| java_path_arg(arg)));
+    } else {
+        command.args(&spec.args);
+    }
+    #[cfg(not(windows))]
+    command.args(&spec.args);
     command
-        .args(&spec.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
