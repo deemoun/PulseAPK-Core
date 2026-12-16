@@ -104,7 +104,7 @@ pub const SETTINGS: &str = "M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0
 pub const INFO: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.5";
 pub const TERMINAL: &str = "M4 6l6 6-6 6 M12 18h8";
 
-pub fn icon(d: &'static str) -> svg::Svg<'static> {
+pub fn icon<'a>(d: &'static str) -> svg::Svg<'a> {
     let bytes = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{d}" stroke="black" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"/></svg>"#
     );
@@ -221,3 +221,52 @@ pub fn tool(
     .into()
 }
 pub const DUP: &str = "M8 8h13v13H8zM16 5V3H3v13h2";
+
+pub fn code_tab(
+    t: &Theme,
+    active: bool,
+    hover: bool,
+    dragging: bool,
+    target: bool,
+) -> container::Style {
+    let accent = t.palette().primary;
+    let mut style = container::Style::default()
+        .background(if active {
+            surface(t, Color::WHITE, color!(0x1c2535))
+        } else if hover || target {
+            surface(t, color!(0xe9f0fa), color!(0x151d2b))
+        } else {
+            surface(t, color!(0xf2f5fa), color!(0x0b101a))
+        })
+        .border(
+            Border::default()
+                .rounded(7)
+                .width(if target { 2. } else { 1. })
+                .color(if target {
+                    accent
+                } else if active {
+                    accent.scale_alpha(0.48)
+                } else {
+                    t.palette().text.scale_alpha(0.12)
+                }),
+        )
+        .color(t.palette().text.scale_alpha(if dragging {
+            0.52
+        } else if hover || active {
+            1.
+        } else {
+            0.76
+        }));
+    if active {
+        style = style.shadow(iced::Shadow {
+            color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                0.38
+            } else {
+                0.13
+            }),
+            offset: iced::Vector::new(0., 2.),
+            blur_radius: 4.,
+        });
+    }
+    style
+}

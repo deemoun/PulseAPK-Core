@@ -292,7 +292,7 @@ impl App {
             )
             .push(row![action(Action::Packages), action(Action::ThirdParty)].spacing(9))
             .push(
-                text_input("com.example.app", &dev.package)
+                self.clearable("com.example.app", &dev.package)
                     .padding(8)
                     .on_input_maybe(idle.then_some(|v| Msg::Device(Event::Package(v)))),
             );
@@ -320,7 +320,7 @@ impl App {
         )
         .push(
             row![
-                text_input(".MainActivity", &dev.activity)
+                self.clearable(".MainActivity", &dev.activity)
                     .padding(8)
                     .on_input_maybe(idle.then_some(|v| Msg::Device(Event::Activity(v)))),
                 action(Action::Activity)

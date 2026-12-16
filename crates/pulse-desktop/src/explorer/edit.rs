@@ -44,6 +44,7 @@ impl Explorer {
         self.rebuild_members();
         self.rebuild_split();
         self.edits = Arc::new(edits);
+        self.end_typing();
         self.dirty = false;
         self.search();
         Ok(())

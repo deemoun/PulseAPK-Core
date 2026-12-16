@@ -323,11 +323,7 @@ impl App {
             Event::Extra(a) => return self.extra_event(a),
             Event::Browse(a) => return self.browse(a),
             Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
-            Event::Edit(action) if let Some(content) = &mut e.editor => {
-                e.work.reset_match();
-                e.dirty |= action.is_edit();
-                content.perform(action);
-            }
+            Event::Edit(action) => e.editor_action(action),
             Event::SwitchView if e.source.is_some() => {
                 e.browser.split = false;
                 e.browser.other = None;
@@ -353,6 +349,7 @@ impl App {
                 if !e.confirm {
                     e.confirm = true
                 } else if self.store_edit(true) {
+                    self.explorer.forget_history();
                     self.explorer.editor = None;
                     self.explorer.confirm = false;
                 }
@@ -752,7 +749,7 @@ impl App {
                     .on_press(action(Event::Reload))
             ]
             .align_y(iced::Center),
-            text_input(self.tr("ClassFilter"), &e.filter)
+            self.clearable(self.tr("ClassFilter"), &e.filter)
                 .id("classes-filter")
                 .style(design::input)
                 .padding(8)
@@ -845,6 +842,7 @@ impl App {
                 e.zoom_area(
                     text_editor(content)
                         .id("smali-editor")
+                        .key_binding(work::binding)
                         .height(Fill)
                         .font(design::CODE)
                         .highlight_with::<syntax::Editor>(
@@ -862,7 +860,7 @@ impl App {
             let hit = e.matches.get(e.hit);
             right = right.push(
                 row![
-                    text_input(self.tr("FindCode"), &e.find)
+                    self.clearable(self.tr("FindCode"), &e.find)
                         .id("source-filter")
                         .padding(8)
                         .style(design::input)

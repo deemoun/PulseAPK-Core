@@ -122,7 +122,7 @@ impl App {
                                     Control::Resume
                                 }
                             ))),
-                            text_input("123", &live.target)
+                            self.clearable("123", &live.target)
                                 .width(105)
                                 .padding(7)
                                 .style(design::input)

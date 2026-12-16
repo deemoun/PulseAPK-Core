@@ -21,7 +21,7 @@ impl App {
                      msg: fn(String) -> Msg| {
             column![
                 text(title).size(13).font(MEDIUM),
-                text_input(hint, value)
+                self.clearable(hint, value)
                     .style(design::input)
                     .padding(8)
                     .on_input_maybe((idle && available).then_some(msg))

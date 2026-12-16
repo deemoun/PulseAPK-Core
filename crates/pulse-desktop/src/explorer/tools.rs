@@ -458,7 +458,7 @@ impl App {
             );
         } else {
             let mut search = row![
-                text_input(self.tr("CodeGlobal"), &t.query)
+                self.clearable(self.tr("CodeGlobal"), &t.query)
                     .style(design::input)
                     .on_input(|q| msg(Action::Query(q)))
                     .on_submit(msg(Action::Search))
@@ -493,7 +493,7 @@ impl App {
             let ready = !t.symbol.trim().is_empty();
             bar = bar.push(
                 row![
-                    text_input(self.tr("CodeSymbol"), &t.symbol)
+                    self.clearable(self.tr("CodeSymbol"), &t.symbol)
                         .style(design::input)
                         .on_input(|q| msg(Action::Symbol(q)))
                         .on_submit(msg(Action::Lookup(false))),
@@ -721,6 +721,10 @@ mod tests {
         let _ = app.work_event(W::Query("call()V".into()));
         let _ = app.work_event(W::With("newCall()V".into()));
         let _ = app.work_event(W::Apply(true));
+        assert!(app.work_prompt());
+        assert!(!app.explorer.dirty);
+        let _ = app.view();
+        let _ = app.work_event(W::Resolve(true));
         assert!(app.explorer.dirty);
         let task = app.explorer_event(Event::Select(1 - first));
         finish(&mut app, task).await;
@@ -730,12 +734,16 @@ mod tests {
         assert!(app.explorer.fullscreen());
         let _ = app.view();
         let _ = app.work_event(W::Escape);
+        let _ = app.work_event(W::Press(first));
+        let _ = app.work_event(W::Drop(1 - first));
+        assert_eq!(app.explorer.work.tabs[1].id, first);
         app.rail = true;
         app.checkpoint().unwrap();
         let mut restored = App::new();
         let task = restored.restore(session);
         finish(&mut restored, task).await;
         assert!(restored.rail);
+        assert_eq!(restored.explorer.work.tabs[1].id, first);
         assert_eq!(restored.explorer.work.tabs.len(), 2);
         let task = restored.work_event(W::Next(true));
         finish(&mut restored, task).await;
@@ -749,10 +757,16 @@ mod tests {
                 .text()
                 .contains("newCall()V")
         );
-        let task = restored.work_event(W::CloseCurrent);
+        let _ = restored.work_event(W::Query("newCall()V".into()));
+        let _ = restored.work_event(W::With("savedCall()V".into()));
+        let _ = restored.work_event(W::Apply(false));
+        let _ = restored.work_event(W::CloseCurrent);
+        assert!(restored.work_prompt());
+        let task = restored.work_event(W::Resolve(true));
         finish(&mut restored, task).await;
         assert_eq!(restored.explorer.selected, Some(1 - first));
         assert_eq!(restored.explorer.work.tabs.len(), 1);
+        assert!(restored.explorer.edits[&first].contains("savedCall()V"));
     }
     #[tokio::test]
     async fn library_jump_method_export_and_panels() {

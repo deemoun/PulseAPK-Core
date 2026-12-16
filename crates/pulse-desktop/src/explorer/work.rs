@@ -1,4 +1,8 @@
+mod dialog;
+mod history;
 use super::*;
+use dialog::Dialog;
+pub(super) use history::binding;
 use iced::widget::{column, tooltip};
 use serde::{Deserialize, Serialize};
 use text_editor::{Cursor, Position as Pos};
@@ -15,6 +19,11 @@ pub(super) struct Tab {
 #[derive(Default)]
 pub(super) struct Workspace {
     pub tabs: Vec<Tab>,
+    history: history::History,
+    dialog: Option<Dialog>,
+    save_error: Option<String>,
+    drag: Option<usize>,
+    target: Option<usize>,
     pub full: bool,
     go: Option<String>,
     replace: bool,
@@ -26,6 +35,14 @@ pub(super) struct Workspace {
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
     Close(usize),
+    Travel(bool),
+    Resolve(bool),
+    Press(usize),
+    Hover(usize),
+    Leave(usize),
+    Drop(usize),
+    CancelDrag,
+    CommitAll,
     CloseCurrent,
     Next(bool),
     Full,
@@ -84,6 +101,9 @@ impl Workspace {
     }
 }
 impl Explorer {
+    pub(crate) fn dragging_tab(&self) -> bool {
+        self.work.drag.is_some()
+    }
     pub(crate) fn has_code(&self) -> bool {
         self.index.as_ref().is_some_and(|i| !i.classes.is_empty())
     }
@@ -119,6 +139,7 @@ impl Explorer {
         operation::snap_to("open-classes", operation::RelativeOffset { x, y: 0. })
     }
     pub(super) fn open_tab(&mut self, id: usize) {
+        self.work.history.pause();
         self.remember_tab();
         self.work.last = None;
         self.work.count = None;
@@ -153,6 +174,14 @@ impl Explorer {
         }
         Some(self.jump())
     }
+    pub(super) fn end_typing(&mut self) {
+        self.work.history.pause()
+    }
+    pub(super) fn forget_history(&mut self) {
+        if let Some(id) = self.selected {
+            self.work.history.forget(id)
+        }
+    }
     fn replace_action(&mut self, action: Action) {
         let Some(editor) = &mut self.editor else {
             return;
@@ -167,8 +196,14 @@ impl Explorer {
             w.last = None;
             return;
         }
-        if matches!(action, Action::Apply(_)) {
-            let count = if matches!(action, Action::Apply(true)) {
+        if matches!(action, Action::Apply(true)) {
+            if w.query != w.with {
+                w.preview(&s, w.count.unwrap_or_default());
+            }
+            return;
+        }
+        if matches!(action, Action::Apply(false) | Action::CommitAll) {
+            let count = if matches!(action, Action::CommitAll) {
                 w.count.unwrap_or_default()
             } else {
                 1
@@ -181,9 +216,12 @@ impl Explorer {
                 return;
             }
         }
-        if matches!(action, Action::Apply(true)) {
+        if matches!(action, Action::CommitAll) {
             let result = s.replace(&w.query, &w.with);
             if result != s {
+                w.history
+                    .record(self.selected.unwrap_or_default(), editor, false);
+                w.count = Some(result.matches(&w.query).count());
                 editor.perform(text_editor::Action::SelectAll);
                 editor.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
                     Arc::new(result),
@@ -201,11 +239,16 @@ impl Explorer {
             next_match(&s, &w.query, w.last, matches!(action, Action::Find(true)))
         };
         if let Some((a, b)) = found {
+            w.history.pause();
+            if matches!(action, Action::Apply(false)) && w.query != w.with {
+                w.history
+                    .record(self.selected.unwrap_or_default(), editor, false);
+            }
             editor.move_to(Cursor {
                 position: pos(&s, b),
                 selection: Some(pos(&s, a)),
             });
-            if matches!(action, Action::Apply(false)) {
+            if matches!(action, Action::Apply(false)) && w.query != w.with {
                 editor.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
                     Arc::new(w.with.clone()),
                 )));
@@ -236,7 +279,59 @@ impl App {
     pub(super) fn work_event(&mut self, a: Action) -> Task<Msg> {
         use Action::*;
         let e = &mut self.explorer;
+        if e.work.dialog.is_some() {
+            if !matches!(a, Escape | Resolve(_)) {
+                return Task::none();
+            }
+            let dialog = e.work.dialog.take();
+            e.work.save_error = None;
+            match (dialog, a) {
+                (Some(Dialog::Close(id)), Resolve(save)) if e.selected == Some(id) => {
+                    if save && !self.save_editor() {
+                        self.explorer.work.dialog = Some(Dialog::Close(id));
+                        self.explorer.work.save_error = Some(self.status.clone());
+                        return Task::none();
+                    }
+                    self.explorer.dirty = false;
+                    return self.work_event(Close(id));
+                }
+                (Some(Dialog::Replace { .. }), Resolve(true)) => e.replace_action(CommitAll),
+                _ => (),
+            }
+            return Task::none();
+        }
         match a {
+            Travel(redo) => {
+                e.travel(redo);
+                return operation::focus("smali-editor");
+            }
+            Press(id) => {
+                e.work.drag = Some(id);
+                e.work.target = Some(id)
+            }
+            Hover(id) => e.work.target = Some(id),
+            Leave(id) if e.work.target == Some(id) => e.work.target = None,
+            CancelDrag | Escape if e.work.drag.is_some() => {
+                e.work.drag = None;
+                e.work.target = None
+            }
+            Drop(id) => {
+                e.work.target = None;
+                if let Some(from) = e.work.drag.take() {
+                    if from == id {
+                        if e.selected != Some(id) {
+                            return self.explorer_event(Event::Select(id));
+                        }
+                    } else if let (Some(i), Some(j)) = (
+                        e.work.tabs.iter().position(|t| t.id == from),
+                        e.work.tabs.iter().position(|t| t.id == id),
+                    ) {
+                        let tab = e.work.tabs.remove(i);
+                        e.work.tabs.insert(j, tab);
+                        return e.tab_scroll(from);
+                    }
+                }
+            }
             Escape if e.work.go.is_some() || e.work.replace => {
                 e.work.go = None;
                 e.work.replace = false
@@ -261,6 +356,12 @@ impl App {
                 let Some(n) = e.work.tabs.iter().position(|t| t.id == id) else {
                     return Task::none();
                 };
+                if e.selected == Some(id) && e.dirty {
+                    e.work.dialog = Some(Dialog::Close(id));
+                    e.browser.ctrl = false;
+                    return Task::none();
+                }
+                e.work.history.forget(id);
                 if e.selected != Some(id) {
                     e.work.tabs.remove(n);
                     return Task::none();
@@ -355,7 +456,12 @@ impl App {
                 e.work.count = None
             }
             With(s) => e.work.with = s,
-            Find(_) | Apply(_) => e.replace_action(a),
+            Find(_) | Apply(_) => {
+                e.replace_action(a);
+                if e.work.dialog.is_some() {
+                    e.browser.ctrl = false;
+                }
+            }
             _ => (),
         }
         Task::none()
@@ -381,22 +487,31 @@ impl App {
                 },
                 short(name, 17)
             );
-            let b = button(
+            let id = t.id;
+            let dragging = e.work.drag == Some(id);
+            let hover = e.work.target == Some(id);
+            let target = hover && e.work.drag.is_some() && !dragging;
+            let label = container(
                 text(label)
+                    .font(if active { design::MEDIUM } else { design::UI })
                     .size(13)
                     .wrapping(iced::widget::text::Wrapping::None),
             )
             .width(137)
-            .padding([6, 8])
-            .on_press(Msg::Explorer(Event::Select(t.id)));
-            tabs = tabs.push(
+            .center_y(30)
+            .padding([0, 9])
+            .clip(true);
+            let label = iced::widget::mouse_area(label)
+                .on_press(msg(Action::Press(id)))
+                .interaction(if e.work.drag.is_some() {
+                    iced::mouse::Interaction::Grabbing
+                } else {
+                    iced::mouse::Interaction::Pointer
+                });
+            let tab = container(
                 iced::widget::row![
                     tooltip(
-                        if active {
-                            b
-                        } else {
-                            b.style(design::secondary)
-                        },
+                        label,
                         container(text(&class.name).size(13))
                             .padding(6)
                             .style(design::panel),
@@ -405,19 +520,45 @@ impl App {
                     design::tool(
                         design::CLOSE,
                         self.tr("CloseTab"),
-                        Some(msg(Action::Close(t.id)))
+                        Some(msg(Action::Close(id)))
                     )
                 ]
                 .align_y(iced::Center),
             )
+            .style(move |theme| design::code_tab(theme, active, hover, dragging, target));
+            tabs = tabs.push(
+                iced::widget::mouse_area(tab)
+                    .on_enter(msg(Action::Hover(id)))
+                    .on_exit(msg(Action::Leave(id)))
+                    .on_release(msg(Action::Drop(id))),
+            );
+        }
+        let mut history = iced::widget::row![].spacing(2);
+        if e.editor.is_some() {
+            for (redo, icon, label) in [
+                (false, "M9 5L3 11l6 6M3 11h11a7 7 0 0 1 7 7", "UndoEdit"),
+                (true, "M15 5l6 6-6 6M21 11H10a7 7 0 0 0-7 7", "RedoEdit"),
+            ] {
+                let enabled = e
+                    .work
+                    .history
+                    .index(e.selected.unwrap_or_default(), redo)
+                    .is_some();
+                history = history.push(design::tool(
+                    icon,
+                    self.tr(label),
+                    enabled.then_some(msg(Action::Travel(redo))),
+                ));
+            }
         }
         let mut body = column![
             iced::widget::row![
-                scrollable(tabs)
+                scrollable(tabs.padding([3, 4]))
                     .direction(Direction::Horizontal(Default::default()))
                     .id("open-classes")
                     .width(Fill)
-                    .height(40),
+                    .height(44),
+                history,
                 design::tool(
                     design::REPLACE,
                     self.tr("ReplaceText"),
@@ -448,7 +589,7 @@ impl App {
             body = body.push(
                 iced::widget::row![
                     text(self.tr("GoLine")).size(13),
-                    text_input(&format!("1 – {n}"), value)
+                    self.clearable(&format!("1 – {n}"), value)
                         .id("go-line")
                         .width(150)
                         .on_input(|s| msg(Action::Number(s)))
@@ -464,7 +605,7 @@ impl App {
             let enabled = !e.work.query.is_empty();
             body = body.push(
                 iced::widget::row![
-                    text_input(self.tr("FindCode"), &e.work.query)
+                    self.clearable(self.tr("FindCode"), &e.work.query)
                         .id("edit-query")
                         .on_input(|q| msg(Action::Query(q)))
                         .on_submit(msg(Action::Find(false))),
@@ -475,7 +616,7 @@ impl App {
                     button("↓")
                         .style(design::secondary)
                         .on_press(msg(Action::Find(false))),
-                    text_input(self.tr("ReplaceText"), &e.work.with)
+                    self.clearable(self.tr("ReplaceText"), &e.work.with)
                         .on_input(|s| msg(Action::With(s)))
                         .on_submit(msg(Action::Apply(false))),
                     button(text(self.tr("ReplaceText")).size(13))
@@ -509,6 +650,9 @@ mod tests {
         e.replace_action(Action::Apply(false));
         assert_eq!(e.editor.as_ref().unwrap().text(), "Привет ☀\nмир мир");
         e.replace_action(Action::Apply(true));
+        assert_eq!(e.editor.as_ref().unwrap().text(), "Привет ☀\nмир мир");
+        let _ = app.work_event(Action::Resolve(true));
+        let e = &mut app.explorer;
         assert_eq!(e.editor.as_ref().unwrap().text(), "Привет ☀\n☀ ☀");
         assert!(e.dirty);
         assert_eq!(next_match("aaa", "a", Some((2, 3)), false), Some((0, 1)));
@@ -531,5 +675,139 @@ mod tests {
         let _ = app.work_event(Action::Number("99".into()));
         let _ = app.work_event(Action::Jump);
         assert_eq!(app.explorer.matches, [2]);
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    fn editor() -> App {
+        let mut app = App::new();
+        let e = &mut app.explorer;
+        e.source = Some(Arc::new(Source::new("hello мир".into()).unwrap()));
+        e.selected = Some(3);
+        e.work.tabs.push(Tab {
+            id: 3,
+            ..Tab::default()
+        });
+        e.edit(0);
+        app
+    }
+    fn contents(app: &App) -> String {
+        app.explorer.editor.as_ref().unwrap().text()
+    }
+    fn insert(app: &mut App, c: char) {
+        app.explorer
+            .editor_action(text_editor::Action::Edit(text_editor::Edit::Insert(c)));
+    }
+    #[test]
+    fn undo_group_redo_and_branch() {
+        let mut app = editor();
+        insert(&mut app, 'ю');
+        insert(&mut app, 'Я');
+        let after = contents(&app);
+        assert_ne!(after, "hello мир");
+        let _ = app.work_event(Action::Travel(false));
+        assert_eq!(contents(&app), "hello мир");
+        assert!(!app.explorer.dirty);
+        let _ = app.work_event(Action::Travel(true));
+        assert_eq!(contents(&app), after);
+        let _ = app.work_event(Action::Travel(false));
+        insert(&mut app, 'x');
+        let _ = app.work_event(Action::Travel(true));
+        assert_eq!(contents(&app), "xhello мир");
+    }
+    #[test]
+    fn preview_cancel_then_apply_and_undo() {
+        let mut app = editor();
+        for a in [
+            Action::Query("l".into()),
+            Action::With("👋".into()),
+            Action::Apply(true),
+        ] {
+            let _ = app.work_event(a);
+        }
+        assert!(
+            matches!(&app.explorer.work.dialog,Some(Dialog::Replace{count:2,samples}) if samples[0].0==1)
+        );
+        let _ = app.view();
+        let _ = app.work_event(Action::Escape);
+        assert_eq!(contents(&app), "hello мир");
+        assert!(!app.explorer.dirty);
+        let _ = app.work_event(Action::Apply(true));
+        let _ = app.work_event(Action::Resolve(true));
+        assert_eq!(contents(&app), "he👋👋o мир");
+        let _ = app.work_event(Action::Travel(false));
+        assert_eq!(contents(&app), "hello мир");
+    }
+    #[test]
+    fn dirty_close_cancel_failed_save_and_discard() {
+        let mut app = editor();
+        insert(&mut app, '!');
+        let _ = app.work_event(Action::CloseCurrent);
+        assert!(app.work_prompt());
+        let _ = app.view();
+        let _ = app.work_event(Action::Escape);
+        assert!(!app.work_prompt());
+        assert_eq!(contents(&app), "!hello мир");
+        let _ = app.work_event(Action::Close(3));
+        app.session = None;
+        let _ = app.work_event(Action::Resolve(true));
+        assert!(app.work_prompt());
+        assert!(app.explorer.dirty);
+        let _ = app.work_event(Action::Resolve(false));
+        assert!(app.explorer.work.tabs.is_empty());
+        assert!(app.explorer.editor.is_none());
+        assert!(!app.explorer.dirty);
+    }
+    #[test]
+    fn reorder_keeps_dirty_editor_and_cancel_does_nothing() {
+        let mut app = editor();
+        insert(&mut app, '!');
+        for id in [4, 5] {
+            app.explorer.work.tabs.push(Tab {
+                id,
+                ..Tab::default()
+            });
+        }
+        for a in [
+            Action::Press(3),
+            Action::Hover(5),
+            Action::Drop(5),
+            Action::Press(5),
+            Action::CancelDrag,
+            Action::Drop(4),
+        ] {
+            let _ = app.work_event(a);
+        }
+        assert_eq!(
+            app.explorer
+                .work
+                .tabs
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            [4, 5, 3]
+        );
+        assert_eq!(app.explorer.selected, Some(3));
+        assert!(app.explorer.dirty);
+        assert_eq!(contents(&app), "!hello мир");
+    }
+    #[test]
+    fn trackpad_accumulates_and_resets() {
+        let mut app = editor();
+        use browser::Action::*;
+        for a in [
+            Control(true),
+            Wheel(18.),
+            Control(false),
+            Control(true),
+            Wheel(20.),
+        ] {
+            let _ = app.browse(a);
+        }
+        assert_eq!(app.explorer.browser.zoom, 0);
+        let _ = app.browse(Wheel(12.));
+        assert_eq!(app.explorer.browser.zoom, 1);
     }
 }

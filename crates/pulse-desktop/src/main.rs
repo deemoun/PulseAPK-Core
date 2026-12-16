@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod clearable;
 mod debugger;
 mod design;
 mod devices;
@@ -29,7 +30,7 @@ enum Page {
 use Page::{About, Explore, Reports, Tool};
 use iced::{
     Element, Fill, Font, Subscription, Task, Theme,
-    widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
+    widget::{button, checkbox, column, container, row, scrollable, space, text},
 };
 use pulse_core::{Job, Settings};
 use pulse_platform::{Website, profile, tools::Tool as Download};
@@ -329,7 +330,15 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.show_prompt() {
+        let events = if self.work_prompt() {
+            iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) => Some(explorer::work::msg(explorer::work::Action::Escape)),
+                _ => None,
+            })
+        } else if self.show_prompt() {
             Subscription::none()
         } else if self.running.is_some() {
             iced::time::every(Duration::from_millis(80)).map(|_| Msg::Tick)
@@ -373,10 +382,24 @@ impl App {
         Subscription::batch([
             events,
             menu_keys,
+            if self.explorer.dragging_tab() {
+                iced::event::listen_with(|event, _, _| match event {
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    ))
+                    | iced::Event::Window(iced::window::Event::Unfocused) => {
+                        Some(explorer::work::msg(explorer::work::Action::CancelDrag))
+                    }
+                    _ => None,
+                })
+            } else {
+                Subscription::none()
+            },
             if self.page == Explore
                 && !self.overview.visible
                 && self.menu.is_none()
                 && !self.show_prompt()
+                && !self.work_prompt()
                 && self.running.is_none()
             {
                 iced::event::listen_with(explorer::browser::keys)
@@ -455,6 +478,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Msg::Close if self.work_prompt() => return Task::none(),
             Msg::Close => {
                 if !self.save_editor() {
                     return Task::none();
@@ -1145,7 +1169,7 @@ impl App {
         };
         row![
             text(self.tr(label)).width(128).size(14),
-            text_input(&hint, value)
+            self.clearable(&hint, value)
                 .style(design::input)
                 .padding(9)
                 .on_input_maybe(enabled.then_some(move |v| Msg::Edit(field, v))),
@@ -1202,9 +1226,9 @@ impl App {
         if !self.project.is_empty() {
             body = body.push(
                 row![
-                    text_input(self.tr("SearchFolder"), &self.search.query)
+                    self.clearable(self.tr("SearchFolder"), &self.search.query)
                         .on_input(Msg::SearchText),
-                    text_input(".xml", &self.search.extension)
+                    self.clearable(".xml", &self.search.extension)
                         .on_input(Msg::SearchExtension)
                         .width(94),
                     checkbox(self.search.match_case)
@@ -1355,7 +1379,7 @@ impl App {
             )
             .push(
                 row![
-                    text_input(self.tr("Filter"), &table.query)
+                    self.clearable(self.tr("Filter"), &table.query)
                         .style(design::input)
                         .on_input(Msg::Filter)
                         .padding(8),
@@ -1634,7 +1658,7 @@ impl App {
                             .push(
                                 row![
                                     text(self.tr("ApkName")).width(128).size(14),
-                                    text_input(
+                                    self.clearable(
                                         if job == Job::Patch {
                                             "patched.apk"
                                         } else {
@@ -1711,7 +1735,7 @@ impl App {
                         if !s.extract_to_apk_folder {
                             destination = destination.push(
                                 row![
-                                    text_input(self.tr("OutputFolder"), &self.folder)
+                                    self.clearable(self.tr("OutputFolder"), &self.folder)
                                         .style(design::input)
                                         .padding(10)
                                         .on_input_maybe(
@@ -1809,7 +1833,7 @@ impl App {
                     icon(design::TERMINAL),
                     text(self.tr("ConsoleLog")).font(MEDIUM).size(15),
                     space().width(Fill),
-                    text_input(self.tr("Filter"), &self.console_filter)
+                    self.clearable(self.tr("Filter"), &self.console_filter)
                         .style(design::input)
                         .on_input(Msg::ConsoleFilter)
                         .width(180)

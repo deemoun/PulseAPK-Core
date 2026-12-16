@@ -20,6 +20,7 @@ pub(crate) enum Action {
     Member(usize),
     History(bool),
     Zoom(i8),
+    Wheel(f32),
     Split,
     JavaLine(usize),
     Control(bool),
@@ -43,6 +44,7 @@ pub(super) struct Browser {
     pub side: Position,
     pub zoom: i8,
     pub ctrl: bool,
+    wheel: f32,
 
     back: Vec<Place>,
     forward: Vec<Place>,
@@ -252,7 +254,20 @@ impl App {
         }
         let e = &mut self.explorer;
         match a {
-            Control(v) => e.browser.ctrl = v,
+            Control(v) => {
+                e.browser.ctrl = v;
+                if !v {
+                    e.browser.wheel = 0.;
+                }
+            }
+            Wheel(y) => {
+                e.browser.wheel += y;
+                if e.browser.wheel.abs() >= 32. {
+                    let delta = e.browser.wheel.signum() as i8;
+                    e.browser.wheel %= 32.;
+                    return self.browse(Zoom(delta));
+                }
+            }
 
             Tab(t) => {
                 e.browser.tab = t;
@@ -490,7 +505,7 @@ impl App {
         }
         if !outline {
             side = side.push(
-                text_input(self.tr("ClassFilter"), &e.filter)
+                self.clearable(self.tr("ClassFilter"), &e.filter)
                     .id("classes-filter")
                     .style(design::input)
                     .padding(8)
@@ -554,7 +569,8 @@ impl Explorer {
         let wheel = iced::widget::mouse_area(space().width(Fill).height(Fill)).on_scroll(|d| {
             use iced::mouse::ScrollDelta::*;
             let y = match d {
-                Lines { y, .. } | Pixels { y, .. } => y,
+                Lines { y, .. } => y,
+                Pixels { y, .. } => return msg(Action::Wheel(y)),
             };
             if y == 0. {
                 Msg::Blocked

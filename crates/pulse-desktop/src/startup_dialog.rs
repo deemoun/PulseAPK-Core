@@ -55,6 +55,9 @@ impl App {
     }
 
     pub(super) fn with_startup_dialog<'a>(&'a self, base: Element<'a, Msg>) -> Element<'a, Msg> {
+        if self.work_prompt() {
+            return self.work_dialog(base);
+        }
         let Some(prompt) = self.prompt.as_ref().filter(|_| self.show_prompt()) else {
             return stack![base].into();
         };
