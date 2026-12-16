@@ -267,7 +267,9 @@ pub(super) fn apply(
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or("Invalid values directory")?;
-        if name.starts_with('.') {
+        if name.starts_with('.')
+            || (root.join(".pulseapk").is_dir() && name != "values" && !name.starts_with("values-"))
+        {
             continue;
         }
         let (q, mask) = qualifiers(name)?;

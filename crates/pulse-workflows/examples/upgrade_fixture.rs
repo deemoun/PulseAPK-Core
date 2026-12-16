@@ -33,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?
         .ok_or("missing project")?;
-        let manifest = project.join("files/AndroidManifest.xml");
+        let manifest = project.join("AndroidManifest.xml");
         let xml = fs::read_to_string(&manifest)?;
         let old = format!("android:versionCode=\"{version}\"");
         assert_eq!(xml.matches(&old).count(), 1);

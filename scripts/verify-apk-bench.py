@@ -32,12 +32,12 @@ def inspect(tools, apk):
 
 
 def verify_project(folder, apk):
-    project, = folder.glob("PulseAPK-*/project")
+    project = folder / apk.stem
     assert not list(project.rglob("resources.arsc")), project
-    index = json.loads((project / "pulse-project.json").read_text())
+    index = json.loads((project / ".pulseapk/entries.json").read_text())
     assert index["version"] == 2
     assert any(e["name"] == "resources.arsc" and e["kind"] == "Table" for e in index["entries"])
-    model = json.loads((project / "resources.json").read_text(encoding="utf-8"))
+    model = json.loads((project / ".pulseapk/resources.json").read_text(encoding="utf-8"))
     assert model["packages"][0]["type_names"] == ["string"]
     xml = ET.parse(project / "res/values/strings.xml")
     size = {"small": 50, "medium": 1200, "large": 4500}[apk.parent.name]

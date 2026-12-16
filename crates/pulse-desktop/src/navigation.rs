@@ -4,6 +4,7 @@ use iced::widget::{column, row, tooltip};
 
 #[derive(Default)]
 pub(super) struct TabState {
+    pub(super) console_open: Option<bool>,
     pub(super) status: String,
     pub(super) console: String,
     pub(super) filter: String,
@@ -14,6 +15,8 @@ pub(super) struct TabState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Open,
+    Folder,
+    Console,
     SaveEdit,
     Page(Page),
     Run,
@@ -21,14 +24,6 @@ pub(super) enum Action {
     Code,
     Next,
 }
-#[derive(Clone, PartialEq)]
-struct Item(Action, String);
-impl std::fmt::Display for Item {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.1.fmt(f)
-    }
-}
-
 pub(super) const PAGES: [(Page, &str, &str); 9] = [
     (Tool(Job::Decode), "MenuDecompile", design::DECODE),
     (
@@ -50,6 +45,12 @@ pub(super) const PAGES: [(Page, &str, &str); 9] = [
 ];
 
 pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Option<Msg> {
+    if key == Key::Named(Named::F10) {
+        return Some(Msg::Menu(Some(0)));
+    }
+    if key == Key::Named(Named::Escape) {
+        return Some(Msg::Menu(None));
+    }
     if !mods.command() || mods.alt() {
         return None;
     }
@@ -61,7 +62,9 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
                 Action::Find
             }
         }
+        Key::Character(s) if mods.shift() && s.eq_ignore_ascii_case("o") => Action::Folder,
         _ if mods.shift() => return None,
+        Key::Character("`") => Action::Console,
         Key::Character("s") => Action::SaveEdit,
         Key::Character("o") => Action::Open,
         Key::Character("g") => Action::Next,
@@ -74,51 +77,7 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
 }
 
 impl App {
-    pub(super) fn menu(&self) -> Element<'_, Msg> {
-        let modifier = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl+"
-        };
-        let mut items = vec![];
-        let mut add = |cmd, key, keys: &str| {
-            items.push(Item(cmd, format!("{}    {modifier}{keys}", self.tr(key))))
-        };
-        add(Action::Open, "OpenApk", "O");
-        if self.run_action().is_some() {
-            let key = match self.page {
-                Explore => "Rescan",
-                Reports => "Structure",
-                Tool(Job::Devices) => "DeviceToolsRefreshDevices",
-                Tool(Job::Check) => "Check",
-                _ => "Run",
-            };
-            add(Action::Run, key, "Enter");
-        }
-        if self.page == Explore {
-            add(Action::SaveEdit, "Save", "S");
-            add(Action::Find, "ClassFilter", "F");
-            add(Action::Code, "FindCode", "Shift+F");
-            add(Action::Next, "NextMatch", "G");
-        }
-        for (i, (page, key, _)) in PAGES.iter().enumerate() {
-            if *page != Tool(Job::Devices) || self.settings.is_device_tools_enabled {
-                add(Action::Page(*page), key, &(i + 1).to_string());
-            }
-        }
-        pick_list(items, None::<Item>, |item| Msg::Shortcut(item.0))
-            .placeholder(self.tr("ActionsMenu"))
-            .style(|t: &Theme, s| pick_list::Style {
-                placeholder_color: t.palette().text,
-                ..pick_list::default(t, s)
-            })
-            .width(238)
-            .text_size(14)
-            .padding(9)
-            .into()
-    }
-
-    fn run_action(&self) -> Option<Msg> {
+    pub(super) fn run_action(&self) -> Option<Msg> {
         match self.page {
             Tool(Job::Devices) if self.settings.is_device_tools_enabled => {
                 Some(Msg::Start(Job::Devices))
@@ -136,6 +95,9 @@ impl App {
     pub(super) fn shortcut(&mut self, action: Action) -> Task<Msg> {
         let msg = match action {
             Action::SaveEdit if self.page == Explore => Msg::Explorer(explorer::Event::Save),
+            Action::Folder => Msg::Browse(Field::OpenFolder),
+            Action::Console => Msg::ToggleConsole,
+            Action::SaveEdit if self.page == Tool(Job::Check) => Msg::Save,
             Action::Open => Msg::Browse(Field::Apk),
             Action::Page(page) => Msg::Page(page),
             Action::Run => match self.run_action() {
@@ -174,12 +136,17 @@ impl App {
             .position(|(p, _)| *p == page)
             .map(|i| self.tabs.swap_remove(i).1)
             .unwrap_or_else(|| TabState {
-                folder: self.folder.clone(),
+                folder: if page == Tool(Job::Build) {
+                    String::new()
+                } else {
+                    self.folder.clone()
+                },
                 ..Default::default()
             });
         self.tabs.push((
             self.page,
             TabState {
+                console_open: std::mem::replace(&mut self.console_open, next.console_open),
                 status: std::mem::replace(&mut self.status, next.status),
                 console: std::mem::replace(&mut self.console, next.console),
                 filter: std::mem::replace(&mut self.console_filter, next.filter),

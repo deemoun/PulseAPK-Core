@@ -14,7 +14,19 @@ pub mod explore;
 mod link;
 mod strings;
 mod table;
-pub const MARKER: &str = "pulse-project.json";
+pub const MARKER: &str = ".pulseapk/entries.json";
+const LEGACY: &str = "pulse-project.json";
+pub fn legacy(root: &Path) -> bool {
+    !root.join(MARKER).is_file()
+        && root.join(LEGACY).is_file()
+        && root.join("files/AndroidManifest.xml").is_file()
+}
+pub fn native(root: &Path) -> bool {
+    root.join(MARKER).is_file()
+        || legacy(root)
+        || (!root.join("apktool.yml").is_file() && root.join("AndroidManifest.xml").is_file())
+}
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[derive(Serialize, Deserialize)]
 struct Project {
@@ -64,16 +76,17 @@ struct Paths {
     counts: std::collections::BTreeMap<String, usize>,
 }
 impl Paths {
-    fn next(&mut self, root: &Path, name: &str) -> Result<PathBuf> {
+    fn next(&mut self, root: &Path, name: &str, old: bool) -> Result<PathBuf> {
         if !self.exact.insert(name.to_owned()) {
             return Err("Duplicate ZIP entry".into());
         }
         let n = self.counts.entry(name.to_lowercase()).or_default();
         *n += 1;
-        let dir = if *n == 1 {
-            root.join("files")
-        } else {
-            root.join("case-variants").join(n.to_string())
+        let dir = match (*n, old) {
+            (1, true) => root.join("files"),
+            (1, false) => root.to_owned(),
+            (_, true) => root.join("case-variants").join(n.to_string()),
+            (_, false) => root.join(".pulseapk/case-variants").join(n.to_string()),
         };
         Ok(dir.join(name))
     }
@@ -164,6 +177,7 @@ fn decode_selected(
 ) -> Result<()> {
     let mut zip = ZipArchive::new(File::open(input)?)?;
     fs::create_dir(root)?;
+    fs::create_dir(root.join(".pulseapk"))?;
     let scratch = tempfile::tempdir_in(root)?;
     let mut entries = vec![];
     let mut total = 0u64;
@@ -187,7 +201,14 @@ fn decode_selected(
         if size > 512 * 1024 * 1024 || total > 2 * 1024 * 1024 * 1024 {
             return Err("APK extraction limit exceeded".into());
         }
-        let dest = paths.next(root, &name)?;
+        if name
+            .split('/')
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case(".pulseapk"))
+        {
+            return Err("Reserved APK entry .pulseapk".into());
+        }
+        let dest = paths.next(root, &name, false)?;
         fs::create_dir_all(dest.parent().unwrap())?;
         let kind = if dex(&name) && selected(&name) {
             let path = scratch.path().join(&name);
@@ -243,9 +264,93 @@ fn extract(f: impl Read, path: &Path, size: u64) -> Result<()> {
     }
     Ok(())
 }
+// A plain extracted APK has no entry index. Include APK payload paths only,
+// so unrelated files in the chosen folder never become part of the app.
+fn plain_folder(root: &Path) -> Result<Project> {
+    fn collect(root: &Path, dir: &Path, entries: &mut Vec<Entry>) -> Result<()> {
+        for entry in dir.read_dir()? {
+            let path = entry?.path();
+            let name = path
+                .strip_prefix(root)?
+                .to_str()
+                .ok_or("Invalid filename")?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let leaf = path.file_name().unwrap().to_string_lossy();
+            if leaf.starts_with('.') || signature(&name) {
+                continue;
+            }
+            if path.is_dir() {
+                if dir == root {
+                    let dex_name = if name == "smali" {
+                        Some("classes.dex".to_owned())
+                    } else {
+                        name.strip_prefix("smali_classes")
+                            .map(|n| format!("classes{n}.dex"))
+                            .filter(|n| dex(n))
+                    };
+                    if let Some(name) = dex_name {
+                        entries.push(Entry {
+                            name,
+                            kind: Kind::Dex,
+                            stored: false,
+                        });
+                        continue;
+                    }
+                    if !matches!(
+                        name.as_str(),
+                        "assets" | "lib" | "res" | "META-INF" | "kotlin"
+                    ) {
+                        continue;
+                    }
+                }
+                if name == "res/values" || name.starts_with("res/values-") {
+                    return Err("Missing .pulseapk resource table. Keep the hidden folder with decoded values.".into());
+                }
+                collect(root, &path, entries)?;
+                continue;
+            }
+            if dir == root
+                && !dex(&name)
+                && !matches!(name.as_str(), "AndroidManifest.xml" | "resources.arsc")
+            {
+                continue;
+            }
+            safe(&name)?;
+            let mut kind = Kind::Raw;
+            if name == "AndroidManifest.xml"
+                || (name.starts_with("res/")
+                    && !name.starts_with("res/raw")
+                    && name.ends_with(".xml"))
+            {
+                let mut prefix = Vec::new();
+                File::open(&path)?.take(256).read_to_end(&mut prefix)?;
+                if prefix.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') {
+                    kind = Kind::Xml;
+                }
+            }
+            let stored = name == "resources.arsc" || name.ends_with(".so") || dex(&name);
+            entries.push(Entry { name, kind, stored });
+        }
+        Ok(())
+    }
+    let mut entries = vec![];
+    collect(root, root, &mut entries)?;
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Project {
+        version: 2,
+        entries,
+    })
+}
+
 fn build(root: &Path, output: &Path) -> Result<()> {
     check_tree(root, 0)?;
-    let p: Project = serde_json::from_reader(File::open(root.join(MARKER))?)?;
+    let old = legacy(root);
+    let index = root.join(if old { LEGACY } else { MARKER });
+    let p: Project = if index.is_file() {
+        serde_json::from_reader(File::open(index)?)?
+    } else {
+        plain_folder(root)?
+    };
     if !matches!(p.version, 1 | 2) || !p.entries.iter().any(|e| e.name == "AndroidManifest.xml") {
         return Err("Invalid native project".into());
     }
@@ -270,7 +375,7 @@ fn build(root: &Path, output: &Path) -> Result<()> {
         if signature(&name) {
             return Err("Unexpected signature entry".into());
         }
-        let path = paths.next(root, &name)?;
+        let path = paths.next(root, &name, old)?;
         let options = if stored {
             SimpleFileOptions::default()
                 .compression_method(Method::Stored)
@@ -357,6 +462,36 @@ mod tests {
         assert!(!signature("META-INF/services/example"));
     }
     #[test]
+    fn build_plain_and_legacy_folders() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let input = tmp.path().join("decoded");
+        fs::create_dir_all(input.join("assets"))?;
+        fs::write(input.join("AndroidManifest.xml"), [3, 0, 8, 0])?;
+        fs::write(input.join("assets/item"), "plain")?;
+        fs::write(input.join("classes.dex"), "dex")?;
+        fs::write(input.join("notes.txt"), "private")?;
+        assert!(native(&input));
+        let apk = tmp.path().join("plain.apk");
+        build(&input, &apk)?;
+        let mut zip = ZipArchive::new(File::open(&apk)?)?;
+        assert_eq!(zip.len(), 3);
+        assert!(zip.by_name("notes.txt").is_err());
+        assert_eq!(io::read_to_string(zip.by_name("assets/item")?)?, "plain");
+        let old = tmp.path().join("old");
+        fs::create_dir(&old)?;
+        fs::rename(&input, old.join("files"))?;
+        fs::write(
+            old.join(LEGACY),
+            r#"{"version":2,"entries":[{"name":"AndroidManifest.xml","stored":false,"kind":"Raw"},{"name":"assets/item","stored":false,"kind":"Raw"}]}"#,
+        )?;
+        assert!(native(&old) && legacy(&old));
+        let out = tmp.path().join("old.apk");
+        build(&old, &out)?;
+        assert_eq!(ZipArchive::new(File::open(out)?)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn raw_roundtrip() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let input = dir.path().join("raw.apk");
@@ -373,7 +508,7 @@ mod tests {
         z.finish()?;
         let project = dir.path().join("project");
         decode(&input, &project, false, false)?;
-        fs::write(project.join("files/assets/test"), b"edited")?;
+        fs::write(project.join("assets/test"), b"edited")?;
         let out = dir.path().join("output.apk");
         build(&project, &out)?;
         let mut z = ZipArchive::new(File::open(out)?)?;
@@ -398,7 +533,7 @@ mod tests {
         decode(&input, &project, true, true)?;
         let edits = [
             (
-                "files/AndroidManifest.xml",
+                "AndroidManifest.xml",
                 "org.pulse.bench.small",
                 "org.pulse.bench.changed",
             ),
@@ -438,7 +573,7 @@ fn resource_fixture() -> Result<()> {
     let input = PathBuf::from(std::env::var_os("PULSE_RESOURCE_INPUT").unwrap());
     let out = PathBuf::from(std::env::var_os("PULSE_RESOURCE_OUTPUT").unwrap());
     decode(&input, &root, true, false)?;
-    assert!(!root.join("files/resources.arsc").exists());
+    assert!(!root.join("resources.arsc").exists());
     build(&root, &out)?;
     let res = root.join("res");
     let strings = res.join("values/strings.xml");
@@ -476,7 +611,7 @@ fn resource_fixture() -> Result<()> {
         res.join("values-es/strings.xml"),
         r#"<resources><string name="new_title">Nuevo</string></resources>"#,
     )?;
-    let manifest = root.join("files/AndroidManifest.xml");
+    let manifest = root.join("AndroidManifest.xml");
     let text = fs::read_to_string(&manifest)?;
     let label = text
         .split("android:label=\"")
@@ -486,7 +621,7 @@ fn resource_fixture() -> Result<()> {
         .next()
         .unwrap();
     fs::write(&manifest, text.replace(label, "@string/new_title"))?;
-    let layout = root.join("files/res/layout/sample.xml");
+    let layout = root.join("res/layout/sample.xml");
     let original = fs::read_to_string(&layout)?;
     let edited = original.replace(
         "<TextView",

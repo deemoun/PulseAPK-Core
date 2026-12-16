@@ -14,6 +14,27 @@ pub struct BuildResult {
     pub signed: Result<Option<PathBuf>, String>,
 }
 
+pub fn suggested_name(folder: &Path) -> String {
+    folder
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| file_name(s).ok())
+        .unwrap_or_else(|| "rebuilt.apk".into())
+}
+pub fn default_destination(folder: &Path) -> PathBuf {
+    let parent = folder.parent().unwrap_or(folder);
+    parent.join(
+        if folder
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("build"))
+        {
+            "output"
+        } else {
+            "build"
+        },
+    )
+}
+
 fn file_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     let stem = if name.to_ascii_lowercase().ends_with(".apk") {
@@ -77,7 +98,24 @@ pub async fn build(
     log: mpsc::Sender<String>,
     mut cancel: oneshot::Receiver<()>,
 ) -> Result<BuildResult, String> {
-    let name = file_name(&name)?;
+    let name = if name.trim().is_empty() {
+        suggested_name(&project)
+    } else {
+        file_name(&name)?
+    };
+    let folder = if folder.as_os_str().is_empty() && project.is_absolute() && project.is_dir() {
+        let dest = default_destination(&project);
+        match fs::create_dir(&dest) {
+            Ok(()) => {}
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && dest.symlink_metadata().is_ok_and(|m| m.is_dir()) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        dest
+    } else {
+        folder
+    };
     if !folder.is_absolute() || !folder.is_dir() {
         return Err("Choose an existing output folder.".into());
     }
@@ -99,7 +137,7 @@ pub async fn build(
         .tempdir_in(&folder)
         .map_err(|e| e.to_string())?;
     let dir = staging.path();
-    let apk = if project.join(pulse_platform::project::MARKER).is_file() {
+    let apk = if pulse_platform::project::native(&project) {
         let out = dir.join("rebuilt.apk");
         pulse_platform::project::run(project, out.clone(), None, &log, &mut cancel).await?;
         out

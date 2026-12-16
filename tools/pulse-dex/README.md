@@ -50,3 +50,7 @@ one descriptor per line in DEX class definition order. Use
 `pulse-dex show:N input.dex output.smali` with the zero-based position N
 from that same file to disassemble one class. For example, `show:0` opens
 the first class.
+
+Build also accepts nested package directories. Without a `dex-version`
+file, plain Smali uses DEX 035. Keep the file from native decompilation
+to preserve the original version. Links and special files are rejected.

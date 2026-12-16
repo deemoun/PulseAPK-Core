@@ -342,3 +342,50 @@ async fn standalone_shared_debug_key() {
     )
     .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires PULSE_TEST_APK and the native helper"]
+async fn decoded_folder_build() {
+    let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let input = root.join("Example app.v2.apk");
+    std::fs::copy(apk, &input).unwrap();
+    let prefs = Settings {
+        sign_apk: false,
+        ..Default::default()
+    };
+    let decoded = invoke(prefs.clone(), Job::Decode, input.clone(), root)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decoded, root.join("Example app.v2"));
+    assert!(decoded.join("AndroidManifest.xml").is_file());
+    assert!(decoded.join("smali").is_dir());
+    for extra in ["project", "files", "pulse-project.json", "resources.json"] {
+        assert!(!decoded.join(extra).exists())
+    }
+    let report = pulse_workflows::reports::Report::project(&decoded, true, || false).unwrap();
+    assert!(!report.details.unwrap().package.is_empty());
+    let (tx, _rx) = mpsc::channel(16);
+    let (_stop, cancel) = oneshot::channel();
+    let built = pulse_workflows::build::build(
+        prefs.clone(),
+        decoded.clone(),
+        PathBuf::new(),
+        String::new(),
+        tx,
+        cancel,
+    )
+    .await
+    .unwrap();
+    assert_eq!(built.unsigned, root.join("build/Example app.v2.apk"));
+    assert!(built.unsigned.is_file());
+    std::fs::write(decoded.join("keep"), "local edits").unwrap();
+    let again = invoke(prefs, Job::Decode, input, root)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again, root.join("Example app.v2 (2)"));
+    assert_eq!(std::fs::read(decoded.join("keep")).unwrap(), b"local edits");
+}

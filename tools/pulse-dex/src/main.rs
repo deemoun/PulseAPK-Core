@@ -71,13 +71,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if args[1] == "build" {
         // Keep the original class definition order, including superclass dependencies.
         let mut paths = Vec::new();
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                return Err("Expected a flat Smali folder".into());
+        let mut dirs = vec![(src.to_owned(), 0)];
+        while let Some((dir, depth)) = dirs.pop() {
+            if depth > 96 {
+                return Err("Smali package nesting too deep".into());
             }
-            if entry.path().extension().is_some_and(|ext| ext == "smali") {
-                paths.push(entry.path());
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let ty = entry.file_type()?;
+                if ty.is_dir() {
+                    dirs.push((entry.path(), depth + 1))
+                } else if !ty.is_file() {
+                    return Err("Links and special files are unsupported in Smali folders".into());
+                } else if entry.path().extension().is_some_and(|ext| ext == "smali") {
+                    paths.push(entry.path())
+                }
             }
         }
         paths.sort();
@@ -90,9 +98,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if classes.is_empty() || dest.try_exists()? {
             return Err("Expected classes and a fresh output".into());
         }
-        let magic: [u8; 8] = fs::read(src.join("dex-version"))?
-            .try_into()
-            .map_err(|_| "Bad DEX version")?;
+        let magic: [u8; 8] = match fs::read(src.join("dex-version")) {
+            Ok(bytes) => bytes.try_into().map_err(|_| "Bad DEX version")?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => *b"dex\n035\0",
+            Err(e) => return Err(e.into()),
+        };
         if !matches!(
             &magic,
             b"dex\n035\0" | b"dex\n037\0" | b"dex\n038\0" | b"dex\n039\0"

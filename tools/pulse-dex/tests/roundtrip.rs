@@ -33,6 +33,13 @@ fn ordered_parallel_roundtrip() {
             ".class public Lorg/pulse/Test{i};\n.super Ljava/lang/Object;\n\n.method public static value()I\n    .locals 1\n    const/16 v0, {i}\n    return v0\n.end method\n"
         )).unwrap();
     }
+    let plain = root.join("plain");
+    let nested = plain.join("org/pulse");
+    fs::create_dir_all(&nested).unwrap();
+    fs::copy(input.join("000000.smali"), nested.join("Test0.smali")).unwrap();
+    let raw = root.join("raw.dex");
+    assert!(run("build", &plain, &raw, true));
+    assert_eq!(&fs::read(raw).unwrap()[..8], b"dex\n035\0");
     let first = root.join("first.dex");
     let second = root.join("second.dex");
     let decoded = root.join("decoded");

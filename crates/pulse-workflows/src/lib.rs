@@ -117,7 +117,7 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
         return Err("Choose an absolute input path.".into());
     }
     let output = workspace.join(match job {
-        Job::Decode => "project",
+        Job::Decode => "decoded",
         Job::Build => "rebuilt.apk",
         _ => "signed",
     });
@@ -174,6 +174,30 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
 
 use tokio::sync::{mpsc, oneshot};
 
+// Publish only complete decodes. Repeated runs leave previous edits untouched.
+fn publish_decode(input: &Path, folder: &Path, decoded: &Path) -> Result<PathBuf, String> {
+    let name = input
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .filter(|n| !matches!(*n, "" | "." | ".."))
+        .unwrap_or("decoded");
+    for counter in 1..=10000 {
+        let dest = if counter == 1 {
+            folder.join(name)
+        } else {
+            folder.join(format!("{name} ({counter})"))
+        };
+        match dest.symlink_metadata() {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        std::fs::rename(decoded, &dest).map_err(|e| e.to_string())?;
+        return Ok(dest);
+    }
+    Err("Choose a different output folder.".into())
+}
+
 pub async fn run(
     settings: Settings,
     job: Job,
@@ -204,13 +228,13 @@ pub async fn run(
         Some(
             tempfile::Builder::new()
                 .prefix("PulseAPK-")
-                .tempdir_in(folder)
+                .tempdir_in(&folder)
                 .map_err(|e| e.to_string())?,
         )
     };
     let workspace = staging.as_ref().map(|d| d.path()).unwrap_or(Path::new(""));
     if (job == Job::Decode && !settings.use_apktool)
-        || (job == Job::Build && input.join(pulse_platform::project::MARKER).is_file())
+        || (job == Job::Build && pulse_platform::project::native(&input))
     {
         if !input.is_absolute()
             || (job == Job::Decode
@@ -222,13 +246,17 @@ pub async fn run(
             return Err("InvalidApk".into());
         }
         let output = workspace.join(if job == Job::Decode {
-            "project"
+            "decoded"
         } else {
             "rebuilt.apk"
         });
         let options =
             (job == Job::Decode).then_some((settings.decode_resources, settings.decode_sources));
-        pulse_platform::project::run(input, output.clone(), options, &log, &mut cancel).await?;
+        pulse_platform::project::run(input.clone(), output.clone(), options, &log, &mut cancel)
+            .await?;
+        if job == Job::Decode {
+            return publish_decode(&input, &folder, &output).map(Some);
+        }
         let _ = staging.unwrap().keep();
         return Ok(Some(output));
     }
@@ -304,6 +332,9 @@ pub async fn run(
     }
     if !failures.is_empty() {
         return Err(format!("Check tool paths for {}", failures.join(", ")));
+    }
+    if job == Job::Decode {
+        return publish_decode(&input, &folder, &output.ok_or("No decoded output")?).map(Some);
     }
     if let Some(dir) = staging {
         let _ = dir.keep();

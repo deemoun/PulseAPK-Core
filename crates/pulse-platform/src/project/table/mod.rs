@@ -157,6 +157,13 @@ fn finish(mut out: Vec<u8>) -> Result<Vec<u8>> {
     put(&mut out, 4, n)?;
     Ok(out)
 }
+fn metadata_path(root: &Path) -> std::path::PathBuf {
+    if root.join(".pulseapk").is_dir() {
+        root.join(".pulseapk").join(FILE)
+    } else {
+        root.join(FILE)
+    }
+}
 pub(super) fn decode(data: &[u8], root: &Path) -> Result<()> {
     let mut table = read::table(data)?;
     values::export(root, &mut table)?;
@@ -164,11 +171,11 @@ pub(super) fn decode(data: &[u8], root: &Path) -> Result<()> {
     if json.len() > 256 * 1024 * 1024 {
         return Err("Resource project too large".into());
     }
-    fs::write(root.join(FILE), json)?;
+    fs::write(metadata_path(root), json)?;
     Ok(())
 }
 pub(super) fn build(root: &Path, linker: &super::link::Linker) -> Result<Vec<u8>> {
-    let file = root.join(FILE);
+    let file = metadata_path(root);
     if fs::metadata(&file)?.len() > 256 * 1024 * 1024 {
         return Err("Resource project too large".into());
     }

@@ -57,7 +57,7 @@ pub async fn patch(
         &mut cancel,
     )
     .await?;
-    let path = project.join("files/AndroidManifest.xml");
+    let path = project.join("AndroidManifest.xml");
     let (xml, code) = increment(fs::read_to_string(&path).map_err(|e| e.to_string())?)?;
     fs::write(path, xml).map_err(|e| e.to_string())?;
     let _ = log.try_send(format!("android:versionCode {} → {code}\n", code - 1));

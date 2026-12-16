@@ -15,19 +15,37 @@ See [release checks and Java dependency plan](RUST_RELEASE.md).
 
 ## Experimental native decode and rebuild
 
-Rust is the default for trusted APKs. Leave both decode
-options enabled to edit sources and resources. Build recognizes native projects
-by `pulse-project.json` even after the setting changes. Existing Apktool
-projects require explicit Apktool opt-in under Settings. Old preferences and cached paths never turn on external tools.
+Decompile creates one folder named after the APK inside your chosen
+destination. For example, `Demo.apk` becomes `Demo/`. Repeating the operation
+creates `Demo (2)/` to preserve previous edits. The manifest, resources,
+assets, libraries and Smali appear directly inside that folder.
 
-- `files/` contains the manifest, assets, libraries and other original entries.
-  Supported compiled XML becomes editable text with numeric resource references.
-  Edit existing paths. The project index controls which files are rebuilt.
+[Build APK](images/rust-build-folder.png) accepts the decoded folder from
+Decompile, drag and drop or **File → Open decoded folder**. The folder
+name supplies an editable APK name. By default `Demo/` builds to
+`build/Demo.apk` beside the folder. Select any existing output directory
+outside the input to override this. The automatic destination is `output/`
+if the input itself is named `build`.
+
+Rust is the default for trusted APKs. Leave both decode options enabled
+to edit sources and resources. Keep the hidden `.pulseapk/` directory
+when moving native output. It contains compression details, resource IDs
+and the entry list. Older folders with `pulse-project.json` and `files/`
+still work. Folders with `apktool.yml` use Apktool when enabled in Settings.
+
+Plain extracted folders with `AndroidManifest.xml` can also build without
+PulseAPK metadata. Supported inputs include `classes*.dex` or Smali directories,
+`resources.arsc`, `res/`, `assets/`, `lib/`, `META-INF/` and `kotlin/`.
+To rebuild decoded `res/values*` sources, keep the native resource table
+or use the original Apktool folder with Apktool enabled.
+
+- Supported compiled XML becomes editable text with numeric resource references.
+  Edit existing paths. The entry list controls which files are rebuilt.
 - `res/values/strings.xml` contains ordinary default strings for single-package
   apps. Edit them in place. Add XML files under `res/values/` or qualified
   directories such as `res/values-fr/`. These sources are separate from the
-  compiled file resources under `files/res/`.
-- `resources.json` defines the resource IDs, configurations and typed values.
+  compiled file resources under `res/`.
+- `.pulseapk/resources.json` defines the resource IDs, configurations and typed values.
   The builder generates a fresh `resources.arsc` and verifies the resulting
   model. Older Preview 5 projects retain their original `strings.json` workflow.
   Decode the APK again to use the new compiler.
@@ -69,7 +87,7 @@ fractions, string and integer arrays, plurals and styles. Styles replace a
 whole bag. Use resource references for enum values and unsupported literals.
 Named references such as `@string/home_label` work in supported manifest and
 layout XML. New names receive slots after existing IDs. File resources
-still follow the project index. Adding a new drawable or layout file requires
+still follow the entry list. Adding a new drawable or layout file requires
 additional linking support.
 
 The JSON model keeps original IDs stable through package IDs, one-based type
@@ -85,7 +103,7 @@ package metadata and qualifiers intact unless you understand the binary format.
 Preview 7 resolves application attributes by namespace URI and by the
 attribute definitions in the rebuilt table. Both `res-auto` and the app's
 package namespace work. Use existing attributes or add declarations in
-`res/values/attrs.xml` before referencing them from a layout under `files/res/`.
+`res/values/attrs.xml` before referencing them from a layout under `res/`.
 
 ```xml
 <resources>
@@ -110,8 +128,8 @@ the Android framework package with ID 1. Rust reads its resource table directly.
 The optional path is configured through the environment.
 
 Case-sensitive ZIP paths are retained across filesystems. When two entries
-differ only by case, look in `case-variants/2/` and subsequent numbered
-directories for the additional entries. Keep the project index in order.
+differ only by case, look in `.pulseapk/case-variants/2/` and subsequent numbered
+directories for the additional entries. Keep the entry list in order.
 
 Native mode remains experimental. Use Apktool for vendor framework stacks,
 complex split projects, or Android values syntax outside these supported
@@ -126,7 +144,7 @@ See [2.0.6 disassembly results](benchmarks/apk-2.0.6/README.md),
 
 [Decompilation](images/rust-decompile.png) and
 [Build APK](images/rust-build.png) place Browse and Run together.
-Drop an APK or project directory onto the window to fill the input.
+Drop an APK or decoded directory onto the window to fill the input.
 The sidebar and [About](images/rust-about.png) display the Cargo workspace version.
 Choose language and theme in
 [Settings](images/rust-settings.png). The console retains filtering
@@ -199,7 +217,7 @@ key. See [emulator evidence](benchmarks/apk-2.0.6/upgrades/README.md).
 Choose an APK, an output folder and a new filename. **Run** increments the
 manifest's decimal Android versionCode by one. This operation requires an
 existing value from 1 to 2,099,999,999. The native resource reader and builder
-use a temporary project and leave DEX files unmodified. No Smali helper is
+use a temporary folder and leave DEX files unmodified. No Smali helper is
 required. Signing follows the Build APK settings. The original file is
 preserved, and existing output names are rejected. For an in-place upgrade
 you still need a compatible signing identity.
@@ -269,11 +287,11 @@ to stop there. Both modes are limited to the Pulse debug fixture.
 Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
 Decompile, Explore Smali Code, Patch APK, Sign APK and Device Tools share that
 file. To sign a new build, choose **Use last build**. Build APK and APK
-Analyser work with project folders. Open an existing project or choose
-**Create project from selected APK** and pick a destination.
+Analyser share a decoded folder. Open an existing folder or choose
+**Decompile selected APK** and pick a destination.
 
 [Explore Smali Code](images/rust-explore-smali.png) indexes the classes across
-DEX files and displays one class at a time without creating a full project.
+DEX files and displays one class at a time without decompiling the entire APK.
 Filter by class name, package path or descriptor, then click a result or
 press Enter for the first match. Find text in the code or copy the class.
 
@@ -291,7 +309,7 @@ press Enter for the first match. Find text in the code or copy the class.
    `edited_signed.apk` using the configured signer. Neither output
    overwrites existing files. An unsigned build survives signing failure.
 
-The explorer uses a temporary native project and reassembles only the
+The explorer uses a temporary decoded folder and reassembles only the
 modified DEX files. Other DEX files and resource contents pass through
 unchanged. The original APK stays intact. The native assembler's format and
 size limits apply. A saved edit can still have syntax errors that surface at
@@ -299,7 +317,7 @@ build time. Return to the editor to fix them and retry.
 
 ### Session restore
 
-The app remembers the active tab, APK, project, output folders and names,
+The app remembers the active tab, APK, decoded folder, output folders and names,
 log filters, selected class, search, viewer scroll position and editor line.
 A launch argument for a different APK takes priority. Live device connections,
 running jobs, reports and console output are excluded.
@@ -310,12 +328,20 @@ text, up to 64 MiB per APK. Identical copies share edits. If the APK changes
 on disk, reload it before building. To clear this history, close PulseAPK
 and remove the session file and the desired edit files.
 
-The in-app **Actions** menu shows available shortcuts. Use Command on macOS
+The [top menu bar](images/rust-menu-bar.png) groups commands under File,
+Edit, View, Tools and Help. F10 opens File. Navigate with the arrow keys,
+press Enter to choose a command or Escape to dismiss. Empty consoles start
+collapsed. **View → Console** shows or hides the panel per tab. The minus
+button collapses it without discarding the log.
+
+Use Command on macOS
 or Ctrl on Windows and Linux with the following keys.
 
 | Key | Action |
 | --- | --- |
 | O | Open APK |
+| Shift+O | Open a decoded folder in Build APK |
+| Grave accent | Toggle the console |
 | 1–9 | Select a tab in sidebar order (2 opens Explore Smali Code) |
 | , | Open Settings |
 | Enter | Run the current tab's main action when available |
@@ -338,19 +364,19 @@ or Ctrl on Windows and Linux with the following keys.
    **Check tools**, then **Save** to retain your preferences.
 3. Select your APK in the sidebar and an output folder in Decompile. Optionally extract
    beside the APK. Each decode uses a separate subfolder. On success, Build APK
-   receives the project path. Choose a destination outside the project and an
-   APK name. With **Sign APK** enabled by default, building `demo.apk` also
-   creates `demo_signed.apk` using the signer's default debug key. Existing
+   receives the decoded folder. Adjust the suggested destination and APK
+   name if needed. With **Sign APK** enabled by default, building `demo.apk` also
+   creates `demo_signed.apk` using the selected key. Existing
    outputs are never replaced. If signing fails, the unsigned file remains
    available to retry in the standalone Sign APK screen. Apktool may write
-   intermediate files inside the project. **Open** reveals the output folder.
+   intermediate files inside the decoded folder. **Open** reveals the output folder.
 4. Enable Device Tools and refresh the device list. Choose an online device
    to display its model, Android version, SDK and CPU ABI. **Screenshot** asks
    for a new PNG path before capturing the selected screen once. It saves
    directly to the computer. Offline and unauthorized devices stay in the
    console. Copy copies the filtered console tail, which can contain local
    paths and device identifiers.
-5. Drop an APK on any tab, or drop a project directory on
+5. Drop an APK on any tab, or drop a decoded directory on
    Build APK or APK Analyser. Decode Resources and Decode Sources default
    to enabled. Keep resources enabled for resource review.
 
@@ -399,7 +425,7 @@ missing language values.
 
 ## APK Analyser
 
-**Project structure** reads a decoded manifest and summarizes Smali files,
+**APK structure** reads a decoded manifest and summarizes Smali files,
 classes and methods across multiple DEX folders. It checks class counts and
 method boundaries, skips links and optionally excludes library folders from
 the bundled path list. The checker does not interpret bytecode. It omits

@@ -1,0 +1,221 @@
+use super::*;
+use iced::widget::{column, mouse_area, opaque, row, stack};
+use navigation::{Action, PAGES};
+
+const HEADINGS: [&str; 5] = ["BarFile", "BarEdit", "BarView", "BarTools", "BarHelp"];
+const HEIGHT: f32 = 36.;
+const WIDTH: f32 = 94.;
+
+use iced::keyboard::key::Named;
+
+impl App {
+    fn commands(&self, menu: usize) -> Vec<(&'static str, String, Option<Msg>)> {
+        let modifier = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        let mut commands = Vec::new();
+        let mut add = |key: &'static str, keys: &str, msg: Option<Msg>| {
+            let shortcut = if keys.is_empty() {
+                String::new()
+            } else {
+                format!("{modifier}{keys}").replace("⌘Shift+", "⇧⌘")
+            };
+            commands.push((key, shortcut, msg))
+        };
+        let shortcut = |a| Some(Msg::Shortcut(a));
+        let explore = self.page == Explore;
+        match menu {
+            0 => {
+                add("OpenApk", "O", shortcut(Action::Open));
+                add("OpenDecoded", "Shift+O", shortcut(Action::Folder));
+                add(
+                    "Save",
+                    "S",
+                    (explore || self.page == Tool(Job::Check))
+                        .then_some(Msg::Shortcut(Action::SaveEdit)),
+                );
+                add("MenuSettings", ",", Some(Msg::Page(Tool(Job::Check))));
+                add("BarQuit", "", Some(Msg::Close));
+            }
+            1 => {
+                add(
+                    "ClassFilter",
+                    "F",
+                    explore.then_some(Msg::Shortcut(Action::Find)),
+                );
+                add(
+                    "FindCode",
+                    "Shift+F",
+                    explore.then_some(Msg::Shortcut(Action::Code)),
+                );
+                add(
+                    "NextMatch",
+                    "G",
+                    explore.then_some(Msg::Shortcut(Action::Next)),
+                );
+                add(
+                    "CopyLog",
+                    "",
+                    (!self.console.is_empty()).then_some(Msg::Copy),
+                );
+            }
+            2 => {
+                for (i, (page, key, _)) in PAGES.into_iter().take(6).enumerate() {
+                    if page != Tool(Job::Devices) || self.settings.is_device_tools_enabled {
+                        add(key, &(i + 1).to_string(), Some(Msg::Page(page)))
+                    }
+                }
+                add("ConsoleLog", "`", Some(Msg::ToggleConsole));
+            }
+            3 => {
+                let key = match self.page {
+                    Explore => "Rescan",
+                    Reports => "Structure",
+                    Tool(Job::Devices) => "DeviceToolsRefreshDevices",
+                    Tool(Job::Check) => "Check",
+                    _ => "Run",
+                };
+                add(key, "Enter", self.run_action());
+                if matches!(self.page, Reports | Tool(Job::Build)) {
+                    add(
+                        "DecodeHere",
+                        "",
+                        (!self.apk.is_empty()).then_some(Msg::PrepareProject),
+                    );
+                }
+                if explore {
+                    let enabled = self.explorer.has_changes();
+                    add(
+                        "MenuBuild",
+                        "",
+                        enabled.then_some(Msg::Explorer(explorer::Event::Build(false))),
+                    );
+                    add(
+                        "RebuildSign",
+                        "",
+                        enabled.then_some(Msg::Explorer(explorer::Event::Build(true))),
+                    );
+                }
+                if self.settings.is_device_tools_enabled {
+                    add(
+                        "DeviceToolsHeader",
+                        "7",
+                        Some(Msg::Page(Tool(Job::Devices))),
+                    );
+                }
+                add("MenuSettings", "8", Some(Msg::Page(Tool(Job::Check))));
+            }
+            _ => {
+                add("MenuAbout", "9", Some(Msg::Page(About)));
+                add(
+                    "About_ProjectPage",
+                    "",
+                    Some(Msg::Website(Website::Project)),
+                );
+                add("SupportWork", "", Some(Msg::Website(Website::Support)));
+            }
+        }
+        commands
+    }
+    pub(super) fn menu_key(&mut self, key: Named) -> Task<Msg> {
+        let Some(menu) = self.menu else {
+            return Task::none();
+        };
+        match key {
+            Named::ArrowLeft | Named::ArrowRight => {
+                let shift = if key == Named::ArrowRight {
+                    1
+                } else {
+                    HEADINGS.len() - 1
+                };
+                return self.update(Msg::Menu(Some((menu + shift) % HEADINGS.len())));
+            }
+            Named::ArrowUp | Named::ArrowDown => {
+                let items = self.commands(menu);
+                let n = items.len();
+                let down = key == Named::ArrowDown;
+                let start = self.menu_cursor.unwrap_or(if down { n - 1 } else { 0 });
+                self.menu_cursor = (1..=n)
+                    .map(|step| (start + if down { step } else { n - step }) % n)
+                    .find(|i| items[*i].2.is_some());
+            }
+            Named::Enter => {
+                if let Some(i) = self.menu_cursor
+                    && let Some((_, _, Some(msg))) = self.commands(menu).into_iter().nth(i)
+                {
+                    return self.update(msg);
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    pub(super) fn with_menubar<'a>(&'a self, body: Element<'a, Msg>) -> Element<'a, Msg> {
+        let idle = self.running.is_none();
+        let mut bar = row![].padding([0, 8]).align_y(iced::Center).height(HEIGHT);
+        for (i, key) in HEADINGS.iter().enumerate() {
+            let active = self.menu == Some(i);
+            let item = button(text(self.tr(key)).size(14).center().width(Fill))
+                .style(move |t, status| {
+                    if active {
+                        design::secondary(t, status)
+                    } else {
+                        button::text(t, status)
+                    }
+                })
+                .width(WIDTH)
+                .padding([6, 2])
+                .on_press_maybe(idle.then_some(Msg::Menu((!active).then_some(i))));
+            let mut area = mouse_area(item);
+            if self.menu.is_some() && !active {
+                area = area.on_enter(Msg::Menu(Some(i)))
+            }
+            bar = bar.push(area);
+        }
+        let mut blank = mouse_area(space().width(Fill).height(HEIGHT));
+        if self.menu.is_some() {
+            blank = blank.on_press(Msg::Menu(None))
+        }
+        let bar = container(bar.push(blank)).width(Fill).style(design::rail);
+        let mut layers = stack![body].height(Fill).width(Fill);
+        if let Some(menu) = self.menu {
+            let mut list = column![].width(324).padding(5).spacing(1);
+            for (i, (key, keys, action)) in self.commands(menu).into_iter().enumerate() {
+                let selected = self.menu_cursor == Some(i);
+                let checked = matches!(action,Some(Msg::ToggleConsole) if self.console_visible())
+                    || matches!(action,Some(Msg::Page(p)) if p==self.page);
+                let label = row![
+                    text(if checked { "✓" } else { "" }).width(18),
+                    text(self.tr(key)).width(Fill).size(14),
+                    text(keys).size(12).style(design::muted)
+                ]
+                .align_y(iced::Center);
+                list = list.push(
+                    button(label)
+                        .padding([7, 10])
+                        .width(Fill)
+                        .style(move |t, status| {
+                            if selected {
+                                design::secondary(t, status)
+                            } else {
+                                button::text(t, status)
+                            }
+                        })
+                        .on_press_maybe(action),
+                );
+            }
+            layers = layers
+                .push(opaque(
+                    mouse_area(space().width(Fill).height(Fill)).on_press(Msg::Menu(None)),
+                ))
+                .push(row![
+                    space().width(8. + WIDTH * menu as f32),
+                    opaque(container(list).style(design::panel))
+                ]);
+        }
+        column![bar, layers].height(Fill).into()
+    }
+}

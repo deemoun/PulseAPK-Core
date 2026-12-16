@@ -4,6 +4,7 @@ mod design;
 mod devices;
 mod explorer;
 mod fixture;
+mod menubar;
 mod navigation;
 use design::{BOLD, MEDIUM, icon};
 mod i18n;
@@ -41,6 +42,7 @@ fn main() -> iced::Result {
 
 #[derive(Clone, Copy, Debug)]
 enum Field {
+    OpenFolder,
     Project,
     Apk,
     Output,
@@ -52,6 +54,9 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    Menu(Option<usize>),
+    MenuKey(iced::keyboard::key::Named),
+    ToggleConsole,
     Website(Website),
     Close,
     Checkpoint,
@@ -137,6 +142,9 @@ struct App {
     folder: String,
     status: String,
     console: String,
+    menu: Option<usize>,
+    menu_cursor: Option<usize>,
+    console_open: Option<bool>,
     console_filter: String,
     running: Option<Running>,
 }
@@ -192,6 +200,9 @@ impl App {
             unsigned: String::new(),
             folder: String::new(),
             console: String::new(),
+            menu: None,
+            menu_cursor: None,
+            console_open: None,
             console_filter: String::new(),
             running: None,
         }
@@ -214,8 +225,32 @@ impl App {
                 _ => None,
             })
         };
+        let menu_keys = if self.menu.is_some() {
+            iced::event::listen_with(|event, _, _| {
+                use iced::keyboard::{Key, key::Named};
+                match event {
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key:
+                            Key::Named(
+                                key @ (Named::ArrowUp
+                                | Named::ArrowDown
+                                | Named::ArrowLeft
+                                | Named::ArrowRight
+                                | Named::Enter),
+                            ),
+                        modifiers,
+                        ..
+                    }) if !modifiers.command() => Some(Msg::MenuKey(key)),
+                    iced::Event::Window(iced::window::Event::Unfocused) => Some(Msg::Menu(None)),
+                    _ => None,
+                }
+            })
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             events,
+            menu_keys,
             iced::time::every(Duration::from_secs(3)).map(|_| Msg::Checkpoint),
             iced::window::close_requests().map(|_| Msg::Close),
         ])
@@ -233,7 +268,35 @@ impl App {
         }
     }
 
+    fn console_visible(&self) -> bool {
+        self.console_open.unwrap_or_else(|| {
+            !self.console.trim().is_empty() && !matches!(self.page, Explore | About | Reports)
+        })
+    }
+
+    fn select_folder(&mut self, value: String) {
+        if self.project != value {
+            self.name = pulse_workflows::build::suggested_name(std::path::Path::new(&value));
+            self.project = value;
+            self.report = None;
+        }
+    }
+
     fn update(&mut self, msg: Msg) -> Task<Msg> {
+        if !matches!(
+            &msg,
+            Msg::Tick
+                | Msg::Checkpoint
+                | Msg::Explorer(
+                    explorer::Event::Scroll(..)
+                        | explorer::Event::Loaded(..)
+                        | explorer::Event::Indexed(..)
+                )
+                | Msg::MenuKey(_)
+                | Msg::Menu(_)
+        ) {
+            self.menu = None;
+        }
         match msg {
             Msg::Checkpoint => {
                 if let Err(e) = self.checkpoint() {
@@ -295,6 +358,15 @@ impl App {
                     };
                 }
             }
+            Msg::MenuKey(key) => return self.menu_key(key),
+            Msg::Menu(menu) => {
+                self.menu_cursor = None;
+                self.menu = menu;
+                if menu.is_some() {
+                    return iced::widget::operation::focus("menu-bar");
+                }
+            }
+            Msg::ToggleConsole => self.console_open = Some(!self.console_visible()),
             Msg::ConsoleFilter(value) => self.console_filter = value,
             Msg::Copy => return iced::clipboard::write(self.visible_log()),
             Msg::Cancel => {
@@ -383,8 +455,7 @@ impl App {
                         };
                         let value = path.display().to_string();
                         if job == Some(Job::Decode) {
-                            self.project = value.clone();
-                            self.report = None;
+                            self.select_folder(value.clone());
                         }
                         format!("{} • {value}", self.tr("Saved"))
                     }
@@ -472,7 +543,7 @@ impl App {
             Msg::Page(page) => return self.navigate(page),
             Msg::Dropped(path) => {
                 if path.is_dir() {
-                    self.project = path.display().to_string();
+                    self.select_folder(path.display().to_string());
                     if self.page != Reports {
                         return self.navigate(Tool(Job::Build));
                     }
@@ -652,7 +723,11 @@ impl App {
             }
             Msg::Edit(field, value) => match field {
                 Field::Apk => return self.select_apk(value),
-                Field::Project => self.project = value,
+                Field::Project => self.select_folder(value),
+                Field::OpenFolder => {
+                    self.select_folder(value);
+                    return self.navigate(Tool(Job::Build));
+                }
                 Field::Output => self.folder = value,
                 Field::Java => self.settings.java_path = value,
                 Field::Apktool => self.settings.apktool_path = value,
@@ -678,7 +753,9 @@ impl App {
                     async move {
                         let picker = rfd::AsyncFileDialog::new();
                         let handle = match field {
-                            Field::Project | Field::Output => picker.pick_folder().await,
+                            Field::OpenFolder | Field::Project | Field::Output => {
+                                picker.pick_folder().await
+                            }
                             Field::Apk => picker.add_filter("APK", &["apk"]).pick_file().await,
                             _ => picker.pick_file().await,
                         };
@@ -829,9 +906,18 @@ impl App {
     }
     fn field<'a>(&self, label: &'static str, field: Field, value: &'a str) -> Element<'a, Msg> {
         let enabled = self.running.is_none();
+        let hint = match field {
+            Field::Output if self.page == Tool(Job::Build) && !self.project.is_empty() => {
+                pulse_workflows::build::default_destination(std::path::Path::new(&self.project))
+                    .display()
+                    .to_string()
+            }
+            Field::Project => self.tr("DropProject").to_owned(),
+            _ => "…".to_owned(),
+        };
         row![
             text(self.tr(label)).width(128).size(14),
-            text_input("…", value)
+            text_input(&hint, value)
                 .style(design::input)
                 .padding(9)
                 .on_input_maybe(enabled.then_some(move |v| Msg::Edit(field, v))),
@@ -845,10 +931,10 @@ impl App {
     }
     fn project_input(&self) -> Column<'_, Msg> {
         let mut fields =
-            column![self.field("SelectProjectFolder", Field::Project, &self.project)].spacing(8);
-        if !self.apk.is_empty() {
+            column![self.field("DecodedFolder", Field::Project, &self.project)].spacing(8);
+        if !self.apk.is_empty() && self.project.is_empty() {
             fields = fields.push(
-                button(self.tr("ProjectFromApk"))
+                button(self.tr("DecodeHere"))
                     .style(button::text)
                     .on_press_maybe(self.running.is_none().then_some(Msg::PrepareProject)),
             );
@@ -1250,7 +1336,7 @@ impl App {
             if active {
                 title = self.tr(match page {
                     Tool(Job::Decode) => "DecompileHeader",
-                    Tool(Job::Build) => "BuildHeader",
+                    Tool(Job::Build) => "MenuBuild",
                     Tool(Job::Check) => "SettingsHeader",
                     Reports => "AnalyserHeader",
                     _ => key,
@@ -1283,7 +1369,7 @@ impl App {
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
         }
-        let heading = row![text(title).size(27).font(BOLD).width(Fill), self.menu()]
+        let heading = row![text(title).size(27).font(BOLD).width(Fill)]
             .spacing(10)
             .align_y(iced::Center);
         let mut body = column![heading]
@@ -1333,36 +1419,36 @@ impl App {
                 if job == Job::Build {
                     body = body.push(self.project_input());
                 }
-                let mut source = row![
-                    text(if job == Job::Build {
-                        self.tr("BuildHeader")
-                    } else if self.apk.is_empty() {
-                        self.tr("DropApk")
-                    } else {
-                        &self.apk
-                    })
-                    .size(14)
-                    .width(Fill)
-                ]
-                .spacing(10)
-                .align_y(iced::Center);
-                if job == Job::Sign && !self.unsigned.is_empty() && self.unsigned != self.apk {
+                if job != Job::Build {
+                    let mut source = row![
+                        text(if self.apk.is_empty() {
+                            self.tr("DropApk")
+                        } else {
+                            &self.apk
+                        })
+                        .size(14)
+                        .width(Fill)
+                    ]
+                    .spacing(10)
+                    .align_y(iced::Center);
+                    if job == Job::Sign && !self.unsigned.is_empty() && self.unsigned != self.apk {
+                        source = source.push(
+                            button(self.tr("UseBuilt"))
+                                .style(design::secondary)
+                                .on_press_maybe(
+                                    idle.then(|| Msg::Edit(Field::Apk, self.unsigned.clone())),
+                                ),
+                        );
+                    }
                     source = source.push(
-                        button(self.tr("UseBuilt"))
-                            .style(design::secondary)
+                        button(text(self.tr("Run")).size(15).font(MEDIUM))
+                            .padding([11, 24])
                             .on_press_maybe(
-                                idle.then(|| Msg::Edit(Field::Apk, self.unsigned.clone())),
+                                (idle && !self.input(job).is_empty()).then_some(Msg::Start(job)),
                             ),
                     );
+                    body = body.push(container(source).padding(14).style(design::panel));
                 }
-                source = source.push(
-                    button(text(self.tr("Run")).size(15).font(MEDIUM))
-                        .padding([11, 24])
-                        .on_press_maybe(
-                            (idle && !self.input(job).is_empty()).then_some(Msg::Start(job)),
-                        ),
-                );
-                body = body.push(container(source).padding(14).style(design::panel));
                 if job != Job::Decode {
                     body = body.push(self.field("OutputFolder", Field::Output, &self.folder));
                 }
@@ -1406,6 +1492,16 @@ impl App {
                             );
                         if s.sign_apk {
                             body = body.push(self.sign_controls())
+                        }
+                        if job == Job::Build {
+                            body = body.push(
+                                button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
+                                    .padding([11, 24])
+                                    .on_press_maybe(
+                                        (idle && !self.project.is_empty())
+                                            .then_some(Msg::Start(Job::Build)),
+                                    ),
+                            );
                         }
                     }
                     Job::Decode => {
@@ -1457,7 +1553,7 @@ impl App {
                                 destination.push(text(self.tr("ExtractToApkFolder")).size(14));
                         }
                         destination = destination
-                            .push(text(self.tr("OutputHint")).size(13).style(design::muted));
+                            .push(text(self.tr("DecodeHint")).size(13).style(design::muted));
                         body = body.push(row![options, destination].spacing(24).padding([8, 4]));
                     }
                     Job::Sign => body = body.push(self.sign_controls()),
@@ -1500,6 +1596,16 @@ impl App {
                         .on_press(Msg::Reveal),
                 );
             }
+            if idle
+                && self.page == Tool(Job::Decode)
+                && self
+                    .reveal
+                    .as_ref()
+                    .is_some_and(|p| p == std::path::Path::new(&self.project))
+            {
+                status =
+                    status.push(button(self.tr("MenuBuild")).on_press(Msg::Page(Tool(Job::Build))));
+            }
             content = content.push(status)
         }
         if self.page == Tool(Job::Check) {
@@ -1516,9 +1622,7 @@ impl App {
                 .spacing(10),
             );
         }
-        if !matches!(self.page, About | Reports | Explore)
-            && (self.page != Tool(Job::Check) || !self.console.is_empty() || !idle)
-        {
+        if self.console_visible() {
             let output = column![
                 row![
                     icon(design::TERMINAL),
@@ -1531,7 +1635,8 @@ impl App {
                         .size(14),
                     button(self.tr("Copy"))
                         .style(button::text)
-                        .on_press(Msg::Copy)
+                        .on_press(Msg::Copy),
+                    button("−").style(button::text).on_press(Msg::ToggleConsole)
                 ]
                 .spacing(9)
                 .align_y(iced::Center),
@@ -1593,17 +1698,56 @@ impl App {
         .width(290)
         .height(Fill);
         let main = content.padding(28).width(Fill);
-        if self.lang() == 8 {
-            row![main, sidebar].into()
+        let body = if self.lang() == 8 {
+            row![main, sidebar]
         } else {
-            row![sidebar, main].into()
-        }
+            row![sidebar, main]
+        };
+        self.with_menubar(body.height(Fill).into())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_name_and_console_follow_tab() {
+        let mut app = App::new();
+        app.settings.is_device_tools_enabled = true;
+        for (page, ..) in navigation::PAGES {
+            let _ = app.update(Msg::Page(page));
+            assert!(!app.console_visible());
+        }
+        let _ = app.update(Msg::Page(Tool(Job::Decode)));
+        let _ = app.update(Msg::Done(Some(Job::Decode), Ok(Some("Example.1".into()))));
+        assert!(app.console_visible());
+        let _ = app.update(Msg::Page(Tool(Job::Build)));
+        assert!(!app.console_visible());
+        assert!(app.folder.is_empty());
+        assert_eq!(app.name, "Example.1.apk");
+        let _ = app.update(Msg::Name("custom.apk".into()));
+        let _ = app.update(Msg::Page(Reports));
+        let _ = app.update(Msg::Page(Tool(Job::Build)));
+        assert_eq!(app.name, "custom.apk");
+        let _ = app.update(Msg::Edit(Field::Project, "Next folder".into()));
+        assert_eq!(app.name, "Next folder.apk");
+        let _ = app.update(Msg::ToggleConsole);
+        assert!(app.console_visible());
+        for menu in 0..5 {
+            let _ = app.update(Msg::Menu(Some(menu)));
+            let _ = app.view();
+        }
+        use iced::keyboard::key::Named;
+        let _ = app.update(Msg::Menu(Some(1)));
+        let _ = app.update(Msg::MenuKey(Named::ArrowRight));
+        assert_eq!(app.menu, Some(2));
+        let _ = app.update(Msg::MenuKey(Named::ArrowDown));
+        let _ = app.update(Msg::MenuKey(Named::ArrowDown));
+        let _ = app.update(Msg::MenuKey(Named::Enter));
+        assert_eq!(app.page, Explore);
+        assert!(app.menu.is_none() && !app.console_visible());
+    }
+
     #[test]
     fn patch_and_diagnostics_are_independent() {
         let mut app = App::new();

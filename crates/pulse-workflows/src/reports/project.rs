@@ -177,7 +177,7 @@ impl Report {
             }
         }
         let native_files = project.join("files");
-        let files = if project.join(pulse_platform::project::MARKER).is_file() {
+        let files = if pulse_platform::project::legacy(project) {
             if !native_files.symlink_metadata()?.is_dir() {
                 return Err(io::Error::other("Invalid native project files"));
             }

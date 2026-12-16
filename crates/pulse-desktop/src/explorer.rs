@@ -109,6 +109,9 @@ pub(super) fn short(s: &str, n: usize) -> String {
     )
 }
 impl Explorer {
+    pub fn has_changes(&self) -> bool {
+        self.dirty || !self.edits.is_empty()
+    }
     pub fn is_editing(&self) -> bool {
         self.editor.is_some()
     }
@@ -643,7 +646,7 @@ impl App {
         } else {
             right = right.push(error());
         }
-        let can_build = idle && (!e.edits.is_empty() || e.dirty);
+        let can_build = idle && e.has_changes();
         let signer = if self.settings.custom_keystore.is_some() {
             self.tr("CustomKey")
         } else if self.settings.use_uber_signer {
