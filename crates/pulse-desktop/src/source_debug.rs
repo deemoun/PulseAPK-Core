@@ -103,7 +103,7 @@ impl App {
                 self.source.output = None;
             }
             Setup(on) => self.source.setup = on,
-            Copy => return iced::clipboard::write(backend::SETUP.into()),
+            Copy => return crate::feedback::copy(backend::SETUP.into()),
             Build => {
                 let Some(root) = self.source.root.clone() else {
                     return Task::none();

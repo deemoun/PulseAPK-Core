@@ -1,6 +1,17 @@
 // Embed the existing translations without requiring .NET at build time.
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
+fn placeholders(s: &str) -> Vec<&str> {
+    let mut fields: Vec<_> = s
+        .split('{')
+        .skip(1)
+        .filter_map(|part| part.split_once('}').map(|p| p.0))
+        .filter(|p| p.starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    fields.sort_unstable();
+    fields
+}
+
 fn build_icons() {
     use image::{
         ExtendedColorType,
@@ -56,6 +67,7 @@ fn main() {
     let mut output = String::from(
         "pub fn lookup(locale:&str,key:&str)->Option<&'static str>{match (locale,key){\n",
     );
+    let mut expected = BTreeMap::<String, Vec<String>>::new();
     for (i, locale) in [
         "en-US", "ru-RU", "uk-UA", "es-ES", "zh-CN", "de-DE", "fr-FR", "pt-BR", "ar-SA",
     ]
@@ -86,6 +98,28 @@ fn main() {
         }
         for (key, values) in &custom {
             strings.insert(*key, values[i]);
+        }
+        if i == 0 {
+            for (key, value) in &strings {
+                expected.insert(
+                    key.to_string(),
+                    placeholders(value).into_iter().map(str::to_owned).collect(),
+                );
+            }
+        }
+        for (key, fields) in &expected {
+            let value = strings
+                .get(key.as_str())
+                .unwrap_or_else(|| panic!("Missing {locale} translation for {key}"));
+            assert!(
+                !value.trim().is_empty(),
+                "Empty {locale} translation for {key}"
+            );
+            assert_eq!(
+                placeholders(value),
+                *fields,
+                "Translation arguments differ for {locale} {key}"
+            );
         }
         for (key, value) in strings {
             output.push_str(&format!("({locale:?},{key:?})=>Some({value:?}),\n"))

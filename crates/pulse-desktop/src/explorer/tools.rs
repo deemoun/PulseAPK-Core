@@ -699,19 +699,24 @@ impl Explorer {
             self.java = None;
             target
         } else {
-            let mut map = match pulse_dex::java_view(&src.text) {
-                Ok(j) => j,
-                Err(err) => {
-                    self.tools.message = Some(err.to_string());
-                    return Task::none();
-                }
-            };
-            let source = match Source::new(std::mem::take(&mut map.text)) {
-                Ok(s) => s,
-                Err(err) => {
-                    self.tools.message = Some(err);
-                    return Task::none();
-                }
+            let (map, source) = if let Some(other) = self.browser.other.take() {
+                (other.map, other.src)
+            } else {
+                let mut map = match pulse_dex::java_view(&src.text) {
+                    Ok(j) => j,
+                    Err(err) => {
+                        self.tools.message = Some(err.to_string());
+                        return Task::none();
+                    }
+                };
+                let source = match Source::new(std::mem::take(&mut map.text)) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        self.tools.message = Some(err);
+                        return Task::none();
+                    }
+                };
+                (map, source)
             };
             let target = map.java_line(at + 1).map(|n| n - 1).unwrap_or_else(|| {
                 (0..source.rows.len())
@@ -776,6 +781,96 @@ mod tests {
     }
     fn selected(e: &Explorer) -> &str {
         e.source.as_ref().unwrap().line(e.matches[e.hit])
+    }
+    #[tokio::test]
+    async fn crash_restores_only_unsaved_editor_and_discard_is_final() {
+        use text_editor::{Action as A, Cursor, Edit, Position};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("example.apk");
+        let dir = tmp.path().join("session");
+        fixture(&path, "v1");
+        let mut app = open(&path).await;
+        app.session = Some(dir.clone());
+        let id = app.explorer.selected.unwrap();
+        let _ = app.work_event(work::Action::Pin(id));
+        let _ = app.browse(browser::Action::Zoom(1));
+        let _ = app.extra_event(extra::Action::Mark(id, 1));
+        let _ = app.explorer_event(Event::Toggle);
+        let _ = app.explorer_event(Event::Edit(A::Edit(Edit::Paste(Arc::new(
+            "# привет\n".into(),
+        )))));
+        let cursor = Cursor {
+            position: Position { line: 1, column: 3 },
+            selection: None,
+        };
+        app.explorer.editor.as_mut().unwrap().move_to(cursor);
+        let text = app.explorer.editor.as_ref().unwrap().text();
+        app.checkpoint().unwrap();
+        assert!(app.explorer.edits.is_empty());
+        drop(app);
+        let mut app = App::new();
+        let task = app.restore(dir.clone());
+        finish(&mut app, task).await;
+        let e = &app.explorer;
+        assert!(e.dirty && e.pinned(id));
+        assert!(e.library.marks.contains(&(id, 1)));
+        assert_eq!(e.browser.zoom, 1);
+        assert_eq!(e.editor.as_ref().unwrap().text(), text);
+        assert_eq!(
+            e.editor.as_ref().unwrap().cursor().position,
+            cursor.position
+        );
+        assert!(e.edits.is_empty());
+        assert!(app.toast.is_some());
+        let _ = app.work_event(work::Action::CloseCurrent);
+        let _ = app.work_event(work::Action::Resolve(false));
+        drop(app);
+        let mut next = App::new();
+        let task = next.restore(dir);
+        finish(&mut next, task).await;
+        assert!(!next.explorer.dirty);
+        assert_ne!(next.explorer.editor.as_ref().unwrap().text(), text);
+    }
+    #[tokio::test]
+    async fn recovery_is_scoped_to_apk_and_cleared_on_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("test.apk");
+        let dir = tmp.path().join("session");
+        fixture(&path, "original");
+        let mut app = open(&path).await;
+        app.session = Some(dir.clone());
+        let _ = app.explorer_event(Event::Toggle);
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::Edit(
+            text_editor::Edit::Insert('#'),
+        )));
+        app.checkpoint().unwrap();
+        let index = app.explorer.index.clone().unwrap();
+        assert!(recovery::load(&dir, &index).unwrap().is_some());
+        fixture(&path, "completely different");
+        let other = Index::open(&path).unwrap();
+        assert!(recovery::load(&dir, &other).unwrap().is_none());
+        assert!(app.save_editor());
+        assert!(recovery::load(&dir, &index).unwrap().is_none());
+    }
+    #[test]
+    fn large_class_split_reuses_java_source() {
+        let mut app = App::new();
+        let mut code = String::from(".class public Ldemo/Mega;\n.super Ljava/lang/Object;\n");
+        for n in 0..2000 {
+            code.push_str(&format!(
+                ".method public static task{n}()V\n    .locals 0\n    return-void\n.end method\n"
+            ));
+        }
+        let e = &mut app.explorer;
+        e.source = Some(Arc::new(Source::new(code).unwrap()));
+        e.browser.split = true;
+        e.rebuild_split();
+        let ptr = e.browser.other.as_ref().unwrap().src.text.as_ptr();
+        let _ = app.explorer_event(Event::SwitchView);
+        let java = app.explorer.java.as_ref().unwrap();
+        assert_eq!(java.source.text.as_ptr(), ptr);
+        assert!(java.source.text.contains("task1999"));
+        assert!(app.explorer.browser.other.is_none());
     }
     #[tokio::test]
     async fn tabs_save_restore_and_close() {
@@ -1175,6 +1270,22 @@ mod tests {
             app.explorer.tools.message
         );
         let _ = app.explorer_event(Event::SwitchView);
+        // Exercise the actual editor and diff on the indexed class without saving to disk.
+        let _ = app.explorer_event(Event::Toggle);
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new("# test\n".into())),
+        )));
+        let diff = app.review_event(review::Action::Diff);
+        finish(&mut app, diff).await;
+        assert!(app.explorer.review.diff.is_some());
+        let _ = app.view();
+        let _ = app.work_event(work::Action::Travel(false));
+        assert_eq!(app.explorer.editor.as_ref().unwrap().text(), original.text);
+        let _ = app.work_event(work::Action::Travel(true));
+        assert!(app.explorer.dirty);
+        let _ = app.work_event(work::Action::Travel(false));
+        assert!(!app.explorer.dirty);
+        let _ = app.explorer_event(Event::Toggle);
         if std::env::var_os("PULSE_TEST_FULL_INDEX").is_some() {
             send(&mut app, Action::Symbol(name.clone())).await;
             send(&mut app, Action::Lookup(false)).await;

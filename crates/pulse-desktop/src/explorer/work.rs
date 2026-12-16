@@ -13,6 +13,8 @@ pub(super) struct Tab {
     #[serde(default)]
     pub pinned: bool,
     row: usize,
+    #[serde(default)]
+    column: usize,
     pub java: bool,
     pub split: bool,
     editing: bool,
@@ -125,6 +127,10 @@ impl Explorer {
                 .tabs
                 .iter()
                 .any(|t| Some(t.id) == self.selected && t.pinned),
+            column: self
+                .editor
+                .as_ref()
+                .map_or(0, |c| c.cursor().position.column),
             row: self.active_row(),
             java: self.java.is_some(),
             split: self.browser.split,
@@ -178,11 +184,12 @@ impl Explorer {
     }
     pub(super) fn resume_tab(&mut self, id: usize) -> Option<Task<Msg>> {
         let tab = self.work.tabs.iter().find(|t| t.id == id)?;
-        let (editing, line) = (tab.editing, tab.row);
+        let (editing, line, column) = (tab.editing, tab.row, tab.column);
         self.find = tab.find.clone();
         self.search();
         if editing && self.java.is_none() {
             self.edit(line);
+            self.position_editor(line, column);
             return Some(Task::none());
         }
         if line == 0 && self.find.is_empty() {
@@ -319,6 +326,14 @@ impl App {
                     if save && !self.save_editor() {
                         self.explorer.work.dialog = Some(pending);
                         self.explorer.work.save_error = Some(self.status.clone());
+                        return Task::none();
+                    }
+                    if !save
+                        && let Some(dir) = self.session.as_deref()
+                        && let Err(err) = self.explorer.clear_draft(dir)
+                    {
+                        self.explorer.work.dialog = Some(pending);
+                        self.explorer.work.save_error = Some(err.to_string());
                         return Task::none();
                     }
                     self.explorer.dirty = false;

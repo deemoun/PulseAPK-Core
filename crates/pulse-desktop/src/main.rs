@@ -4,6 +4,7 @@ mod debugger;
 mod design;
 mod devices;
 mod explorer;
+mod feedback;
 mod fixture;
 mod menubar;
 mod navigation;
@@ -129,6 +130,10 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    WindowWidth(f32),
+    Notice(&'static str),
+    Expire,
+    Dismiss,
     ReleaseChecked(Option<pulse_platform::updates::Update>),
     PromptAnswer(bool),
     Blocked,
@@ -226,6 +231,9 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 struct App {
+    toast: Option<feedback::Toast>,
+    compact: bool,
+    wide_override: bool,
     rail: bool,
     overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
@@ -286,9 +294,12 @@ impl App {
         Self {
             settings,
             status,
+            toast: None,
             palette: None,
             recent_apks: vec![],
             session: None,
+            compact: false,
+            wide_override: false,
             rail: false,
             overview: Default::default(),
             prompt: None,
@@ -390,7 +401,18 @@ impl App {
         };
         Subscription::batch([
             events,
+            iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Window(iced::window::Event::Resized(size)) => {
+                    Some(Msg::WindowWidth(size.width))
+                }
+                _ => None,
+            }),
             menu_keys,
+            if self.toast.is_some() {
+                iced::time::every(Duration::from_millis(300)).map(|_| Msg::Expire)
+            } else {
+                Subscription::none()
+            },
             if self.page == Explore && self.explorer.check_due() && self.running.is_none() {
                 iced::time::every(Duration::from_millis(250))
                     .map(|_| explorer::review::msg(explorer::review::Action::Tick))
@@ -465,6 +487,9 @@ impl App {
                 | Msg::OverviewReady(..)
                 | Msg::ReleaseChecked(_)
                 | Msg::ScriptSupport(..)
+                | Msg::Expire
+                | Msg::Notice(_)
+                | Msg::Dismiss
                 | Msg::Checkpoint
                 | Msg::Explorer(
                     explorer::Event::Review(
@@ -482,6 +507,20 @@ impl App {
         }
         match msg {
             Msg::Palette(a) => return self.palette_event(a),
+            Msg::Notice(label) => {
+                self.toast = Some(feedback::Toast::new(label));
+                return Task::none();
+            }
+            Msg::Dismiss => {
+                self.toast = None;
+                return Task::none();
+            }
+            Msg::Expire => {
+                if self.toast.as_ref().is_some_and(feedback::Toast::expired) {
+                    self.toast = None;
+                }
+                return Task::none();
+            }
             Msg::Blocked => return Task::none(),
             Msg::ReleaseChecked(update) => {
                 self.choose_prompt(update);
@@ -565,7 +604,7 @@ impl App {
             }
             Msg::ToggleConsole => self.console_open = Some(!self.console_visible()),
             Msg::ConsoleFilter(value) => self.console_filter = value,
-            Msg::Copy => return iced::clipboard::write(self.visible_log()),
+            Msg::Copy => return crate::feedback::copy(self.visible_log()),
             Msg::Cancel => {
                 if let Some(stop) = self.running.as_mut().and_then(|r| r.stop.take()) {
                     let _ = stop.send(());
@@ -654,7 +693,10 @@ impl App {
                         if job == Some(Job::Decode) {
                             self.select_folder(value.clone());
                         }
-                        format!("{} • {value}", self.tr("Saved"))
+                        {
+                            self.toast = Some(feedback::Toast::new("Saved"));
+                            format!("{} • {value}", self.tr("Saved"))
+                        }
                     }
                     Ok(None) if job.is_none() => String::new(),
                     Ok(None) => self.tr("Complete").into(),
@@ -723,7 +765,7 @@ impl App {
                 }
             }
             Msg::CopySample => {
-                return iced::clipboard::write(pulse_workflows::patch::SAMPLE.to_owned());
+                return crate::feedback::copy(pulse_workflows::patch::SAMPLE.to_owned());
             }
             Msg::PickScript => {
                 if self.script_support == Some(true) && self.settings.fixture_scripts {
@@ -766,9 +808,18 @@ impl App {
                     self.status = self.tr_error(&e.to_string());
                 }
             }
+            Msg::WindowWidth(width) => {
+                let compact = width < 1100.;
+                if self.compact != compact {
+                    self.wide_override = false;
+                    self.compact = compact;
+                }
+                return Task::none();
+            }
+            Msg::Rail if self.compact => self.wide_override = !self.wide_override,
             Msg::Rail => self.rail = !self.rail,
             Msg::Overview => return self.overview_task(),
-            Msg::CopyInfo(value) => return iced::clipboard::write(value),
+            Msg::CopyInfo(value) => return crate::feedback::copy(value),
             Msg::OverviewReady(id, result) => {
                 if id == self.overview.generation {
                     self.overview.loading = false;
@@ -853,7 +904,7 @@ impl App {
             Msg::ExploreDex(dex) => return self.explore_scan(Some(dex), None),
             Msg::ExploreLine(location) => return self.explore_scan(None, Some(location)),
             Msg::ToggleSignal(index) => self.table.toggle_signal(index),
-            Msg::CopyLocation(path) => return iced::clipboard::write(path),
+            Msg::CopyLocation(path) => return crate::feedback::copy(path),
             Msg::Offset(start) => self.table.offset = start,
             Msg::Exclude(value) => self.exclude = value,
             Msg::SearchText(t) => self.search.query = t,
@@ -984,7 +1035,10 @@ impl App {
             Msg::Save => {
                 self.status =
                     match profile::root().and_then(|root| profile::save(&root, &self.settings)) {
-                        Ok(()) => self.tr("SettingsSaved").into(),
+                        Ok(()) => {
+                            self.toast = Some(feedback::Toast::new("SettingsSaved"));
+                            self.tr("SettingsSaved").into()
+                        }
                         Err(e) => self.tr_error(&e.to_string()),
                     }
             }
@@ -1476,6 +1530,13 @@ impl App {
         ]
         .spacing(7)
     }
+    fn narrow_rail(&self) -> bool {
+        if self.compact {
+            !self.wide_override
+        } else {
+            self.rail
+        }
+    }
     fn view(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
         let theme = design::theme(self.settings.theme_mode == "light_mode");
@@ -1927,7 +1988,7 @@ impl App {
         .padding(16)
         .width(290)
         .height(Fill);
-        let sidebar: Element<Msg> = if self.rail {
+        let sidebar: Element<Msg> = if self.narrow_rail() {
             self.small_rail()
         } else {
             sidebar.into()
@@ -1936,7 +1997,13 @@ impl App {
             self.overview_view()
         } else {
             content
-                .padding(if self.page == Explore { 14 } else { 28 })
+                .padding(if self.compact {
+                    8
+                } else if self.page == Explore {
+                    14
+                } else {
+                    28
+                })
                 .width(Fill)
                 .into()
         };

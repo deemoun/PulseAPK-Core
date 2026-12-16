@@ -4,7 +4,7 @@ use std::collections::HashMap;
 #[derive(Debug)]
 pub(crate) struct Diff {
     before: Arc<Source>,
-    after: Source,
+    after: Arc<Source>,
     rows: Vec<(bool, usize)>,
     added: usize,
 }
@@ -22,8 +22,7 @@ fn unique(s: &Source, range: Range<usize>) -> HashMap<&str, Option<usize>> {
     lines
 }
 impl Diff {
-    pub(super) fn new(before: Arc<Source>, text: String) -> Result<Self, String> {
-        let after = Source::new(text)?;
+    pub(super) fn new(before: Arc<Source>, after: Arc<Source>) -> Self {
         let mut d = Self {
             before,
             after,
@@ -32,7 +31,7 @@ impl Diff {
         };
         d.compare(0..d.before.rows.len(), 0..d.after.rows.len(), 0);
         d.added = d.rows.iter().filter(|(add, _)| *add).count();
-        Ok(d)
+        d
     }
     fn compare(&mut self, mut a: Range<usize>, mut b: Range<usize>, depth: u8) {
         while !a.is_empty()
@@ -184,9 +183,8 @@ mod tests {
     fn compare(before: &str, after: &str) -> Diff {
         Diff::new(
             Arc::new(Source::new(before.to_owned()).unwrap()),
-            after.into(),
+            Arc::new(Source::new(after.into()).unwrap()),
         )
-        .unwrap()
     }
     #[test]
     fn insert_delete_and_replace() {
@@ -200,16 +198,18 @@ mod tests {
     }
     #[test]
     fn large_class_has_only_two_changed_lines() {
-        let text = (0..3000).map(|n| format!("row {n}\n")).collect::<String>();
+        let text = (0..100_000)
+            .map(|n| format!("row {n}\n"))
+            .collect::<String>();
         let d = compare(
             &text,
             &text
                 .replace("row 1\n", "edited\n")
-                .replace("row 2700\n", "new\n"),
+                .replace("row 92700\n", "new\n"),
         );
         assert_eq!(
             d.rows,
-            vec![(false, 1), (true, 1), (false, 2700), (true, 2700)]
+            vec![(false, 1), (true, 1), (false, 92700), (true, 92700)]
         );
     }
 }

@@ -5,7 +5,7 @@ use diff::Diff;
 
 #[derive(Default)]
 pub(super) struct State {
-    version: u64,
+    pub(super) version: u64,
     due: Option<Instant>,
     checking: bool,
     result: Option<Result<(), String>>,
@@ -101,10 +101,14 @@ fn restore_method(original: &str, now: &str, row: usize) -> Option<(String, usiz
     result.replace_range(active.bytes, &original[old.bytes]);
     Some((result, active.lines.start))
 }
-fn check(s: String) -> Result<(), String> {
-    pulse_dex::assemble(&[s])
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+fn check(s: String, version: Option<u32>) -> Result<(), String> {
+    pulse_dex::BuildOptions {
+        version,
+        strict: false,
+    }
+    .assemble(&[s])
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 impl Explorer {
     fn snapshot_text(&self) -> Option<String> {
@@ -202,11 +206,15 @@ impl App {
                 let Some(text) = e.snapshot_text() else {
                     return Task::none();
                 };
+                let version = e
+                    .index
+                    .as_ref()
+                    .and_then(|index| index.version(e.selected?));
                 e.review.checking = true;
                 e.review.note = None;
                 return Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || check(text))
+                        tokio::task::spawn_blocking(move || check(text, version))
                             .await
                             .unwrap_or_else(|err| Err(err.to_string()))
                     },
@@ -234,16 +242,22 @@ impl App {
                 e.review.loading = false;
             }
             Diff => {
-                let (Some(before), Some(now)) = (e.original.clone(), e.snapshot_text()) else {
+                let (Some(before), Some(saved)) = (e.original.clone(), e.source.clone()) else {
                     return Task::none();
                 };
+                let edited = e.editor.as_ref().filter(|_| e.dirty).map(|ed| ed.text());
                 e.review.loading = true;
                 e.review.page = 0;
                 e.review.note = None;
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            diff::Diff::new(before, now).map(Arc::new)
+                            let after = if let Some(text) = edited {
+                                Arc::new(Source::new(text)?)
+                            } else {
+                                saved
+                            };
+                            Ok::<_, String>(Arc::new(diff::Diff::new(before, after)))
                         })
                         .await
                         .unwrap_or_else(|err| Err(err.to_string()))
@@ -263,11 +277,11 @@ impl App {
                 return operation::scroll_to("local-changes", AbsoluteOffset::<f32>::default());
             }
             CopyClass if let Some(id) = e.selected => {
-                return iced::clipboard::write(e.tab_name(id).to_owned());
+                return crate::feedback::copy(e.tab_name(id).to_owned());
             }
             CopySignature => {
                 if let Some(sig) = e.signature() {
-                    return iced::clipboard::write(sig);
+                    return crate::feedback::copy(sig);
                 }
                 self.explorer.review.note = Some(self.tr("NoMethodHere").into())
             }
@@ -332,7 +346,8 @@ impl App {
             .tr("CodePosition")
             .replace("{0}", &line.to_string())
             .replace("{1}", &column.to_string());
-        let status = format!("{dex}   ·   {pos}   ·   {zoom}%");
+        let version = index.version(id).unwrap_or_default();
+        let status = format!("{dex} ({version:03})   ·   {pos}   ·   {zoom}%");
         let mut bar = iced::widget::row![
             text(status).size(12).font(design::CODE),
             space().width(Fill),
@@ -367,7 +382,7 @@ impl App {
                 .size(12),
             );
         }
-        let mut body = iced::widget::column![bar].spacing(3);
+        let mut body = iced::widget::column![bar.wrap()].spacing(3);
         if let Some(note) = &e.review.note {
             body = body.push(text(note).size(13))
         }
@@ -427,9 +442,12 @@ mod tests {
     }
     #[test]
     fn assembler_and_error_location() {
-        check(ORIGINAL.to_owned()).unwrap();
+        for version in [35, 37, 38, 39] {
+            check(ORIGINAL.to_owned(), Some(version)).unwrap();
+        }
+        assert!(check(ORIGINAL.to_owned(), Some(36)).is_err());
         let bad = ORIGINAL.replace("return-void", "not-a-valid-opcode v2");
-        let result = check(bad);
+        let result = check(bad, Some(39));
         assert!(result.is_err());
         let state = State {
             result: Some(result),

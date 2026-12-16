@@ -206,6 +206,7 @@ impl App {
                     .style(design::secondary)
                     .on_press_maybe((!l.methods.is_empty()).then_some(msg(Change::All(fold)))),
             )
+            .wrap()
             .into()
     }
 }

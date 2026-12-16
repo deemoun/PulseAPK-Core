@@ -55,6 +55,7 @@ impl App {
     }
 
     pub(super) fn with_startup_dialog<'a>(&'a self, base: Element<'a, Msg>) -> Element<'a, Msg> {
+        let base = self.feedback(base);
         if self.palette.is_some() {
             return self.palette_view(base);
         }

@@ -4,10 +4,62 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Share a complete base across nearby revisions. Both slices meet at UTF-8
+// boundaries; a large replacement starts a new base instead of retaining both.
+struct Revision {
+    base: Arc<str>,
+    start: usize,
+    end: usize,
+    middle: String,
+}
+impl Revision {
+    fn new(text: String, previous: Option<&Revision>) -> Self {
+        if let Some(old) = previous {
+            let base = &old.base;
+            let same = base
+                .as_bytes()
+                .iter()
+                .zip(text.as_bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let start = base.floor_char_boundary(same);
+            let tail = base.as_bytes()[start..]
+                .iter()
+                .rev()
+                .zip(text.as_bytes()[start..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let end = base.ceil_char_boundary(base.len() - tail);
+            let middle = &text[start..text.len() - (base.len() - end)];
+            if middle.len() <= text.len() / 2 && base.len() <= text.len().saturating_mul(2) {
+                return Self {
+                    base: Arc::clone(base),
+                    start,
+                    end,
+                    middle: middle.to_owned(),
+                };
+            }
+        }
+        Self {
+            base: Arc::from(text),
+            start: 0,
+            end: 0,
+            middle: String::new(),
+        }
+    }
+    fn restore(&self) -> String {
+        [
+            &self.base[..self.start],
+            &self.middle,
+            &self.base[self.end..],
+        ]
+        .concat()
+    }
+}
 struct Step {
     class: usize,
     redo: bool,
-    text: String,
+    text: Revision,
     cursor: Cursor,
 }
 
@@ -27,18 +79,38 @@ impl History {
     }
     // Keep one shared budget across tabs. Never split a single undo operation.
     fn push(&mut self, class: usize, redo: bool, editor: &text_editor::Content) {
-        let text = editor.text();
-        let mut bytes =
-            self.steps.iter().map(|s| s.text.capacity()).sum::<usize>() + text.capacity();
-        while (bytes > 64 * 1024 * 1024 || self.steps.len() >= 128) && !self.steps.is_empty() {
-            bytes -= self.steps.pop_front().unwrap().text.capacity();
-        }
+        let prev = self
+            .steps
+            .iter()
+            .rev()
+            .find(|step| step.class == class)
+            .map(|step| &step.text);
+        let text = Revision::new(editor.text(), prev);
         self.steps.push_back(Step {
             class,
             redo,
             text,
             cursor: editor.cursor(),
         });
+        while self.steps.len() > 1
+            && (self.steps.len() > 128 || self.retained_bytes() > 64 * 1024 * 1024)
+        {
+            self.steps.pop_front();
+        }
+    }
+    fn retained_bytes(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        self.steps
+            .iter()
+            .map(|s| {
+                s.text.middle.capacity()
+                    + if seen.insert(s.text.base.as_ptr()) {
+                        s.text.base.len()
+                    } else {
+                        0
+                    }
+            })
+            .sum()
     }
     pub(super) fn record(&mut self, class: usize, editor: &text_editor::Content, typing: bool) {
         let merge = typing
@@ -88,11 +160,12 @@ impl Explorer {
         self.work.history.pause();
         self.work.history.push(id, !redo, editor);
         self.review.invalidate(true);
+        let text = step.text.restore();
         self.dirty = self
             .source
             .as_ref()
-            .is_none_or(|source| source.text != step.text);
-        *editor = text_editor::Content::with_text(&step.text);
+            .is_none_or(|source| source.text != text);
+        *editor = text_editor::Content::with_text(&text);
         editor.move_to(step.cursor);
         self.work.reset_match();
     }
@@ -117,4 +190,50 @@ pub(in crate::explorer) fn binding(
         }
     }
     text_editor::Binding::from_key_press(key)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn utf8_revision_boundaries() {
+        let first = Revision::new("abcd☁️efgh🚀".to_string(), None);
+        for s in [
+            "abcd☀️efgh🚀",
+            "Zabcd☁️efgh🚀",
+            "abcd☁️efgh",
+            "abcd☁️efgh🚀!",
+            "",
+            "a",
+            "abcd☁️efgh🚀",
+        ] {
+            let r = Revision::new(s.to_owned(), Some(&first));
+            assert_eq!(r.restore(), s);
+        }
+    }
+    #[test]
+    fn small_edits_share_large_class_storage() {
+        let original = "a".repeat(1024 * 1024);
+        let mut h = History::default();
+        for i in 0..32 {
+            let text = format!("{original}{i:02}");
+            let prev = h.steps.back().map(|s| &s.text);
+            let r = Revision::new(text.clone(), prev);
+            assert_eq!(r.restore(), text);
+            h.steps.push_back(Step {
+                class: 1,
+                redo: false,
+                text: r,
+                cursor: Cursor {
+                    position: text_editor::Position { line: 0, column: 0 },
+                    selection: None,
+                },
+            });
+        }
+        let previous = 32 * (original.len() + 2);
+        eprintln!(
+            "32 revisions, full text bytes {previous}, shared text bytes {}",
+            h.retained_bytes()
+        );
+        assert!(h.retained_bytes() < previous / 30);
+    }
 }

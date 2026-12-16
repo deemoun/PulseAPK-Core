@@ -18,6 +18,8 @@ pub(super) struct Bookmark {
     pub y: f32,
     pub editing: Option<usize>,
     #[serde(default)]
+    pub column: usize,
+    #[serde(default)]
     pub java: bool,
     #[serde(default)]
     pub formatted: bool,
@@ -63,11 +65,15 @@ pub(super) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("Missing session directory"))?;
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    let data = serde_json::to_vec(value)?;
-    if data.len() > 64 * 1024 * 1024 {
+    {
+        let mut out = io::BufWriter::new(&mut file);
+        serde_json::to_writer(&mut out, value)?;
+        out.flush()?;
+    }
+    if file.as_file().metadata()?.len() > 64 * 1024 * 1024 {
         return Err(io::Error::other("Editor storage limit exceeded"));
     }
-    file.write_all(&data)?;
+
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
@@ -219,6 +225,7 @@ impl App {
             panel: e.panel,
             ratio: e.ratio,
             no_map: e.no_map,
+            column: e.editor.as_ref().map_or(0, |c| c.cursor().position.column),
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
         let mut tabs = vec![(
@@ -249,7 +256,7 @@ impl App {
             save(&dir.join("session.json"), &state)?;
             self.last_session = bytes;
         }
-        Ok(())
+        self.explorer.checkpoint_draft(dir)
     }
 }
 

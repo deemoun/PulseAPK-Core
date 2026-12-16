@@ -244,7 +244,7 @@ impl App {
                 ))
                 .push(row![
                     space().width(8. + WIDTH * menu as f32),
-                    opaque(container(list).style(design::panel))
+                    opaque(container(scrollable(list)).style(design::panel))
                 ]);
         }
         column![bar, layers].height(Fill).into()

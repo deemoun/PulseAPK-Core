@@ -44,6 +44,7 @@ impl Explorer {
         self.rebuild_members();
         self.rebuild_split();
         self.edits = Arc::new(edits);
+        self.clear_draft(dir).map_err(|err| err.to_string())?;
         self.end_typing();
         self.dirty = false;
         self.search();
@@ -54,6 +55,13 @@ impl Explorer {
 impl App {
     pub(crate) fn save_editor(&mut self) -> bool {
         if !self.explorer.dirty {
+            if self.explorer.pending_draft.is_none()
+                && let Some(dir) = self.session.as_deref()
+                && let Err(error) = self.explorer.clear_draft(dir)
+            {
+                self.status = error.to_string();
+                return false;
+            }
             return true;
         }
         self.store_edit(false)

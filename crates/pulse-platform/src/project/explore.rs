@@ -29,6 +29,7 @@ pub struct Index {
     // One parsed DEX per snapshot. Evict before loading another DEX.
     cached: std::sync::Mutex<Option<(usize, pulse_dex::DexFile)>>,
     pub digest: String,
+    versions: Vec<u32>,
     pub dex_names: Vec<String>,
     pub classes: Vec<Class>,
 }
@@ -60,6 +61,7 @@ impl Index {
             .tempdir()?;
         let mut classes = Vec::new();
         let mut dex_names = Vec::new();
+        let mut versions = Vec::new();
         let mut remaining = 512 * 1024 * 1024u64;
         let mut text_budget = 64 * 1024 * 1024usize;
         for i in 0..archive.len() {
@@ -79,7 +81,14 @@ impl Index {
             remaining -= size;
             let path = dir.path().join(format!("{dex}.dex"));
             super::extract(&mut entry, &path, size)?;
-            let descriptors = pulse_dex::DexFile::index(&fs::read(&path)?)?;
+            let descriptors = {
+                let bytes = fs::read(&path)?;
+                let names = pulse_dex::DexFile::index(&bytes)?;
+                let version = std::str::from_utf8(bytes.get(4..7).ok_or("Truncated DEX header")?)?
+                    .parse::<u32>()?;
+                versions.push(version);
+                names
+            };
             let mut dex_budget = 32 * 1024 * 1024usize;
             for (ordinal, line) in descriptors.iter().enumerate() {
                 let bytes = line.len() + 1;
@@ -115,6 +124,7 @@ impl Index {
             cached: Default::default(),
             digest,
             dex_names,
+            versions,
             classes,
         })
     }
@@ -133,6 +143,9 @@ impl Index {
         self.classes
             .iter()
             .position(|c| c.ordinal == ordinal && self.dex_names[c.dex] == dex)
+    }
+    pub fn version(&self, id: usize) -> Option<u32> {
+        self.versions.get(self.classes.get(id)?.dex).copied()
     }
     pub fn editable(&self, id: usize) -> bool {
         self.classes
@@ -224,7 +237,11 @@ mod tests {
         let class =
             |name: &str| format!(".class public Ldemo/{name};\n.super Ljava/lang/Object;\n");
         let primary = pulse_dex::assemble(&[class("B"), class("C")])?;
-        let second = pulse_dex::assemble(&[class("A")])?;
+        let second = pulse_dex::BuildOptions {
+            version: Some(39),
+            strict: true,
+        }
+        .assemble(&[class("A")])?;
         for (name, bytes) in [("classes.dex", &primary), ("classes2.dex", &second)] {
             zip.start_file(name, zip::write::SimpleFileOptions::default())?;
             zip.write_all(bytes)?;
@@ -240,6 +257,8 @@ mod tests {
             index.decoded_class("smali_classes2/000000_A.smali"),
             Some(0)
         );
+        assert_eq!(index.version(0), Some(39));
+        assert_eq!(index.version(1), Some(35));
         assert!(index.source(1)?.contains("Ldemo/B;"));
         // Reading a second class from the same DEX must reuse the parsed snapshot.
         fs::remove_file(index.dir.path().join("0.dex"))?;
@@ -252,6 +271,7 @@ mod tests {
         let out = tmp.path().join("out.apk");
         super::super::build(&root, &out)?;
         let rebuilt = Index::open(&out)?;
+        assert_eq!(rebuilt.version(0), Some(39));
         assert!(rebuilt.source(0)?.contains(".class public final Ldemo/A;"));
         assert_eq!(fs::read(rebuilt.dir.path().join("0.dex"))?, primary);
         fs::write(&apk, b"changed")?;

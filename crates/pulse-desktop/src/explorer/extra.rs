@@ -221,7 +221,7 @@ impl App {
                 return self.explorer_event(Event::Select(id));
             }
             CopyMethod(java) => match e.copy_as(java) {
-                Ok(s) => return iced::clipboard::write(s),
+                Ok(s) => return crate::feedback::copy(s),
                 Err(err) => e.tools.message = Some(err),
             },
             Export => {
@@ -251,7 +251,10 @@ impl App {
             }
             Done(epoch, result) if epoch == e.epoch => {
                 e.tools.message = Some(match result {
-                    Ok(path) => format!("✓ {}", path.display()),
+                    Ok(path) => {
+                        self.toast = Some(crate::feedback::Toast::new("JavaExported"));
+                        format!("✓ {}", path.display())
+                    }
                     Err(err) => err,
                 })
             }

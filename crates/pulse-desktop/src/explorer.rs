@@ -3,6 +3,7 @@ pub(crate) mod browser;
 mod edit;
 mod extra;
 mod layout;
+mod recovery;
 pub(crate) mod review;
 mod session;
 mod strip;
@@ -61,6 +62,7 @@ impl Source {
 }
 #[derive(Debug)]
 pub(super) struct Snapshot {
+    draft: Option<Arc<recovery::Draft>>,
     index: Arc<Index>,
     edits: Arc<Edits>,
     library: extra::Library,
@@ -120,6 +122,8 @@ pub(super) struct Explorer {
     epoch: u64,
     resume: Option<session::Bookmark>,
     original: Option<Arc<Source>>,
+    draft_version: Option<u64>,
+    pending_draft: Option<Arc<recovery::Draft>>,
     editor: Option<text_editor::Content>,
     dirty: bool,
     confirm: bool,
@@ -283,12 +287,18 @@ impl App {
                     } else {
                         extra::Library::default()
                     };
+                    let draft = if let Some(dir) = &dir {
+                        recovery::load(dir, &index).map_err(|e| e.to_string())?
+                    } else {
+                        None
+                    };
                     let edits = if let Some(dir) = dir {
                         session::read(&edit::changes(&dir, &index)).map_err(|e| e.to_string())?
                     } else {
                         Edits::default()
                     };
                     Ok(Arc::new(Snapshot {
+                        draft,
                         index: Arc::new(index),
                         edits: Arc::new(edits),
                         library,
@@ -336,6 +346,9 @@ impl App {
         {
             return Task::none();
         }
+        if matches!(event, Event::Save) {
+            self.toast = Some(crate::feedback::Toast::new("Saved"));
+        }
         let language = self.lang();
         let e = &mut self.explorer;
         if !matches!(event, Event::Restore | Event::Scroll(..)) {
@@ -349,7 +362,6 @@ impl App {
             Event::Edit(action) => e.editor_action(action),
             Event::SwitchView if e.source.is_some() => {
                 e.browser.split = false;
-                e.browser.other = None;
                 return e.switch_view();
             }
             Event::Toggle if e.java.is_none() => {
@@ -432,6 +444,22 @@ impl App {
                             r.digest == index.digest
                                 && r.selected.is_some_and(|id| id < index.classes.len())
                         });
+                        e.pending_draft = snapshot.draft.clone();
+                        if let Some(draft) = &e.pending_draft {
+                            let r = e.resume.get_or_insert_with(|| session::Bookmark {
+                                digest: index.digest.clone(),
+                                ..Default::default()
+                            });
+                            if r.selected != Some(draft.id) {
+                                r.editing = None;
+                                r.folded.clear();
+                                r.find.clear();
+                                r.filter.clear();
+                            }
+                            r.selected = Some(draft.id);
+                            r.java = false;
+                            r.split = false;
+                        }
                         if let Some(r) = &e.resume {
                             e.work.tabs = r
                                 .tabs
@@ -609,7 +637,16 @@ impl App {
                             if let Some(line) = r.editing
                                 && e.java.is_none()
                             {
-                                e.edit(line)
+                                e.edit(line);
+                                e.position_editor(line, r.column)
+                            }
+                            if let Some(draft) = e.pending_draft.take()
+                                && e.recover(draft)
+                            {
+                                if let Some(line) = r.editing {
+                                    e.position_editor(line, r.column)
+                                }
+                                self.toast = Some(crate::feedback::Toast::new("RecoveredDraft"));
                             }
                             if self.page == Explore {
                                 let first =
@@ -670,10 +707,10 @@ impl App {
                 return e.jump();
             }
             Event::Copy if let Some(editor) = &e.editor => {
-                return iced::clipboard::write(editor.text());
+                return crate::feedback::copy(editor.text());
             }
             Event::Copy if let Some(src) = e.visible_source() => {
-                return iced::clipboard::write(src.text.clone());
+                return crate::feedback::copy(src.text.clone());
             }
             _ => (),
         }
@@ -807,16 +844,36 @@ impl App {
         });
         let mut right = column![].spacing(6).width(iced::Length::FillPortion(7));
         if let Some(n) = e.selected {
+            let segment = |label: &'static str, java: bool| {
+                let active = e.java.is_some() == java;
+                button(
+                    text(label)
+                        .size(14)
+                        .font(if active { MEDIUM } else { Font::DEFAULT })
+                        .center()
+                        .width(Fill),
+                )
+                .width(62)
+                .padding([5, 4])
+                .style(move |theme: &Theme, status| {
+                    if active {
+                        let mut style = button::primary(theme, button::Status::Active);
+                        style.border = iced::Border::default().rounded(6);
+                        style
+                    } else {
+                        button::text(theme, status)
+                    }
+                })
+                .on_press_maybe(
+                    (!active && e.source.is_some()).then_some(action(Event::SwitchView)),
+                )
+            };
             right = right.push(
                 row![
                     self.breadcrumb(n),
-                    button(if e.java.is_some() {
-                        "← Smali"
-                    } else {
-                        "Java →"
-                    })
-                    .style(design::secondary)
-                    .on_press_maybe(e.source.is_some().then_some(action(Event::SwitchView))),
+                    container(row![segment("Smali", false), segment("Java", true)].spacing(2))
+                        .padding(3)
+                        .style(design::panel),
                     button(self.tr(if e.editor.is_some() {
                         "ViewSmali"
                     } else {
@@ -865,9 +922,9 @@ impl App {
                 );
             }
             if e.dirty {
-                tools = tools.push(text(self.tr("UnsavedSmali")).size(13))
+                tools = tools.push(text(self.tr("UnsavedSmali")).style(text::danger).size(13))
             }
-            right = right.push(tools);
+            right = right.push(tools.wrap());
         }
         if let Some(d) = &e.review.diff {
             right = right.push(d.view(self, e.review.page));
