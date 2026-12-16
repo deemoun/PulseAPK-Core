@@ -129,7 +129,7 @@ def main():
         raise SystemExit("Use a numeric major.minor.patch version for distribution")
     target = Path(metadata["target_directory"])
     destination = target / "packages"
-    destination.mkdir(exist_ok=True)
+    destination.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     if host == "Darwin":
         env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"

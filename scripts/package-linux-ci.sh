@@ -10,7 +10,7 @@ git ls-files -z | tar -cf - --null -T - | docker run --rm -i --platform linux/am
     tar -xf -
     apt-get update
     apt-get install -y --no-install-recommends python3 pkg-config libxkbcommon-dev libwayland-dev libx11-dev libfuse2 file \
-        xvfb xauth xdotool libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core
+        desktop-file-utils xvfb xauth xdotool libx11-xcb1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core
     # Extract the tool explicitly because containers do not have a FUSE device.
     (cd /tmp && /usr/local/bin/appimagetool --appimage-extract >/dev/null)
     mkdir -p /tmp/bin
