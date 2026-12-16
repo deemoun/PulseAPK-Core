@@ -197,7 +197,7 @@ impl App {
         );
         if s.frida_diagnostics {
             #[cfg(feature = "frida-local-sdk")]
-            let status = format!("Frida Core {} · frida-rust", frida::Frida::version());
+            let status = format!("Frida Core {}", frida::Frida::version());
             #[cfg(not(feature = "frida-local-sdk"))]
             let status = self.tr("FridaUnlinked").to_owned();
             tools = tools.push(

@@ -1356,7 +1356,7 @@ impl App {
         let mut nav = column![
             column![
                 text("PulseAPK").font(BOLD).size(30).color(accent),
-                text("APK REVERSE LAB")
+                text(self.tr("RailSubtitle"))
                     .font(MEDIUM)
                     .size(12)
                     .color(design::highlight(&theme)),
@@ -1769,6 +1769,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_languages_keeps_the_selection_on_every_page() {
+        let mut app = App::new();
+        app.settings = Settings {
+            is_device_tools_enabled: true,
+            ..Default::default()
+        };
+        app.apk = "Example.apk".into();
+        app.project = "Example".into();
+        for (i, (_, name)) in i18n::LANGUAGES.iter().enumerate() {
+            let _ = app.update(Msg::Locale(name));
+            assert_eq!(app.lang(), i);
+            for (page, title, _) in navigation::PAGES {
+                app.page = page;
+                assert!(!app.tr(title).is_empty());
+                let _ = app.view();
+            }
+            assert_eq!(app.apk, "Example.apk");
+            assert_eq!(app.project, "Example");
+        }
+    }
+
     #[test]
     fn folder_name_and_console_follow_tab() {
         let mut app = App::new();

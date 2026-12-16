@@ -225,7 +225,10 @@ fn perform(
         return Err("Unexpected signing certificate".into());
     }
     let hex = hex_digest(&digest);
-    Ok(format!("Rust • {:?} • SHA-256 {hex}\n", verified.schemes))
+    Ok(format!(
+        "PulseAPK • {:?} • SHA-256 {hex}\n",
+        verified.schemes
+    ))
 }
 
 /// Output belongs to an unpublished job directory. Await the worker even when

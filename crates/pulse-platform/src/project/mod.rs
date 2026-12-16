@@ -353,7 +353,7 @@ fn build(root: &Path, output: &Path) -> Result<()> {
         plain_folder(root)?
     };
     if !matches!(p.version, 1 | 2) || !p.entries.iter().any(|e| e.name == "AndroidManifest.xml") {
-        return Err("Invalid native project".into());
+        return Err("Invalid PulseAPK project".into());
     }
     let scratch = tempfile::tempdir_in(output.parent().unwrap())?;
     let mut linker = link::Linker::new()?;
@@ -410,7 +410,7 @@ fn build(root: &Path, output: &Path) -> Result<()> {
                 helper("build", &smali(root, &name), &out)?;
                 io::copy(&mut File::open(out)?, &mut zip)?;
             }
-            _ => return Err("Invalid native entry type".into()),
+            _ => return Err("Invalid PulseAPK entry type".into()),
         }
     }
     zip.finish()?.flush()?;
@@ -467,7 +467,7 @@ async fn run_native(
     if cancelled(cancel) {
         return Err("Cancelled".into());
     }
-    let _ = log.try_send("• Native Rust APK\n".into());
+    let _ = log.try_send("• PulseAPK\n".into());
     let result = tokio::task::spawn_blocking(operation)
         .await
         .map_err(|e| e.to_string())?;

@@ -12,7 +12,7 @@ fn executable(value: &str, default: &str) -> PathBuf {
 
 pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Vec<Step>, String> {
     if job == Job::Patch {
-        return Err("Use the native patch workflow.".into());
+        return Err("Use Patch APK.".into());
     }
     let java = executable(&s.java_path, "java");
     let adb = executable(&s.adb_path, "adb");

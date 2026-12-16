@@ -229,7 +229,7 @@ impl Report {
         let native_files = project.join("files");
         let files = if pulse_platform::project::legacy(project) {
             if !native_files.symlink_metadata()?.is_dir() {
-                return Err(io::Error::other("Invalid native project files"));
+                return Err(io::Error::other("Invalid PulseAPK project files"));
             }
             native_files.as_path()
         } else {
