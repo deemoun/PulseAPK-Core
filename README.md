@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK</h1>
+<h1 align="center">PulseAPK 3.0</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -9,6 +9,14 @@
   <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
 </p>
+
+<details>
+<summary>🌐 Languages · 19</summary>
+
+[English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
+
+</details>
+
 <p align="center"><strong>Inspect, edit, rebuild and sign Android APKs on Windows, macOS and Linux.</strong></p>
 
 Open an APK once and use the same selection across the Smali editor, analyser, patcher and device tools. Browse classes on demand or decompile the whole app into an editable folder.
@@ -17,15 +25,15 @@ Open an APK once and use the same selection across the Smali editor, analyser, p
 
 ![PulseAPK in dark mode with Fossify Calculator’s MainActivity open in Explore Smali Code and the class declaration highlighted](images/desktop/explore.png)
 
-*PulseAPK 2.0.6 running the Rust desktop interface. The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`.*
+*PulseAPK 3.0.0 in dark mode. The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`.*
 
 ## Get started
 
-This guide covers the **Rust desktop** on `codex/rust-gui-migration`. The app uses Iced and Tokio. The default workflow includes the native `pulse-dex` helper and runs without Java, .NET or the Android SDK.
+PulseAPK 3.0 includes in-app decoding, rebuilding, alignment and signing. The bundled `pulse-dex` helper handles Smali. You can use these features without Java, .NET or the Android SDK.
 
 ### Download a build
 
-Open [Rust desktop builds](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration), choose a successful run and download your platform’s artifact. Sign in to GitHub to access workflow artifacts. Each contains a package and its SHA-256 checksum.
+Open [desktop builds](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration), choose a successful run and download your platform’s artifact. Sign in to GitHub to access workflow artifacts. Each contains a package and its SHA-256 checksum.
 
 | Platform | Package | Launch |
 | --- | --- | --- |
@@ -33,7 +41,7 @@ Open [Rust desktop builds](https://github.com/deemoun/PulseAPK-Core/actions/work
 | macOS Apple Silicon | App ZIP | Unzip and open `PulseAPK.app`. These builds are ad-hoc signed and have no notarization. |
 | Linux x64 | AppImage | Mark the AppImage executable and run it from your desktop session. |
 
-The [Releases page](https://github.com/deemoun/PulseAPK-Core/releases) may still offer the earlier .NET edition. The Rust workflow publishes artifacts to individual CI runs.
+The [Releases page](https://github.com/deemoun/PulseAPK-Core/releases) may still offer the earlier .NET edition. The 3.0 workflow publishes artifacts to individual CI runs.
 
 ### Run from source
 
@@ -71,7 +79,7 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 With these settings, the output is `Workspace/build/Calculator.apk` and `Workspace/build/Calculator_signed.apk`. The original stays intact. If signing fails, you can retry from **Sign APK** using the unsigned build.
 
-Native decoding and rebuilding are still experimental. Test the result on a device or emulator. For an existing folder containing `apktool.yml`, enable **Apktool (Java)** in Settings. Both Apktool and the optional Uber APK Signer require Java.
+In-app decoding and rebuilding are still experimental. Test the result on a device or emulator. For an existing folder containing `apktool.yml`, enable **Apktool (Java)** in Settings. Both Apktool and the optional Uber APK Signer require Java.
 
 ### Make a version or label change
 
@@ -95,7 +103,7 @@ The **Patterns** column counts rules. **Files** and **Matching lines** count wha
 
 ## Sign and test an update
 
-The **local debug key** is the default for test builds. To update an installed app while preserving its data, use its original signing identity and a compatible version code. In **Settings → APK signing**, choose **Custom keystore**, select a JKS or PKCS#12 file, enter the alias and passwords, then use **Check tools** to verify the certificate fingerprint. Passwords must be entered again after restarting.
+**In-app signing** uses a local debug key by default. To update an installed app while preserving its data, use its original signing identity and a compatible version code. In **Settings → APK signing**, choose **Custom keystore**, select a JKS or PKCS#12 file, enter the alias and passwords, then use **Check tools** to verify the certificate fingerprint. Passwords must be entered again after restarting.
 
 <details>
 <summary>View signing and compatibility settings</summary>
@@ -121,7 +129,7 @@ On macOS, replace **Ctrl** with **⌘**.
 
 ## Development
 
-The [desktop guide](RUST_DESKTOP.md) covers supported formats, package builds and verification. See the [release checklist](RUST_RELEASE.md) for outstanding platform work and the [Rust CI workflow](.github/workflows/rust-desktop.yml) for the exact commands used on each runner.
+The desktop app uses Iced and Tokio. The [desktop guide](RUST_DESKTOP.md) covers supported formats, package builds and verification. See the [release checklist](RUST_RELEASE.md) for outstanding platform work and the [desktop CI workflow](.github/workflows/rust-desktop.yml) for the exact commands used on each runner.
 
 ```sh
 cargo fmt --all -- --check
@@ -130,10 +138,3 @@ cargo test --workspace --locked
 ```
 
 PulseAPK is licensed under [Apache 2.0](LICENSE.md). See [NOTICE](NOTICE) for attribution. Contributors must sign the [Contributor License Agreement](CLA.md).
-
-<details>
-<summary>Translated guides for the earlier .NET edition</summary>
-
-[Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
-
-</details>

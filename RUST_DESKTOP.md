@@ -14,21 +14,21 @@ listed in [.github/workflows/rust-desktop.yml](.github/workflows/rust-desktop.ym
 
 See [release checks and Java dependency plan](RUST_RELEASE.md).
 
-## Experimental native decode and rebuild
+## In-app decoding and rebuilding (experimental)
 
 Decompile creates one folder named after the APK inside your chosen
 destination. For example, `Demo.apk` becomes `Demo/`. Repeating the operation
 creates `Demo (2)/` to preserve previous edits. The manifest, resources,
 assets, libraries and Smali appear directly inside that folder.
 
-[Build APK](images/rust-build-folder.png) accepts the decoded folder from
+[Build APK](images/desktop/build.png) accepts the decoded folder from
 Decompile, drag and drop or **File → Open decoded folder**. The folder
 name supplies an editable APK name. By default `Demo/` builds to
 `build/Demo.apk` beside the folder. Select any existing output directory
 outside the input to override this. The automatic destination is `output/`
 if the input itself is named `build`.
 
-Rust is the default for trusted APKs. Leave both decode options enabled
+PulseAPK uses its built-in decoder by default. Leave both decode options enabled
 to edit sources and resources. Keep the hidden `.pulseapk/` directory
 when moving native output. It contains compression details, resource IDs
 and the entry list. Older folders with `pulse-project.json` and `files/`
@@ -125,7 +125,7 @@ with `@` or `?`. Unknown symbols cause a build error.
 The built-in public Android resource map works offline. To extend it, set
 `PULSE_FRAMEWORK_APK` to a trusted SDK `android.jar` or `framework-res.apk`
 before launching the desktop executable. The selected archive must contain
-the Android framework package with ID 1. Rust reads its resource table directly.
+the Android framework package with ID 1. PulseAPK reads its resource table directly.
 The optional path is configured through the environment.
 
 Case-sensitive ZIP paths are retained across filesystems. When two entries
@@ -143,23 +143,23 @@ See [2.0.6 disassembly results](benchmarks/apk-2.0.6/README.md),
 
 ## Desktop
 
-[Decompilation](images/rust-decompile.png) and
-[Build APK](images/rust-build.png) place Browse and Run together.
+[Decompilation](images/desktop/decode.png) and
+[Build APK](images/desktop/build.png) share the decoded folder selection.
 Drop an APK or decoded directory onto the window to fill the input.
 The sidebar and **About** display the Cargo workspace version. **Open license**
 opens a local text copy of the Apache license and NOTICE in the system viewer.
 Choose language and theme in **Settings → Appearance**. The console retains filtering
 and copying. New file hints and console text use the nine desktop locales.
 
-## Native signing
+## In-app signing
 
-Sign APK and automatic signing after Build APK use Rust by default. Standalone
+Sign APK and automatic signing after Build APK use in-app signing by default. Standalone
 signing accepts unsigned APKs and works without Java or the Android SDK.
-Apktool still requires Java for decoding and rebuilding. Rust aligns stored
+Apktool still requires Java for decoding and rebuilding. PulseAPK aligns stored
 native libraries to 16 KiB and other stored entries to four bytes, then checks
 alignment and the signing certificate before publishing the output.
 
-By default, Rust looks for its current debug identity, then the existing identity under
+By default, PulseAPK looks for its current debug identity, then the existing identity under
 `rust-preview/`, then the standard
 `~/.android/debug.keystore`. If none exists, it creates an unencrypted
 debug key in `rust/debug-identity.pem` under the PulseAPK profile.
@@ -177,7 +177,7 @@ are for debugging only.
    Compare it with the installed app's signing certificate before an upgrade.
    **Save** keeps the path and alias. Re-enter passwords after restarting.
 4. Use **Sign APK**, **Build APK**, **Patch APK** or **Rebuild & sign** in
-   the Smali explorer. All four use the same native signing configuration.
+   the Smali explorer. All four use the same in-app signing configuration.
    Errors stop signing without selecting another key. A successful build
    remains available as an unsigned APK if signing fails.
 
@@ -192,7 +192,7 @@ Android requires matching signing identities for these updates. Keep the
 default local key for new development. For a test app previously signed
 with the embedded Uber APK Signer 1.3.0 key, use the following steps.
 
-1. In **Settings → APK signing**, select **Rust signing with Uber’s shared debug key**.
+1. In **Settings → APK signing**, select **In-app signing with Uber’s shared debug key**.
 2. Select the pinned Uber APK Signer 1.3.0 JAR or use **Get Ubersigner** once.
    PulseAPK reads this archive as data and never invokes Java for this mode.
 3. Choose **Check tools** to verify and cache the key, then **Save**. The
@@ -202,7 +202,7 @@ with the embedded Uber APK Signer 1.3.0 key, use the following steps.
    key is publicly available, so anyone can sign with it. Never use it for
    production or for installations that must authenticate their publisher.
 
-Rust verifies the archive digest before parsing, then pins both the keystore
+PulseAPK verifies the archive digest before parsing, then pins both the keystore
 and signing certificate. Only the test keystore is cached in the PulseAPK
 profile at `rust/uber-1.3.0-debug.keystore`. Once cached, signing needs
 neither the JAR nor a JVM. A damaged cache stops signing. To recover, move
@@ -224,7 +224,7 @@ signing identity.
 - Enter a **versionName** or **App label** to replace the manifest values.
   Blank fields keep the originals. A literal label overrides the application’s
   localized label reference. An activity with its own label keeps that label.
-- By default the native builder edits the manifest and copies DEX and resource
+- By default the built-in builder edits the manifest and copies DEX and resource
   payloads unchanged. **Decode Resources** recompiles resource XML and tables.
 - **Decode Sources** rebuilds DEX from Smali using the bundled pulse-dex helper.
   Select **Preserve unmodified secondary dex** to rebuild only classes.dex.
@@ -326,7 +326,7 @@ on a disposable Android emulator. In **Settings**, enable **Device Tools**
 and **Debug org.pulse.fixture (Frida / JDWP)**, then save. Both switches
 default to off. Select the emulator under **Device Tools**.
 
-**Java breakpoints** opens the [Rust debugger](images/rust-java-breakpoints.png).
+**Java breakpoints** opens the [debugger](images/rust-java-breakpoints.png).
 It verifies a live response from the fixture, then uses Android's Java
 Debug Wire Protocol (JDWP). The desktop needs ADB. It requires no local
 JVM, jdb or Frida SDK.
@@ -353,7 +353,7 @@ file. To sign a new build, choose **Use last build**. Build APK and APK
 Analyser share a decoded folder. Open an existing folder or choose
 **Decompile selected APK** and pick a destination.
 
-[Explore Smali Code](images/rust-explore-smali.png) indexes the classes across
+[Explore Smali Code](images/desktop/explore.png) indexes the classes across
 DEX files and displays one class at a time without decompiling the entire APK.
 Filter by class name, package path or descriptor, then click a result or
 press Enter for the first match. Find text in the code or copy the class.
@@ -415,7 +415,7 @@ or Ctrl on Windows and Linux with the following keys.
 
 ## First run
 
-1. Native APK operations need no downloads. To use an external tool,
+1. In-app APK operations need no downloads. To use an external tool,
    enable it in **Settings**. Apktool and Uber APK Signer each reveal a
    path and download button. The Java section also applies to Gradle builds.
    Leave the Java field empty to use the executable on PATH. Device Tools reveals ADB controls.
@@ -443,11 +443,11 @@ or Ctrl on Windows and Linux with the following keys.
    Build APK or APK Analyser. Decode Resources and Decode Sources default
    to enabled. Keep resources enabled for resource review.
 
-PulseAPK reads its Rust settings first, then the previous `rust-preview` profile,
+PulseAPK reads its current settings first, then the previous `rust-preview` profile,
 then original per-user settings and finally settings beside the executable.
 Saving writes to `PulseAPK/rust` inside the user's local data directory. Original
 settings are left in place. Settings offers all nine languages from the existing
-resource catalogs. The Rust build embeds the catalogs directly.
+resource catalogs. PulseAPK embeds the catalogs directly.
 
 ## Device Tools
 
@@ -455,7 +455,7 @@ Use a test device you own or are authorized to manage. Enable Device Tools in
 Settings, choose **Refresh devices** and verify the serial before each action.
 
 - Choose an APK or drop it into Device Tools. **Detect package** reads the
-  local manifest in Rust without Android SDK build tools. **Install APK** asks
+  local manifest without Android SDK build tools. **Install APK** asks
   for confirmation and uses an install or in-place update with `adb install -r`. Signature mismatches leave the installed app in place.
 - **All apps** and **Third-party apps** populate the package selector. Type
   part of the name to filter, then pick an app. Alternatively, enter the
@@ -488,7 +488,7 @@ missing language values.
 
 ## APK Analyser
 
-**Scan APK** reads the sidebar selection using a temporary native decode.
+**Scan APK** reads the sidebar selection using a temporary copy and the built-in decoder.
 **Scan folder** reads the chosen decoded folder including edits. The Run
 shortcut prefers the APK when both are selected. The library checkbox
 applies to Smali in the next scan or folder search.
@@ -590,4 +590,4 @@ termination and cleanup on all target platforms still need testing.
 | Desktop | Technical diagnostics can be in English. Accessibility, translation quality and full right-to-left behavior need further verification. |
 | Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |
 
-The .NET app remains the stable release.
+Desktop workflow artifacts and published releases are distributed separately.

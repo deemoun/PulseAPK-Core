@@ -1,127 +1,106 @@
-# PulseAPK
-
 <p align="center">
-  🌍 <strong>Languages</strong><br>
-  <a href="README.md">English</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.he.md">עברית</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.be.md">Беларуская</a> |
-  <a href="README.fi.md">Suomi</a> |
-  <a href="README.lv.md">Latviešu</a> |
-  <a href="README.et.md">Eesti</a> |
-  <a href="README.lt.md">Lietuvių</a> |
-  <a href="README.cs.md">Čeština</a> |
-  <a href="README.sk.md">Slovenčina</a> |
-  <a href="README.hu.md">Magyar</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.pt.md">Português</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.zh.md">中文</a>
+  <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">PulseAPK 3.0</h1>
+<p align="center">
+  <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
+  <a href="https://github.com/deemoun/PulseAPK-Core/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
 </p>
 
-**PulseAPK** es una GUI de nivel profesional para ingeniería inversa de Android y análisis de seguridad, creada con Avalonia (.NET 8). Combina el poder de `apktool` con capacidades avanzadas de análisis estático, envueltas en una interfaz de alto rendimiento con estética cyberpunk. PulseAPK optimiza todo el flujo de trabajo desde la decompilación hasta el análisis, la recompilación y la firma.
+<details>
+<summary>🌐 Languages · 19</summary>
 
-[Ver la demo en YouTube](https://youtu.be/Mkdt0c-7Wwg)
+[English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [עברית](README.he.md) · [한국어](README.ko.md) · [Беларуская](README.be.md) · [Suomi](README.fi.md) · [Latviešu](README.lv.md) · [Eesti](README.et.md) · [Lietuvių](README.lt.md) · [Čeština](README.cs.md) · [Slovenčina](README.sk.md) · [Magyar](README.hu.md) · [العربية](README.ar.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [中文](README.zh.md)
 
-PulseAPK está organizado como un flujo de trabajo en una sola ventana con navegación superior para cada herramienta: **Decompile**, **Build**, **Analyser**, **Settings** y **About**. Cada sección cubre una etapa del ciclo de vida del APK para que puedas pasar de la decodificación al análisis y firmado sin salir de la aplicación.
+</details>
 
-## Funcionalidades clave
+<p align="center"><strong>Analiza, edita, recompila y firma APK en Windows, macOS y Linux.</strong></p>
 
-- **🛡️ Análisis de seguridad estático**: Escanea automáticamente el código Smali en busca de vulnerabilidades, incluida la detección de root, comprobaciones de emulador, credenciales codificadas y uso inseguro de SQL/HTTP.
-- **⚙️ Motor de reglas dinámico**: Reglas de análisis totalmente personalizables a través de `smali_analysis_rules.json`. Modifica los patrones de detección al vuelo sin reiniciar la aplicación. Usa caché para un rendimiento óptimo.
-- **🚀 UI/UX moderno**: Interfaz oscura y adaptable diseñada para la eficiencia, con salida de consola en tiempo real.
-- **📦 Flujo de trabajo completo**: Decompila, analiza, edita, recompila y firma APKs en un único entorno.
-- **⚡ Seguro y robusto**: Incluye validación inteligente y prevención de fallos para proteger tu espacio de trabajo y tus datos.
-- **🔧 Totalmente configurable**: Gestiona rutas de herramientas (Java, Apktool), ajustes del espacio de trabajo y parámetros de análisis con facilidad.
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Guía (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
 
-## Capacidades avanzadas
+![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
-### Análisis de seguridad
-PulseAPK incluye un analizador estático integrado que escanea el código decompilado en busca de indicadores de seguridad comunes:
-- **Detección de root**: Identifica comprobaciones de Magisk, SuperSU y binarios de root comunes.
-- **Detección de emulador**: Encuentra comprobaciones de QEMU, Genymotion y propiedades específicas del sistema.
-- **Datos sensibles**: Escanea claves API, tokens y encabezados basic auth codificados.
-- **Red insegura**: Marca el uso de HTTP y posibles puntos de fuga de datos.
+## Primeros pasos
 
-*Las reglas se definen en `smali_analysis_rules.json` y se pueden personalizar según tus necesidades.*
+Descarga el paquete para tu plataforma de una compilación correcta. Para compilar desde el código fuente, instala Rust estable con Cargo y, en macOS, Python 3. Ejecuta el script correspondiente desde la raíz del repositorio.
 
-### Gestión de APK
-- **Decompilación**: Decodifica recursos y fuentes sin esfuerzo con opciones configurables.
-- **Recompilación**: Reconstruye tus proyectos modificados en APKs válidos.
-- **Firma**: Gestión integrada de keystore para firmar APKs recompilados y dejarlos listos para instalar en dispositivos.
+| Windows x64 | macOS arm64 | Linux x64 |
+| --- | --- | --- |
+| ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
+| `.\run.cmd` | `./run.sh` | `./run.sh` |
 
-## Requisitos previos
+```sh
+git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+cd PulseAPK-Core
+```
 
-1.  **Java Runtime Environment (JRE)**: Necesario para `apktool`. Asegúrate de que `java` esté en tu `PATH`.
-2.  **Apktool**: Descarga `apktool.jar` desde [ibotpeaches.github.io](https://ibotpeaches.github.io/Apktool/).
-3.  **Ubersign (Uber APK Signer)**: Necesario para firmar APKs recompilados. Descarga la última versión de `uber-apk-signer.jar` desde las [releases de GitHub](https://github.com/patrickfav/uber-apk-signer/releases).
-4.  **.NET 8.0 Runtime**: Necesario para ejecutar PulseAPK en plataformas compatibles (Windows, Linux y macOS).
+<details>
+<summary>Debian / Ubuntu</summary>
 
-## Guía de inicio rápido
+```sh
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+```
 
-1.  **Descargar y compilar**
-    ```powershell
-    dotnet build
-    dotnet run
-    ```
+</details>
 
-2.  **Configuración**
-    - Abre **Settings**.
-    - Indica la ruta de `apktool.jar`.
-    - PulseAPK detectará automáticamente tu instalación de Java según las variables de entorno.
+## Explore Smali Code
 
-3.  **Analizar un APK**
-    - **Decompila** tu APK objetivo en la pestaña Decompile.
-    - Cambia a la pestaña **Analysis**.
-    - Selecciona la carpeta del proyecto decompilado.
-    - Haz clic en **Analyze Smali** para generar un informe de seguridad.
+Arrastra un APK a la ventana. La selección se conserva al cambiar de pestaña. Filtra las clases por paquete, abre una, edítala y guarda los cambios. **Rebuild & sign** crea una copia firmada.
 
-4.  **Modificar y recompilar**
-    - Edita los archivos en la carpeta del proyecto.
-    - Usa la pestaña **Build** para recompilar en un nuevo APK.
-    - Usa la pestaña **Sign** para firmar el APK resultante.
+## Descompilar y recompilar
 
+Activa ambas opciones de decodificación. Edita los archivos de la carpeta creada y conserva el directorio oculto `.pulseapk/`. El nombre de la carpeta se propone como nombre del APK. Si activas la firma, se generan dos archivos.
 
-## Capturas de pantalla
+| Decompile | Build APK |
+| --- | --- |
+| [![Decompile · Calculator.apk](images/desktop/decode.png)](images/desktop/decode.png) | [![Build APK · Calculator](images/desktop/build.png)](images/desktop/build.png) |
 
-### 1) Flujo de decompilación
-![Pantalla de decompilación de PulseAPK](images/pulse_apk_decompile.png)
-- Esta pantalla se usa para elegir el APK de entrada y la carpeta de salida, y luego ejecutar la decompilación.
-- Flujo simple: seleccionar APK -> definir ruta de salida -> pulsar decompile.
+```text
+Workspace/
+├── Calculator/
+│   ├── .pulseapk/
+│   ├── AndroidManifest.xml
+│   ├── res/
+│   └── smali/
+└── build/
+    ├── Calculator.apk
+    └── Calculator_signed.apk
+```
 
-### 2) Flujo de compilación
-![Pantalla de compilación de PulseAPK](images/pulse_apk_build.png)
-- Esta pantalla se usa para recompilar un proyecto decompilado en un nuevo APK.
-- Flujo simple: seleccionar carpeta del proyecto -> elegir nombre/ruta de salida -> pulsar build (y activar firma si hace falta).
+## Patch APK
 
-### 3) Resultados del análisis estático
-![Salida de análisis de PulseAPK](images/pulse_apk_analysis.png)
-- Esta vista muestra hallazgos de seguridad del análisis Smali/estático.
-- Flujo simple: primero decompilar -> abrir pestaña/salida de análisis -> revisar hallazgos y exportar informe.
+Cambia la versión o el nombre visible de la aplicación. Deja desactivadas ambas opciones de decodificación para conservar los DEX originales.
 
-## Arquitectura técnica
+![Patch APK · Calculator QA · versionCode +1](images/desktop/patch.png)
 
-PulseAPK utiliza una arquitectura MVVM (Model-View-ViewModel) limpia:
+## APK Analyser
 
-- **Core**: .NET 8.0, Avalonia.
-- **Analysis**: Motor de análisis estático personalizado basado en regex con reglas recargables en caliente.
-- **Services**: servicios dedicados para la interacción con Apktool, el monitoreo del sistema de archivos y la gestión de configuraciones.
+Analiza el APK o la carpeta editada. Despliega cada categoría para revisar las coincidencias. Una coincidencia por sí sola no demuestra que exista una vulnerabilidad. Exporta el informe en JSON o TXT.
 
-## Licencia
+![APK Analyser · Calculator.apk · 104](images/desktop/scan.png)
 
-Este proyecto es de código abierto y está disponible bajo la [Apache License 2.0](LICENSE.md).
+## Settings · Sign APK · Device Tools
 
-### ❤️ Apoya el proyecto
+La firma integrada usa una clave local de prueba por defecto. Para actualizar una aplicación instalada, selecciona su clave original en un almacén JKS o PKCS#12. Con ADB puedes instalar el APK y grabar la pantalla.
 
-Si PulseAPK te resulta útil, puedes apoyar su desarrollo pulsando el botón "Support" en la parte superior.
+![Settings · JKS · PKCS#12](images/desktop/settings.png)
 
-Dar una estrella al repositorio también ayuda mucho.
+## Atajos de teclado
 
-### Contribuciones
+| Windows / Linux | macOS | PulseAPK |
+| --- | --- | --- |
+| Ctrl+O | ⌘O | Open APK |
+| Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
+| Ctrl+F | ⌘F | Filter classes |
+| Ctrl+Shift+F | ⇧⌘F | Find in code |
+| Ctrl+G | ⌘G | Next match |
+| Ctrl+S | ⌘S | Save |
+| Ctrl+Enter | ⌘Enter | Run |
+| Ctrl+, | ⌘, | Settings |
 
-¡Damos la bienvenida a las contribuciones! Ten en cuenta que todos los colaboradores deben firmar nuestro [Contributor License Agreement (CLA)](CLA.md) para que su trabajo pueda distribuirse legalmente.
-Al enviar un pull request, aceptas los términos del CLA.
+---
+
+[Guía (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)
