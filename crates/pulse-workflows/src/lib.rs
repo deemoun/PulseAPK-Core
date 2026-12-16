@@ -358,3 +358,6 @@ pub fn online_serials(output: &str) -> Vec<String> {
     }
     devices
 }
+
+#[cfg(test)]
+mod flow_tests;

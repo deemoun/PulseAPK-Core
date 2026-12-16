@@ -342,6 +342,26 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn package_list_tracks_successful_device_actions_only() {
+        let mut app = App::new();
+        app.page = Tool(Job::Devices);
+        app.serial = "emulator-5554".into();
+        app.devices = vec![app.serial.clone()];
+        let _ = app.device_event(Event::Completed(
+            Action::Packages,
+            Ok(vec!["org.demo".into(), "org.keep".into()]),
+        ));
+        let _ = app.device_event(Event::Package("org.demo".into()));
+        let _ = app.device_event(Event::Completed(Action::Uninstall, Err("offline".into())));
+        assert_eq!(app.device.apps, ["org.demo", "org.keep"]);
+        let _ = app.device_event(Event::Completed(Action::Uninstall, Ok(vec![])));
+        assert_eq!(app.device.apps, ["org.keep"]);
+        let _ = app.device_event(Event::Completed(Action::Reboot, Ok(vec![])));
+        assert!(app.device.apps.is_empty() && app.device.package.is_empty());
+        assert!(app.serial.is_empty() && app.devices.is_empty());
+    }
+
+    #[test]
     fn destructive_actions_require_an_explicit_confirmation() {
         let mut app = App::new();
         app.settings.is_device_tools_enabled = true;

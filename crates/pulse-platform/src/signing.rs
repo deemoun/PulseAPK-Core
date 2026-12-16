@@ -416,6 +416,39 @@ mod tests {
         assert!(!dest.exists() && !root.path().join("rust").exists());
     }
 
+    #[tokio::test]
+    async fn isolated_signing_reuses_certificate_and_detects_tampering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("app");
+        fs::create_dir_all(dir.join("lib/arm64-v8a")).unwrap();
+        fs::write(dir.join("lib/arm64-v8a/libdemo.so"), b"library payload").unwrap();
+        fs::write(dir.join("AndroidManifest.xml"),r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pulse.demo" android:versionCode="1"><uses-sdk android:minSdkVersion="23"/><application/></manifest>"#).unwrap();
+        let input = root.join("unsigned.apk");
+        let (log, _rx) = tokio::sync::mpsc::channel(8);
+        let (_stop, mut cancel) = tokio::sync::oneshot::channel();
+        crate::project::run(dir, input.clone(), None, &log, &mut cancel)
+            .await
+            .unwrap();
+        let sign =
+            |src: &Path, dest: &Path| perform(src, dest, root, &root.join("missing"), None, None);
+        let first = root.join("signed.apk");
+        let second = root.join("second.apk");
+        sign(&input, &first).unwrap();
+        sign(&input, &second).unwrap();
+        aligned(&first).unwrap();
+        let fingerprint = |path: &Path| verify(path).unwrap().certificate().sha256_fingerprint();
+        assert_eq!(fingerprint(&first), fingerprint(&second));
+        let duplicate = root.join("duplicate.apk");
+        assert!(sign(&first, &duplicate).is_err());
+        assert!(!duplicate.exists());
+        let mut bytes = fs::read(&first).unwrap();
+        bytes[10] ^= 1;
+        fs::write(&first, bytes).unwrap();
+        assert!(verify(&first).is_err());
+        unsigned(&input).unwrap();
+    }
+
     #[test]
     #[ignore = "requires a generated Android SDK fixture"]
     fn native_fixture() {

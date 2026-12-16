@@ -73,6 +73,24 @@ fn ordered_parallel_roundtrip() {
     assert!(!run("show:48", &first, &root.join("bad.smali"), false));
     assert!(run("build", &decoded, &second, true));
     assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
+    // An edit to a single method must survive reassembly without changing its neighbour.
+    let changed = source.replace("return v0", "const/4 v0, 0x1\n    return v0");
+    assert_ne!(changed, source);
+    fs::write(full.path(), changed).unwrap();
+    let edited = root.join("edited.dex");
+    assert!(run("build", &decoded, &edited, true));
+    let opened = root.join("opened.smali");
+    assert!(run("show:17", &edited, &opened, false));
+    assert!(
+        fs::read_to_string(opened)
+            .unwrap()
+            .contains("const/4 v0, 1")
+    );
+    let before = root.join("before.smali");
+    let after = root.join("after.smali");
+    assert!(run("show:18", &first, &before, false));
+    assert!(run("show:18", &edited, &after, false));
+    assert_eq!(fs::read(before).unwrap(), fs::read(after).unwrap());
     let existing = fs::read(&second).unwrap();
     assert!(!run("build", &input, &second, false));
     assert_eq!(fs::read(&second).unwrap(), existing);

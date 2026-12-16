@@ -786,6 +786,124 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn build_decode_and_analyse_share_the_selected_folder() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = root.join("Demo");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("AndroidManifest.xml"),r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pulse.demo" android:versionCode="1"><application/></manifest>"#).unwrap();
+        let mut app = App::new();
+        app.session = Some(root.join("session"));
+        app.settings = pulse_core::Settings {
+            sign_apk: false,
+            decode_sources: false,
+            extract_to_apk_folder: false,
+            use_apktool: false,
+            ..Default::default()
+        };
+        let _ = app.update(Msg::Edit(Field::OpenFolder, source.display().to_string()));
+        assert_eq!(app.page, Tool(Job::Build));
+        assert_eq!(app.name, "Demo.apk");
+        let _ = app.update(Msg::Edit(Field::Output, root.display().to_string()));
+        let task = app.update(Msg::Start(Job::Build));
+        finish(&mut app, task).await;
+        let apk = root.join("Demo.apk");
+        assert_eq!(PathBuf::from(&app.unsigned), apk, "{}", app.status);
+        let task = app.update(Msg::Dropped(apk));
+        finish(&mut app, task).await;
+        let _ = app.update(Msg::Page(Tool(Job::Decode)));
+        let _ = app.update(Msg::Edit(Field::Output, root.display().to_string()));
+        let task = app.update(Msg::Start(Job::Decode));
+        finish(&mut app, task).await;
+        assert_eq!(
+            PathBuf::from(&app.project),
+            root.join("Demo (2)"),
+            "{}",
+            app.status
+        );
+        assert_eq!(app.name, "Demo (2).apk");
+        let _ = app.update(Msg::Page(Reports));
+        let task = app.update(Msg::Project);
+        finish(&mut app, task).await;
+        assert!(app.running.is_none());
+        assert!(
+            app.report.as_ref().is_some_and(|r| r.details.is_some()),
+            "{}",
+            app.status
+        );
+        let _ = app.update(Msg::Edit(Field::Project, source.display().to_string()));
+        assert!(app.report.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "runs via scripts/test-rust-package.py with the packaged helper and generated APK"]
+    async fn packaged_editor_roundtrip() {
+        let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let tmp = tempfile::tempdir().unwrap();
+        let session = tmp.path().join("session");
+        let mut app = App::new();
+        app.session = Some(session.clone());
+        let _ = app.update(Msg::Dropped(apk.clone()));
+        let task = app.update(Msg::Page(Explore));
+        finish(&mut app, task).await;
+        let _ = app.explorer_event(Event::Toggle);
+        let original = app.explorer.source.as_ref().unwrap().text.clone();
+        let changed = original.replace(".class public ", ".class public final ");
+        assert_ne!(changed, original);
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::SelectAll));
+        let _ = app.explorer_event(Event::Edit(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new(changed.clone())),
+        )));
+        assert!(app.explorer.dirty);
+        let _ = app.update(Msg::Shortcut(navigation::Action::SaveEdit));
+        assert!(!app.explorer.dirty);
+        app.checkpoint().unwrap();
+        drop(app);
+
+        let mut app = App::new();
+        let task = app.restore(session);
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        assert_eq!(
+            app.explorer.editor.as_ref().unwrap().text().trim_end(),
+            changed.trim_end()
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        let (_stop, cancel) = oneshot::channel();
+        let result = edit::assemble(
+            app.explorer.index.clone().unwrap(),
+            app.explorer.edits.clone(),
+            apk,
+            Settings {
+                sign_apk: false,
+                ..Default::default()
+            },
+            tmp.path().into(),
+            "edited.apk".into(),
+            tx,
+            cancel,
+        )
+        .await
+        .unwrap();
+        let _ = app.explorer_event(Event::Restore);
+        assert_eq!(app.explorer.edits.len(), 1);
+        let _ = app.explorer_event(Event::Restore);
+        assert!(app.explorer.edits.is_empty());
+        assert_eq!(app.explorer.source.as_ref().unwrap().text, original);
+
+        let mut rebuilt = App::new();
+        rebuilt.session = Some(tmp.path().join("fresh"));
+        let _ = rebuilt.update(Msg::Dropped(result.unsigned));
+        let task = rebuilt.update(Msg::Page(Explore));
+        finish(&mut rebuilt, task).await;
+        assert_eq!(
+            rebuilt.explorer.source.as_ref().unwrap().text.trim_end(),
+            changed.trim_end()
+        );
+    }
+
+    #[tokio::test]
     #[ignore = "requires a multi-DEX PULSE_TEST_APK and pulse-dex"]
     async fn scan_to_explorer() {
         let mut app = App::new();

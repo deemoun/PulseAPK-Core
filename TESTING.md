@@ -1,4 +1,31 @@
-# Testing Checklist
+# Testing PulseAPK
+
+## Desktop automated tests
+
+Run both suites from the repository root. The DEX helper has a separate Cargo workspace.
+
+```sh
+cargo test --workspace --locked
+cargo test --manifest-path tools/pulse-dex/Cargo.toml --locked
+```
+
+The default tests use temporary files and generated inputs. They cover desktop navigation, settings, localization, update and donation prompts, device state, reports, folder builds, patching, signing, cancellation and Smali reassembly. They run without a connected device or Android SDK.
+
+## Android and package checks
+
+For the same fixture checks as desktop CI, set `ANDROID_HOME` to an SDK with Android 35 and Build Tools 35.0.0. Install Java 21 and build the desktop package for your OS before running the last command.
+
+```sh
+python scripts/test-rust-android.py
+python scripts/test-rust-resources.py
+python scripts/test-rust-package.py
+```
+
+The package check uses the bundled DEX helper and a generated two-DEX APK. It saves a Smali edit, restores the desktop session, rebuilds, reverts the original edit and opens the rebuilt APK in a fresh session. It also checks folder builds and patch modes.
+
+Other ignored tests have individual prerequisites such as a running emulator, a particular fixture or network access. Check their ignore annotations before running them individually.
+
+## Legacy .NET checklist
 
 Use this quick checklist to confirm PulseAPK is functional after setup or a code change.
 

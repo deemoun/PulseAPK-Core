@@ -84,6 +84,16 @@ def test_folder(work, helper):
             dex = work / filename
             subprocess.run([helper, "build", source, dex], check=True)
             archive.write(dex, filename)
+    editor = subprocess.run(
+        ["cargo", "test", "--locked", "-p", "pulse-desktop", "--", "--ignored",
+         "--exact", "explorer::tests::packaged_editor_roundtrip"],
+        cwd=ROOT, stdout=subprocess.PIPE, text=True,
+        env=dict(os.environ, PULSE_DEX_TOOL=str(helper), PULSE_TEST_APK=str(apk)),
+    )
+    print(editor.stdout)
+    editor.check_returncode()
+    if "1 passed;" not in editor.stdout:
+        raise RuntimeError("Expected the packaged Smali editor test to run")
     test = subprocess.run(
         ["cargo", "test", "--locked", "-p", "pulse-workflows", "--test", "roundtrip",
          "--", "--ignored", "--exact", "decoded_folder_build", "patch_folder_modes"],
