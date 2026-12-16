@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.0</h1>
+<h1 align="center">PulseAPK 3.1</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -29,30 +29,30 @@ Open an APK once and use the same selection across the Smali editor, analyser, p
 
 ## Get started
 
-PulseAPK 3.0 includes in-app decoding, rebuilding, alignment and signing. The bundled `pulse-dex` helper handles Smali. You can use these features without Java, .NET or the Android SDK.
+PulseAPK 3.1 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.0.1](https://crates.io/crates/pulse-dex/1.0.1) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
 
 ### Download a build
 
-Open [desktop builds](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration), choose a successful run and download your platform’s artifact. Sign in to GitHub to access workflow artifacts. Each contains a package and its SHA-256 checksum.
+Open [desktop builds](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml), choose a successful run and download your platform’s artifact. Sign in to GitHub to access workflow artifacts. Each contains a package and its SHA-256 checksum.
 
 | Platform | Package | Launch |
 | --- | --- | --- |
-| Windows x64 | ZIP | Extract the entire package and open `PulseAPK.exe`. Keep `pulse-dex.exe` beside it. |
+| Windows x64 | ZIP | Extract the entire package and open `PulseAPK.exe`. |
 | macOS Apple Silicon | App ZIP | Unzip and open `PulseAPK.app`. These builds are ad-hoc signed and have no notarization. |
 | Linux x64 | AppImage | Mark the AppImage executable and run it from your desktop session. |
 
-The [Releases page](https://github.com/deemoun/PulseAPK-Core/releases) may still offer the earlier .NET edition. The 3.0 workflow publishes artifacts to individual CI runs.
+The [Releases page](https://github.com/deemoun/PulseAPK-Core/releases) may still offer the earlier .NET edition. The desktop workflow publishes artifacts to individual CI runs.
 
 ### Run from source
 
 Install stable Rust with Cargo and a native linker. On macOS, install Python 3 for app bundling. On Debian or Ubuntu, install the desktop libraries with `sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config`.
 
 ```sh
-git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+git clone https://github.com/deemoun/PulseAPK-Core.git
 cd PulseAPK-Core
 ```
 
-From the repository root, run **`./run.sh`** on macOS or Linux, or **`.\run.cmd`** in Windows PowerShell. Both scripts compile the desktop app and its matching Smali helper, then launch PulseAPK. You can pass a file directly, for example `./run.sh "Calculator.apk"`.
+From the repository root, run **`./run.sh`** on macOS or Linux, or **`.\run.cmd`** in Windows PowerShell. Both scripts compile the desktop app with PulseDEX, then launch PulseAPK. You can pass a file directly, for example `./run.sh "Calculator.apk"`.
 
 ## Choose your starting point
 
@@ -137,4 +137,4 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-PulseAPK is licensed under [Apache 2.0](LICENSE.md). See [NOTICE](NOTICE) for attribution. Contributors must sign the [Contributor License Agreement](CLA.md).
+Starting with 3.1.0, the combined PulseAPK desktop app is distributed under [GPL-3.0-only](LICENSE.md). Earlier Apache-licensed code retains its [original terms](LICENSE-APACHE). Download the matching source archive alongside the binaries on GitHub Releases. See [NOTICE](NOTICE) for attribution. Contributors must sign the [Contributor License Agreement](CLA.md).

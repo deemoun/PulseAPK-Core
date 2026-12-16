@@ -1,6 +1,6 @@
 // Keep only DEX files in a private temporary workspace. ZIP member names
 // are display data, never filesystem paths. No resource or manifest decode.
-use super::{File, Path, Read, Result, ZipArchive, helper};
+use super::{File, Path, Result, ZipArchive};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -24,25 +24,22 @@ pub struct Class {
     pub dex: usize,
     ordinal: usize,
 }
-#[derive(Debug)]
 pub struct Index {
     dir: TempDir,
+    // One parsed DEX per snapshot. Evict before loading another DEX.
+    cached: std::sync::Mutex<Option<(usize, pulse_dex::DexFile)>>,
     pub digest: String,
     pub dex_names: Vec<String>,
     pub classes: Vec<Class>,
 }
-fn read_limited(path: &Path) -> Result<String> {
-    const LIMIT: u64 = 32 * 1024 * 1024;
-    let mut text = String::new();
-    File::open(path)?
-        .take(LIMIT + 1)
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > LIMIT {
-        return Err("Smali output exceeds size limit".into());
+impl std::fmt::Debug for Index {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Index")
+            .field("dex_names", &self.dex_names)
+            .field("classes", &self.classes.len())
+            .finish_non_exhaustive()
     }
-    Ok(text)
 }
-
 impl Index {
     pub fn open(apk: &Path) -> Result<Self> {
         let mut file = File::open(apk)?;
@@ -69,13 +66,16 @@ impl Index {
             remaining -= size;
             let path = dir.path().join(format!("{dex}.dex"));
             super::extract(&mut entry, &path, size)?;
-            let list = dir.path().join(format!("{dex}.list"));
-            helper("index", &path, &list)?;
-            let descriptors = read_limited(&list)?;
-            text_budget = text_budget
-                .checked_sub(descriptors.len())
-                .ok_or("Class index size limit exceeded")?;
-            for (ordinal, line) in descriptors.lines().enumerate() {
+            let descriptors = pulse_dex::DexFile::index(&fs::read(&path)?)?;
+            let mut dex_budget = 32 * 1024 * 1024usize;
+            for (ordinal, line) in descriptors.iter().enumerate() {
+                let bytes = line.len() + 1;
+                dex_budget = dex_budget
+                    .checked_sub(bytes)
+                    .ok_or("DEX index size limit exceeded")?;
+                text_budget = text_budget
+                    .checked_sub(bytes)
+                    .ok_or("Class index size limit exceeded")?;
                 if classes.len() >= 500_000 {
                     return Err("Class count size limit exceeded".into());
                 }
@@ -96,6 +96,7 @@ impl Index {
         });
         Ok(Self {
             dir,
+            cached: Default::default(),
             digest,
             dex_names,
             classes,
@@ -181,17 +182,71 @@ impl Index {
 
     pub fn source(&self, selection: usize) -> Result<String> {
         let class = self.classes.get(selection).ok_or("Unknown Smali class")?;
-        let path = self.dir.path().join(format!("{}.dex", class.dex));
-        let tmp = tempfile::tempdir_in(self.dir.path())?;
-        let output = tmp.path().join("class.smali");
-        helper(&format!("show:{}", class.ordinal), &path, &output)?;
-        read_limited(&output)
+        let mut cached = self.cached.lock().map_err(|_| "DEX cache unavailable")?;
+        if cached.as_ref().is_none_or(|(id, _)| *id != class.dex) {
+            *cached = None;
+            let path = self.dir.path().join(format!("{}.dex", class.dex));
+            *cached = Some((class.dex, pulse_dex::DexFile::open(path)?));
+        }
+        let (_, dex) = cached.as_ref().ok_or("Missing DEX snapshot")?;
+        let text = dex.smali_at(class.ordinal)?;
+        if text.len() > 32 * 1024 * 1024 {
+            return Err("Smali output exceeds size limit".into());
+        }
+        Ok(text)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn embedded_multidex_roundtrip_and_cache() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let apk = tmp.path().join("input.apk");
+        let mut zip = zip::ZipWriter::new(File::create_new(&apk)?);
+        let class =
+            |name: &str| format!(".class public Ldemo/{name};\n.super Ljava/lang/Object;\n");
+        let primary = pulse_dex::assemble(&[class("B"), class("C")])?;
+        let second = pulse_dex::assemble(&[class("A")])?;
+        for (name, bytes) in [("classes.dex", &primary), ("classes2.dex", &second)] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+            zip.write_all(bytes)?;
+        }
+        zip.start_file(
+            "AndroidManifest.xml",
+            zip::write::SimpleFileOptions::default(),
+        )?;
+        zip.write_all(b"manifest")?;
+        drop(zip.finish()?);
+        let index = Index::open(&apk)?;
+        assert_eq!(
+            index.decoded_class("smali_classes2/000000_A.smali"),
+            Some(0)
+        );
+        assert!(index.source(1)?.contains("Ldemo/B;"));
+        // Reading a second class from the same DEX must reuse the parsed snapshot.
+        fs::remove_file(index.dir.path().join("0.dex"))?;
+        assert!(index.source(2)?.contains("Ldemo/C;"));
+        let text = index.source(0)?;
+        assert!(text.contains("Ldemo/A;"));
+        let root = tmp.path().join("decoded");
+        let edits = Edits::from([(0, text.replace(".class public ", ".class public final "))]);
+        index.prepare(&apk, &root, &edits)?;
+        let out = tmp.path().join("out.apk");
+        super::super::build(&root, &out)?;
+        let rebuilt = Index::open(&out)?;
+        assert!(rebuilt.source(0)?.contains(".class public final Ldemo/A;"));
+        assert_eq!(fs::read(rebuilt.dir.path().join("0.dex"))?, primary);
+        fs::write(&apk, b"changed")?;
+        assert!(
+            index
+                .prepare(&apk, &tmp.path().join("changed"), &edits)
+                .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn resources_only() {
         let apk = tempfile::NamedTempFile::new().unwrap();
@@ -205,7 +260,7 @@ mod tests {
         assert!(index.source(0).is_err());
     }
     #[test]
-    #[ignore = "requires the built pulse-dex helper and a test APK"]
+    #[ignore = "requires a test APK"]
     fn explore_apk() {
         let file = std::env::var_os("PULSE_TEST_APK").unwrap();
         let now = std::time::Instant::now();
@@ -245,8 +300,9 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-#[ignore = "requires PulseDebugFixture and the release pulse-dex helper"]
+#[ignore = "requires PulseDebugFixture"]
 fn edits_only_selected_dex() -> Result<()> {
+    use std::io::Read;
     use std::io::Write;
     let dir = tempfile::tempdir()?;
     let fixture = File::open(std::env::var_os("PULSE_TEST_APK").unwrap())?;

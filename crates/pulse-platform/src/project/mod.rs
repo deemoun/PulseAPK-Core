@@ -6,7 +6,6 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -105,47 +104,6 @@ fn dex(name: &str) -> bool {
         .and_then(|s| s.strip_suffix(".dex"))
         .is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
 }
-pub fn dex_tool() -> Result<PathBuf> {
-    let tool = std::env::var_os("PULSE_DEX_TOOL")
-        .map(PathBuf::from)
-        .unwrap_or(
-            std::env::current_exe()?
-                .with_file_name(format!("pulse-dex{}", std::env::consts::EXE_SUFFIX)),
-        );
-    if !tool.is_absolute() || !tool.is_file() {
-        return Err("Install pulse-dex beside PulseAPK or disable source decoding.".into());
-    }
-    Ok(tool)
-}
-fn helper(mode: &str, src: &Path, dst: &Path) -> Result<()> {
-    // Keep a bounded diagnostic for the editor while draining verbose helper output.
-    let mut child = Command::new(dex_tool()?)
-        .arg(mode)
-        .arg(src)
-        .arg(dst)
-        .stderr(std::process::Stdio::piped())
-        .spawn()?;
-    let mut pipe = child.stderr.take().expect("piped stderr");
-    let mut bytes = Vec::new();
-    let diagnostic = pipe
-        .by_ref()
-        .take(2048)
-        .read_to_end(&mut bytes)
-        .and_then(|_| io::copy(&mut pipe, &mut io::sink()));
-    drop(pipe);
-    let status = child.wait()?;
-    diagnostic?;
-    if !status.success() {
-        let reason = String::from_utf8_lossy(&bytes);
-        let message = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-        return Err(format!(
-            "pulse-dex {mode} failed ({status}) {}",
-            message.chars().take(420).collect::<String>()
-        )
-        .into());
-    }
-    Ok(())
-}
 fn check_tree(root: &Path, depth: usize) -> Result<()> {
     let info = root.symlink_metadata()?;
     if info.is_file() {
@@ -214,7 +172,7 @@ fn decode_selected(
         let kind = if dex(&name) && selected(&name) {
             let path = scratch.path().join(&name);
             extract(&mut f, &path, size)?;
-            helper("decode", &path, &smali(root, &name))?;
+            pulse_dex::decode(&path, smali(root, &name))?;
             Kind::Dex
         } else if (manifest && name == "AndroidManifest.xml")
             || resources
@@ -407,7 +365,11 @@ fn build(root: &Path, output: &Path) -> Result<()> {
             }
             Kind::Dex if dex(&name) => {
                 let out = scratch.path().join(&name);
-                helper("build", &smali(root, &name), &out)?;
+                pulse_dex::BuildOptions {
+                    strict: std::env::var_os("PULSE_DEX_STRICT").is_some(),
+                    ..Default::default()
+                }
+                .build(smali(root, &name), &out)?;
                 io::copy(&mut File::open(out)?, &mut zip)?;
             }
             _ => return Err("Invalid PulseAPK entry type".into()),
@@ -560,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Preview 3 small fixture and pulse-dex"]
+    #[ignore = "requires Preview 3 small fixture"]
     fn native_edit() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let project = dir.path().join("project");

@@ -64,7 +64,34 @@ fn set_dock_icon() {
     }
 }
 
+// Exercise the linked engine in the shipped binary without starting a GUI,
+// network access or a device. Only create new files in the caller's directory.
+fn check_embedded_dex() -> Result<(), Box<dyn std::error::Error>> {
+    for (class, file) in [("Example", "classes.dex"), ("Other", "classes2.dex")] {
+        let descriptor = format!("Lorg/pulse/ci/{class};");
+        let source = format!(".class public {descriptor}\n.super Ljava/lang/Object;\n");
+        let bytes = pulse_dex::assemble(&[source])?;
+        if pulse_dex::DexFile::index(&bytes)? != [descriptor.as_str()]
+            || !pulse_dex::DexFile::from_bytes(&bytes)?
+                .smali_at(0)?
+                .contains(&descriptor)
+        {
+            return Err("Unexpected DEX class".into());
+        }
+        use std::io::Write;
+        std::fs::File::create_new(file)?.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
 fn main() -> iced::Result {
+    if std::env::args_os().skip(1).eq(["--check-embedded-dex"]) {
+        if let Err(error) = check_embedded_dex() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     iced::application(
         || {
             #[cfg(target_os = "macos")]
@@ -1454,6 +1481,7 @@ impl App {
                         column![
                             text("PulseAPK").font(BOLD).size(30).color(accent),
                             text(self.tr("About_Subtitle")),
+                            text(format!("PulseDEX {}  •  GPL-3.0-only", pulse_dex::VERSION)),
                             text(
                                 self.tr("About_Version")
                                     .replace("{0}", env!("CARGO_PKG_VERSION"))

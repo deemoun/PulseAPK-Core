@@ -247,4 +247,4 @@ tests/**/obj/
 TestResults/
 
 # Rust workspace
-/target/
+target/

@@ -904,7 +904,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires a multi-DEX PULSE_TEST_APK and pulse-dex"]
+    #[ignore = "requires a multi-DEX PULSE_TEST_APK"]
     async fn scan_to_explorer() {
         let mut app = App::new();
         app.session = None;
@@ -958,7 +958,7 @@ mod tests {
         assert!(app.explorer.index.is_none() && app.explorer.error.is_some());
     }
     #[tokio::test]
-    #[ignore = "requires PulseDebugFixture, pulse-dex and an empty output folder"]
+    #[ignore = "requires PulseDebugFixture and an empty output folder"]
     async fn edit_restart_build() {
         let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
         let out = PathBuf::from(std::env::var_os("PULSE_EDIT_OUT").unwrap());

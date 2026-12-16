@@ -184,7 +184,7 @@ fn scan_counts_categories_and_never_exports_matches() {
 }
 
 #[tokio::test]
-#[ignore = "set PULSE_SCAN_APK and PULSE_DEX_TOOL to exercise an APK"]
+#[ignore = "set PULSE_SCAN_APK to exercise an APK"]
 async fn native_apk_scan() {
     let path = std::path::PathBuf::from(std::env::var_os("PULSE_SCAN_APK").unwrap());
     let (tx, _rx) = tokio::sync::mpsc::channel(1);

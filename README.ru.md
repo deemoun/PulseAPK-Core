@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.0</h1>
+<h1 align="center">PulseAPK 3.1</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,7 +19,7 @@
 
 <p align="center"><strong>Анализируйте, редактируйте, собирайте и подписывайте APK в Windows, macOS и Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Руководство (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Руководство (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
 ![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
@@ -33,7 +33,7 @@
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
 
 ```sh
-git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+git clone https://github.com/deemoun/PulseAPK-Core.git
 cd PulseAPK-Core
 ```
 
@@ -45,6 +45,8 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 ```
 
 </details>
+
+Начиная с 3.1.0, PulseAPK использует [PulseDEX 1.0.1](https://crates.io/crates/pulse-dex/1.0.1) напрямую. Отдельно устанавливать движок не требуется.
 
 ## Explore Smali Code
 
@@ -103,4 +105,4 @@ Workspace/
 
 ---
 
-[Руководство (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)
+[Руководство (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [GPL-3.0-only](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

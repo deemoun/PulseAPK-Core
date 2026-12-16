@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+pulse-dex.workspace = true
 pulse-core.workspace = true
 tokio = { workspace = true, features = ["net"] }
 serde_json.workspace = true

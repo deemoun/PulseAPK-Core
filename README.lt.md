@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.0</h1>
+<h1 align="center">PulseAPK 3.1</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,7 +19,7 @@
 
 <p align="center"><strong>Tyrinėkite, redaguokite, kompiliuokite ir pasirašykite APK failus „Windows“, „macOS“ ir „Linux“ sistemose.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Vadovas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Vadovas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
 ![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
@@ -33,7 +33,7 @@ Atsisiųskite savo sistemai skirtą paketą iš sėkmingos komponavimo užduotie
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
 
 ```sh
-git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+git clone https://github.com/deemoun/PulseAPK-Core.git
 cd PulseAPK-Core
 ```
 
@@ -103,4 +103,4 @@ Patikrinkite APK arba redaguotą aplanką. Išskleiskite kategoriją ir peržiū
 
 ---
 
-[Vadovas (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)
+[Vadovas (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [GPL-3.0-only](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

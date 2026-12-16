@@ -24,7 +24,6 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
       PYTHONUTF8: '1'
-      PULSE_LOCAL_DEX: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,9 +41,6 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable test --workspace --locked
-      - run: cargo +stable fmt --manifest-path tools/pulse-dex/Cargo.toml -- --check
-      - run: cargo +stable clippy --manifest-path tools/pulse-dex/Cargo.toml --all-targets --locked -- -D warnings
-      - run: cargo +stable test --locked --manifest-path tools/pulse-dex/Cargo.toml
       # Do not run the Linux x86_64 Android SDK binaries on the native ARM64 runner.
       - uses: actions/setup-java@v4
         if: matrix.os != 'ubuntu-24.04-arm'
@@ -70,7 +66,7 @@ jobs:
       - name: Build desktop package
         if: runner.os != 'Linux'
         run: python scripts/package-rust.py
-      - name: Verify package, icons and bundled helper
+      - name: Verify package, icons and integrated PulseDEX
         id: package
         run: python scripts/test-rust-package.py ${{ matrix.os == 'ubuntu-24.04-arm' && '--no-android' || '' }}
       - uses: actions/upload-artifact@v4
@@ -91,6 +87,20 @@ jobs:
       group: pulseapk-release-${{ needs.desktop.outputs.version }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Package corresponding sources and dependencies
+        env:
+          APP_VERSION: ${{ needs.desktop.outputs.version }}
+        run: |
+          python scripts/stamp-rust-version.py
+          python scripts/package-rust-source.py
+          mkdir -p release-assets
+          cp target/packages/PulseAPK-*-source.tar.gz* release-assets/
       - uses: actions/download-artifact@v4
         with:
           pattern: PulseAPK-*
@@ -107,7 +117,7 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           tag="v$VERSION"
           assets=()
-          for suffix in windows-x64.zip linux-x64.AppImage linux-arm64.AppImage macos-arm64.zip; do
+          for suffix in windows-x64.zip linux-x64.AppImage linux-arm64.AppImage macos-arm64.zip source.tar.gz; do
             file="PulseAPK-$VERSION-$suffix"
             test -s "$file" && test -s "$file.sha256" || {
               echo "::error::Missing package or checksum for $file"

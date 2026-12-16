@@ -240,7 +240,9 @@ fn license_document(root: &std::path::Path) -> std::io::Result<std::path::PathBu
     const TEXT: &str = concat!(
         include_str!("../../../LICENSE.md"),
         "\n\nNOTICE\n\n",
-        include_str!("../../../NOTICE")
+        include_str!("../../../NOTICE"),
+        "\n\n",
+        include_str!("../../../LICENSE-APACHE")
     );
     std::fs::create_dir_all(root)?;
     let path = root.join("PulseAPK License.txt");
@@ -261,6 +263,8 @@ fn offline_license_includes_notice() {
     let path = license_document(dir.path()).unwrap();
     assert_eq!(path, license_document(dir.path()).unwrap());
     let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("GNU GENERAL PUBLIC LICENSE"));
+    assert!(text.contains(include_str!("../../../LICENSE-APACHE")));
     assert!(text.contains(include_str!("../../../LICENSE.md")));
     assert!(text.contains(include_str!("../../../NOTICE")));
 }
