@@ -142,6 +142,12 @@ enum Msg {
     Sources(bool),
     Resources(bool),
     Project,
+    ScanApk,
+    ScanFolder,
+    FindFolder,
+    SearchText(String),
+    SearchCase(bool),
+    SearchExtension(String),
     Exclude(bool),
     Level(String),
     Category(String),
@@ -184,6 +190,7 @@ struct App {
     inspector: Option<debugger::Live>,
     serial: String,
     report: Option<Arc<Report>>,
+    search: pulse_workflows::reports::search::Search,
     table: table::Table,
     exclude: bool,
     apk: String,
@@ -237,6 +244,7 @@ impl App {
             inspector: None,
             serial: String::new(),
             report: None,
+            search: Default::default(),
             table: Default::default(),
             exclude: true,
             apk: std::env::args_os()
@@ -710,21 +718,44 @@ impl App {
             }
             Msg::Offset(start) => self.table.offset = start,
             Msg::Exclude(value) => self.exclude = value,
-            Msg::Project | Msg::Review | Msg::OpenReport => {
+            Msg::SearchText(t) => self.search.query = t,
+            Msg::SearchCase(c) => self.search.match_case = c,
+            Msg::SearchExtension(e) => self.search.extension = e,
+            Msg::FindFolder
+            | Msg::ScanApk
+            | Msg::ScanFolder
+            | Msg::Project
+            | Msg::Review
+            | Msg::OpenReport => {
+                let apk = matches!(msg, Msg::ScanApk).then(|| PathBuf::from(&self.apk));
+                let scan = matches!(msg, Msg::ScanFolder);
+                let search = matches!(msg, Msg::FindFolder).then(|| self.search.clone());
+                if !matches!(msg, Msg::OpenReport) {
+                    self.report = None;
+                }
                 self.reveal = None;
                 let structure = matches!(msg, Msg::Project);
                 let exclude = self.exclude;
                 let open = matches!(msg, Msg::OpenReport);
                 let project = PathBuf::from(&self.project);
-                let (_tx, log) = mpsc::channel(1);
+                let (scan_log, log) = mpsc::channel(1);
                 let (stop, mut cancel) = oneshot::channel();
                 self.running = Some(Running {
                     log,
                     stop: Some(stop),
                 });
-                self.status = self.tr("Reading").into();
+                self.status = if scan || apk.is_some() {
+                    format!("{}…", self.tr("ScanTitle"))
+                } else {
+                    self.tr("Reading").into()
+                };
                 return Task::perform(
                     async move {
+                        if let Some(apk) = apk {
+                            return Report::scan_apk(apk, exclude, scan_log, cancel)
+                                .await
+                                .map(|r| Some(Arc::new(r)));
+                        }
                         let path = if open {
                             let file = rfd::AsyncFileDialog::new()
                                 .add_filter("JSON", &["json"])
@@ -744,6 +775,10 @@ impl App {
                             };
                             let report = if open {
                                 Report::open(&path)
+                            } else if let Some(search) = search {
+                                search.run(&path, exclude, &mut cancelled)
+                            } else if scan {
+                                Report::scan(&path, exclude, &mut cancelled)
                             } else if structure {
                                 Report::project(&path, exclude, &mut cancelled)
                             } else {
@@ -1043,30 +1078,120 @@ impl App {
     }
     fn report_view(&self) -> Column<'_, Msg> {
         let idle = self.running.is_none();
+        let folder = idle && !self.project.is_empty();
         let mut body = column![
-            self.project_input(),
-            text(self.tr("ReportHint")).size(14),
+            text(self.tr("ScanHint")).size(14),
+            self.field("DecodedFolder", Field::Project, &self.project),
+            checkbox(self.exclude)
+                .style(design::checkbox)
+                .label(self.tr("Exclude"))
+                .on_toggle_maybe(idle.then_some(Msg::Exclude)),
             row![
-                button(self.tr("Structure")).on_press_maybe(idle.then_some(Msg::Project)),
-                button(self.tr("Resources"))
-                    .style(design::secondary)
-                    .on_press_maybe(idle.then_some(Msg::Review)),
+                button(self.tr("ScanApk"))
+                    .on_press_maybe((idle && !self.apk.is_empty()).then_some(Msg::ScanApk)),
+                button(self.tr("ScanFolder")).on_press_maybe(folder.then_some(Msg::ScanFolder)),
                 button(text(format!("{} JSON", self.tr("Open"))))
                     .style(design::secondary)
                     .on_press_maybe(idle.then_some(Msg::OpenReport))
             ]
             .spacing(10),
-            checkbox(self.exclude)
-                .style(design::checkbox)
-                .label(self.tr("Exclude"))
-                .on_toggle_maybe(idle.then_some(Msg::Exclude))
+            row![
+                button(self.tr("Structure"))
+                    .style(design::secondary)
+                    .on_press_maybe(folder.then_some(Msg::Project)),
+                button(self.tr("Resources"))
+                    .style(design::secondary)
+                    .on_press_maybe(folder.then_some(Msg::Review))
+            ]
+            .spacing(10)
         ]
-        .spacing(12);
+        .spacing(10);
+        if !self.project.is_empty() {
+            body = body.push(
+                row![
+                    text_input(self.tr("SearchFolder"), &self.search.query)
+                        .on_input(Msg::SearchText),
+                    text_input(".xml", &self.search.extension)
+                        .on_input(Msg::SearchExtension)
+                        .width(94),
+                    checkbox(self.search.match_case)
+                        .label(self.tr("SearchCase"))
+                        .on_toggle(Msg::SearchCase),
+                    button(self.tr("SearchFolder"))
+                        .style(design::secondary)
+                        .on_press_maybe(
+                            (folder && !self.search.query.trim().is_empty())
+                                .then_some(Msg::FindFolder)
+                        )
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            );
+        }
         let Some(report) = &self.report else {
-            return body;
+            let mut checks = column![text(self.tr("ScanTitle")).font(BOLD)].spacing(8);
+            for category in [
+                "root_check",
+                "emulator_check",
+                "hardcoded_creds",
+                "sql_query",
+                "http_url",
+            ] {
+                checks =
+                    checks.push(text(format!("•  {}", i18n::term(self.lang(), category))).size(15));
+            }
+            return body.push(
+                container(checks)
+                    .style(design::panel)
+                    .width(Fill)
+                    .padding(14),
+            );
         };
         let table = &self.table;
-        body = body.push(text(i18n::summary(self.lang(), report)).size(15));
+        body = body.push(text(i18n::overview(self.lang(), report)).size(15));
+        if let Some(info) = &report.details {
+            if !info.signals.is_empty() {
+                let mut rows = column![
+                    row![
+                        text(self.tr("Category")).width(iced::FillPortion(3)),
+                        text(self.tr("ScanPriority")).width(Fill),
+                        text(self.tr("ScanRules")).width(Fill),
+                        text(self.tr("ScanFiles")).width(Fill),
+                        text(self.tr("ScanLines")).width(iced::FillPortion(2))
+                    ]
+                    .spacing(8)
+                ]
+                .spacing(8);
+                for signal in &info.signals {
+                    rows = rows.push(
+                        row![
+                            text(i18n::term(self.lang(), &signal.category))
+                                .width(iced::FillPortion(3)),
+                            text(i18n::term(self.lang(), &signal.priority)).width(Fill),
+                            text(signal.patterns.to_string()).width(Fill),
+                            text(signal.files.to_string()).width(Fill),
+                            text(signal.lines.to_string())
+                                .font(if signal.lines > 0 { BOLD } else { MEDIUM })
+                                .width(iced::FillPortion(2))
+                        ]
+                        .spacing(8),
+                    );
+                }
+                body = body.push(container(rows).padding(14).style(design::panel));
+            }
+            if !info.permissions.is_empty() {
+                body = body
+                    .push(
+                        text(format!(
+                            "{} · {}",
+                            self.tr("ScanPermissions"),
+                            info.permissions.len()
+                        ))
+                        .font(MEDIUM),
+                    )
+                    .push(scrollable(text(info.permissions.join("\n")).size(14)).height(90));
+            }
+        }
         if report.findings.is_empty() {
             return body.push(
                 row![

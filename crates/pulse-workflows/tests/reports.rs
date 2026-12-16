@@ -118,3 +118,120 @@ fn structure_skips_links_and_counts_invalid_utf8() {
     assert_eq!(report.coverage.unreadable, 1);
     assert!(report.status.starts_with("Partial"));
 }
+
+#[test]
+fn scan_counts_categories_and_never_exports_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("smali")).unwrap();
+    fs::create_dir_all(root.join("res/values")).unwrap();
+    fs::write(
+        root.join("res/values/strings.xml"),
+        "<resources><string name=\"a\">a</string><string name=\"a\">b</string></resources>",
+    )
+    .unwrap();
+    fs::write(root.join("AndroidManifest.xml"),r#"<manifest package="demo" xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/></manifest>"#).unwrap();
+    let src = ".class public Ldemo/Example;\nconst-string v0, \"http://redaction.example.com/never-export\"\n# http://ignored.example.com";
+    fs::write(root.join("smali/001.smali"), src).unwrap();
+    fs::write(
+        root.join("smali/002.smali"),
+        src.replace("Ldemo/", "Landroidx/"),
+    )
+    .unwrap();
+    for exclude in [true, false] {
+        let report = Report::scan(root, exclude, || false).unwrap();
+        assert_eq!(report.status, "Scan");
+        let info = report.details.as_ref().unwrap();
+        assert_eq!(info.permissions, ["android.permission.INTERNET"]);
+        assert_eq!(info.signals.len(), 5);
+        let http = info
+            .signals
+            .iter()
+            .find(|s| s.category == "http_url")
+            .unwrap();
+        let n = if exclude { 1 } else { 2 };
+        assert_eq!(
+            (http.files, http.lines, info.dex["classes.dex"].classes),
+            (n, n, n)
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.category == "duplicate_string")
+        );
+        for plain in [true, false] {
+            let path = root.join(format!("report-{exclude}-{plain}"));
+            report.export(&path, plain).unwrap();
+            let data = fs::read_to_string(&path).unwrap();
+            assert!(!data.contains("never-export"));
+            assert!(!data.contains("001.smali"));
+            if !plain {
+                assert_eq!(Report::open(&path).unwrap().summary(), report.summary());
+            }
+        }
+    }
+    fs::write(root.join("classes2.dex"), []).unwrap();
+    assert_eq!(
+        Report::scan(root, true, || false).unwrap().status,
+        "Partial scan"
+    );
+    assert!(Report::scan(root, true, || true).is_err());
+}
+
+#[tokio::test]
+#[ignore = "set PULSE_SCAN_APK and PULSE_DEX_TOOL to exercise an APK"]
+async fn native_apk_scan() {
+    let path = std::path::PathBuf::from(std::env::var_os("PULSE_SCAN_APK").unwrap());
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let (_stop, cancel) = tokio::sync::oneshot::channel();
+    let report = Report::scan_apk(path.clone(), false, tx, cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.project, path.file_name().unwrap().to_string_lossy());
+    let info = report.details.unwrap();
+    println!(
+        "{} • {} • {} DEX • {} classes • {} methods • {} unreadable",
+        report.project,
+        report.status,
+        info.dex.len(),
+        info.classes,
+        info.methods,
+        report.coverage.unreadable
+    );
+    assert!(!info.package.is_empty());
+    assert!(info.classes > 0 && info.methods > 0);
+    assert_eq!(info.signals.len(), 5);
+}
+
+#[test]
+fn folder_search_is_literal_case_optional_and_respects_file_types() {
+    use pulse_workflows::reports::search::Search;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("smali")).unwrap();
+    fs::write(root.join("smali/lib.smali"), ".class Landroidx/Test;\nA.B").unwrap();
+    fs::write(root.join("a.xml"), "axb\na.b").unwrap();
+    fs::write(root.join("a.custom"), "A.B").unwrap();
+    let mut search = Search {
+        query: "A.B".into(),
+        ..Default::default()
+    };
+    let report = search.run(root, true, || false).unwrap();
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].line, 2);
+    assert_eq!(report.coverage.excluded, 1);
+    assert!(!serde_json::to_string(&report).unwrap().contains("A.B"));
+    search.match_case = true;
+    assert!(
+        search
+            .run(root, true, || false)
+            .unwrap()
+            .findings
+            .is_empty()
+    );
+    assert_eq!(search.run(root, false, || false).unwrap().findings.len(), 1);
+    search.extension = ".custom".into();
+    assert_eq!(search.run(root, true, || false).unwrap().findings.len(), 1);
+    assert!(search.run(root, true, || true).is_err());
+}

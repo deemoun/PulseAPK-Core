@@ -1,4 +1,6 @@
 pub mod project;
+pub mod scanner;
+pub mod search;
 // Compatibility with PulseAPK.Core/Services/ReportService.cs.
 use serde::{Deserialize, Serialize};
 use std::{

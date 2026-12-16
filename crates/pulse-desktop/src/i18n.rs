@@ -431,8 +431,35 @@ pub fn error(index: usize, e: &str) -> String {
 }
 
 pub fn summary(i: usize, r: &pulse_workflows::reports::Report) -> String {
+    let mut text = overview(i, r);
+    if let Some(info) = &r.details {
+        for s in &info.signals {
+            text.push_str(&format!(
+                "\n{} · {} · {} {} · {} {} · {} {}",
+                term(i, &s.category),
+                term(i, &s.priority),
+                label(i, "ScanRules"),
+                s.patterns,
+                label(i, "ScanFiles"),
+                s.files,
+                label(i, "ScanLines"),
+                s.lines
+            ));
+        }
+        for p in &info.permissions {
+            text.push_str(&format!("\n{p}"));
+        }
+    }
+    text
+}
+pub fn overview(i: usize, r: &pulse_workflows::reports::Report) -> String {
     let tr = |key| label(i, key);
     let kind = match r.status.as_str() {
+        "Text search" => tr("SearchFolder").into(),
+        "Partial search" => format!("{} · {}", tr("SearchFolder"), tr("Partial")),
+        "Search limit" => tr("SearchCap").into(),
+        "Scan" => tr("ScanTitle").into(),
+        "Partial scan" => format!("{} · {}", tr("ScanTitle"), tr("Partial")),
         "Project structure" => tr("Structure").into(),
         "Partial project structure" => format!("{} · {}", tr("Structure"), tr("Partial")),
         "Resource review" => tr("Resources").into(),
@@ -443,7 +470,14 @@ pub fn summary(i: usize, r: &pulse_workflows::reports::Report) -> String {
     let mut text = format!(
         "{} • {kind} • {} {}\n",
         r.project,
-        tr("Findings"),
+        if r.details
+            .as_ref()
+            .is_some_and(|info| !info.signals.is_empty())
+        {
+            tr("ScanIssues")
+        } else {
+            tr("Findings")
+        },
         r.findings.len()
     );
     text.push_str(
@@ -469,6 +503,31 @@ pub fn summary(i: usize, r: &pulse_workflows::reports::Report) -> String {
             tr("Methods"),
             info.methods
         ));
+        if !info.signals.is_empty() {
+            text.push_str(&format!(
+                "\n{} {}/{} · {} {}",
+                tr("Category"),
+                info.signals.iter().filter(|s| s.files > 0).count(),
+                info.signals.len(),
+                tr("ScanRules"),
+                info.signals
+                    .iter()
+                    .map(|s| s.patterns as u128)
+                    .sum::<u128>()
+            ));
+        }
+        for (name, d) in &info.dex {
+            text.push_str(&format!(
+                "\n{name} · {} {} · {} {}",
+                tr("Classes"),
+                d.classes,
+                tr("Methods"),
+                d.methods
+            ));
+        }
+        if !info.signals.is_empty() && (info.source_files == 0 || info.raw_dex > 0) {
+            text.push_str(&format!("\n{}", tr("ScanMissing")));
+        }
         if !info.package.is_empty() {
             text.push_str(&format!(
                 "\n{} {} · minSdk {} · targetSdk {}",
@@ -481,6 +540,13 @@ pub fn summary(i: usize, r: &pulse_workflows::reports::Report) -> String {
 
 pub fn term(i: usize, s: &str) -> String {
     match s {
+        "root_check" => label(i, "ScanRoot").into(),
+        "emulator_check" => label(i, "ScanEmu").into(),
+        "hardcoded_creds" => label(i, "ScanCreds").into(),
+        "sql_query" => label(i, "ScanSql").into(),
+        "http_url" => label(i, "ScanHttp").into(),
+        "high" => label(i, "ScanHigh").into(),
+        "medium" => label(i, "ScanMedium").into(),
         "structure" => label(i, "Structure").into(),
         "error" | "warning" | "info" | "duplicate_string" | "translation_fallback" => {
             lookup(LANGUAGES[i].0, s).unwrap_or(s).into()
@@ -491,6 +557,7 @@ pub fn term(i: usize, s: &str) -> String {
 
 pub fn finding(i: usize, f: &pulse_workflows::reports::Finding) -> String {
     let desc = match f.description.as_str() {
+        "Literal match" => label(i, "SearchFolder").into(),
         "No decoded manifest found" => label(i, "ManifestMissing").into(),
         "Manifest unreadable"
         | "Expected a decoded XML manifest"

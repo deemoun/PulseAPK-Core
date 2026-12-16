@@ -14,3 +14,4 @@ sha2 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 roxmltree = "0.20"
+regex = "1"

@@ -348,7 +348,7 @@ to stop there. Both modes are limited to the Pulse debug fixture.
 ## Shared APK and Smali explorer
 
 Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
-Decompile, Explore Smali Code, Patch APK, Sign APK and Device Tools share that
+Decompile, Explore Smali Code, Patch APK, Sign APK, APK Analyser and Device Tools share that
 file. To sign a new build, choose **Use last build**. Build APK and APK
 Analyser share a decoded folder. Open an existing folder or choose
 **Decompile selected APK** and pick a destination.
@@ -488,6 +488,25 @@ missing language values.
 
 ## APK Analyser
 
+**Scan APK** reads the sidebar selection using a temporary native decode.
+**Scan folder** reads the chosen decoded folder including edits. The Run
+shortcut prefers the APK when both are selected. The library checkbox
+applies to Smali in the next scan or folder search.
+
+Both scans review the manifest, declared permissions, DEX class and method
+counts, Smali structure and available default string resources. They also run
+the 104 bundled patterns from `smali_analysis_rules.json`. Each category
+counts a matching line once even if several patterns match. Priority comes
+from the rule set. A match can be legitimate and requires review. Counts
+exclude blank lines and full-line comments. Reports omit matched literals
+and code locations for these categories. A partial scan can indicate
+unreadable files, remaining raw DEX files or no Smali in scope.
+
+**Find in folder** searches literal text in a decoded folder. Leave the
+extension blank to search common source and text formats, or enter an
+extension such as `.xml`. Results list file names and line numbers, up to
+10,000 rows. The query and matching source text are omitted from exports.
+
 **APK structure** reads a decoded manifest and summarizes Smali files,
 classes and methods across multiple DEX folders. It checks class counts and
 method boundaries, skips links and optionally excludes library folders from
@@ -550,7 +569,7 @@ termination and cleanup on all target platforms still need testing.
 | Area | Remaining differences |
 | --- | --- |
 | Build and decode | Existing outputs require a new name. The legacy manifest and AAPT2 switches are absent from the pinned Apktool 3.0.2 help. |
-| Analyser and patching | APK structure checks, reports and version-code edits. Frida scripts are limited to PulseDebugFixture. |
+| Analyser and patching | APK and folder scans, text search, reports and version-code edits. Frida scripts are limited to PulseDebugFixture. |
 | Device Tools | Live device behavior still needs hardware testing. No arbitrary shell, ADB root, remount, APK extraction, live logs or foreground activity inspection. |
 | Desktop | Technical diagnostics can be in English. Accessibility, translation quality and full right-to-left behavior need further verification. |
 | Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |

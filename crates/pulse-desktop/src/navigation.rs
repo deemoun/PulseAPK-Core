@@ -88,7 +88,8 @@ impl App {
                 Some(Msg::Start(job))
             }
             Tool(Job::Check) => Some(Msg::Start(Job::Check)),
-            Reports if !self.project.is_empty() => Some(Msg::Project),
+            Reports if !self.apk.is_empty() => Some(Msg::ScanApk),
+            Reports if !self.project.is_empty() => Some(Msg::ScanFolder),
             Explore if !self.apk.is_empty() => Some(Msg::Explorer(explorer::Event::Reload)),
             _ => None,
         }
@@ -187,6 +188,7 @@ impl App {
                 return Task::none();
             }
             self.apk = value;
+            self.report = None;
             self.patch = Default::default();
             self.device.package.clear();
             self.device.activity.clear();
@@ -289,6 +291,20 @@ mod tests {
         assert_eq!(app.folder, "output two");
         assert_eq!(app.console, "second");
     }
+    #[test]
+    fn analyser_shortcut_prefers_shared_apk_then_folder() {
+        let mut app = App::new();
+        app.page = Reports;
+        app.project = "decoded".into();
+        app.apk.clear();
+        assert!(matches!(app.run_action(), Some(Msg::ScanFolder)));
+        app.apk = "selected.apk".into();
+        assert!(matches!(app.run_action(), Some(Msg::ScanApk)));
+        app.apk.clear();
+        app.project.clear();
+        assert!(app.run_action().is_none());
+    }
+
     #[test]
     fn shortcuts_respect_device_and_running_guards() {
         use iced::keyboard::Modifiers;

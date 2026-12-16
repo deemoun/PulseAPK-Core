@@ -1,11 +1,23 @@
-// Structural checks only. Never persist source lines or string constants.
+use super::scanner::{Scanner, Signal};
 use super::{Coverage, Finding, Report, read_limited};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{fs, io, path::Path};
 
 #[derive(Default, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+pub struct DexInfo {
+    pub classes: u64,
+    pub methods: u64,
+}
+
+#[derive(Default, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ProjectInfo {
+    pub dex: BTreeMap<String, DexInfo>,
+    pub signals: Vec<Signal>,
+    pub permissions: Vec<String>,
+    pub raw_dex: u64,
     pub package: String,
     pub version: String,
     pub min_sdk: String,
@@ -26,6 +38,24 @@ impl ProjectInfo {
                 "\n{}  {}  ·  min SDK {}  ·  target SDK {}",
                 self.package, self.version, self.min_sdk, self.target_sdk
             ));
+        }
+        for (name, d) in &self.dex {
+            summary.push_str(&format!(
+                "\n{name} · {} classes · {} methods",
+                d.classes, d.methods
+            ));
+        }
+        if self.raw_dex > 0 {
+            summary.push_str(&format!("\n{} undecoded DEX files", self.raw_dex));
+        }
+        for s in &self.signals {
+            summary.push_str(&format!(
+                "\n{} · {} · {} patterns · {} files · {} matching lines",
+                s.category, s.priority, s.patterns, s.files, s.lines
+            ));
+        }
+        for permission in &self.permissions {
+            summary.push_str(&format!("\n{permission}"));
         }
         summary
     }
@@ -71,6 +101,14 @@ fn manifest(project: &Path, info: &mut ProjectInfo, report: &mut Report) {
         .attribute((NS, "versionName"))
         .unwrap_or_default()
         .into();
+    info.permissions = root
+        .children()
+        .filter(|n| n.has_tag_name("uses-permission") || n.has_tag_name("uses-permission-sdk-23"))
+        .filter_map(|n| n.attribute((NS, "name")))
+        .map(str::to_owned)
+        .collect();
+    info.permissions.sort();
+    info.permissions.dedup();
     let sdk = root.children().find(|n| n.has_tag_name("uses-sdk"));
     let attr = |name| {
         sdk.and_then(|node| node.attribute((NS, name)))
@@ -129,27 +167,29 @@ impl Report {
     pub fn project(
         project: &Path,
         exclude: bool,
+        cancelled: impl FnMut() -> bool,
+    ) -> io::Result<Self> {
+        Self::review(project, exclude, None, cancelled)
+    }
+
+    pub fn scan(
+        project: &Path,
+        exclude: bool,
+        cancelled: impl FnMut() -> bool,
+    ) -> io::Result<Self> {
+        Self::review(project, exclude, Some(Scanner::bundled()?), cancelled)
+    }
+
+    fn review(
+        project: &Path,
+        exclude: bool,
+        scanner: Option<&Scanner>,
         mut cancelled: impl FnMut() -> bool,
     ) -> io::Result<Self> {
         if !project.is_absolute() || !project.is_dir() {
             return Err(io::Error::other("Choose a decoded project folder."));
         }
-        #[derive(Deserialize)]
-        struct Exclusions {
-            library_paths: Vec<String>,
-        }
-        let paths = if exclude {
-            serde_json::from_str::<Exclusions>(include_str!(
-                "../../../../smali_analysis_rules.json"
-            ))?
-            .library_paths
-        } else {
-            vec![]
-        };
-        let normalized: Vec<_> = paths
-            .iter()
-            .map(|s| s.replace('\\', "/").to_ascii_lowercase())
-            .collect();
+        let (paths, normalized) = libraries(exclude)?;
         let mut report = Self {
             project: project
                 .file_name()
@@ -162,6 +202,7 @@ impl Report {
             findings: vec![],
             details: None,
         };
+        let mut info = ProjectInfo::default();
         let mut dirs = vec![];
         for item in fs::read_dir(project)? {
             let entry = item?;
@@ -174,6 +215,13 @@ impl Report {
                         .is_some_and(|n| n.parse::<u32>().is_ok()))
             {
                 dirs.push(entry.path())
+            } else if entry.file_type()?.is_file()
+                && name
+                    .strip_prefix("classes")
+                    .and_then(|n| n.strip_suffix(".dex"))
+                    .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            {
+                info.raw_dex += 1;
             }
         }
         let native_files = project.join("files");
@@ -193,7 +241,9 @@ impl Report {
                 "No manifest, Apktool project or Smali folders found.",
             ));
         }
-        let mut info = ProjectInfo::default();
+        if let Some(scanner) = scanner {
+            info.signals = scanner.counters();
+        }
         manifest(files, &mut info, &mut report);
         while let Some(dir) = dirs.pop() {
             if cancelled() {
@@ -228,27 +278,107 @@ impl Report {
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/");
-                let lower = relative.to_ascii_lowercase();
-                if normalized.iter().any(|p| lower.contains(p)) {
-                    report.coverage.excluded += 1;
-                    continue;
-                }
                 let Ok(source) = read_limited(&path, 16 * 1024 * 1024) else {
                     report.coverage.unreadable += 1;
                     continue;
                 };
+                if library(&relative, &source, &normalized) {
+                    report.coverage.excluded += 1;
+                    continue;
+                }
+                if let Some(scanner) = scanner {
+                    scanner.file(&source, &mut info.signals, &mut cancelled)?;
+                }
+                let before = (info.classes, info.methods);
                 info.source_files += 1;
                 report.coverage.scanned += 1;
                 if let Some(finding) = structure(&source, &relative, &mut info) {
                     report.findings.push(finding)
                 }
+                let suffix = relative
+                    .split('/')
+                    .next()
+                    .unwrap_or_default()
+                    .strip_prefix("smali_classes")
+                    .unwrap_or("");
+                let dex = info.dex.entry(format!("classes{suffix}.dex")).or_default();
+                dex.classes += info.classes - before.0;
+                dex.methods += info.methods - before.1;
             }
         }
         if report.coverage.unreadable + report.coverage.inaccessible_directories > 0 {
             report.status = "Partial project structure".into()
         }
+        if scanner.is_some() {
+            if files
+                .join("res")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+                && files.join("res/values").is_dir()
+            {
+                match Self::resources(files, &mut cancelled) {
+                    Ok(resources) => {
+                        report.coverage.scanned += resources.coverage.scanned;
+                        report.coverage.unreadable += resources.coverage.unreadable;
+                        report.coverage.inaccessible_directories +=
+                            resources.coverage.inaccessible_directories;
+                        report.findings.extend(resources.findings);
+                    }
+                    Err(e) if e.to_string() == "Cancelled" => return Err(e),
+                    Err(_) => report.coverage.inaccessible_directories += 1,
+                }
+            }
+            if cancelled() {
+                return Err(io::Error::other("Cancelled"));
+            }
+            report.status = if info.raw_dex > 0
+                || info.source_files == 0
+                || report.coverage.unreadable + report.coverage.inaccessible_directories > 0
+            {
+                "Partial scan"
+            } else {
+                "Scan"
+            }
+            .into();
+        }
         report.details = Some(info);
         report.sort();
         Ok(report)
     }
+}
+
+pub(super) fn libraries(exclude: bool) -> io::Result<(Vec<String>, Vec<String>)> {
+    #[derive(Deserialize)]
+    struct Exclusions {
+        library_paths: Vec<String>,
+    }
+    let paths = if exclude {
+        serde_json::from_str::<Exclusions>(include_str!("../../../../smali_analysis_rules.json"))?
+            .library_paths
+    } else {
+        vec![]
+    };
+    let normalized: Vec<_> = paths
+        .iter()
+        .map(|s| s.replace('\\', "/").to_ascii_lowercase())
+        .collect();
+
+    Ok((paths, normalized))
+}
+
+// Native disassembly can flatten package directories.
+pub(super) fn library(relative: &str, src: &str, paths: &[String]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let lower = relative.to_ascii_lowercase();
+    paths.iter().any(|p| lower.contains(p))
+        || src
+            .lines()
+            .find_map(|l| l.trim_start().strip_prefix(".class "))
+            .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix('L')))
+            .is_some_and(|name| {
+                let name = format!("/{}", name.to_ascii_lowercase());
+                paths.iter().any(|p| name.contains(p))
+            })
 }
