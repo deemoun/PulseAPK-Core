@@ -159,6 +159,7 @@ enum Msg {
     Export(bool),
     Filter(String),
     Offset(usize),
+    ExploreDex(String),
     ToggleSignal(usize),
     SignalOffset(usize),
     CopyLocation(String),
@@ -721,6 +722,7 @@ impl App {
                 }
             }
             Msg::SignalOffset(start) => self.table.signal_offset = start,
+            Msg::ExploreDex(dex) => return self.explore_scan_dex(dex),
             Msg::ToggleSignal(index) => self.table.toggle_signal(index),
             Msg::CopyLocation(path) => return iced::clipboard::write(path),
             Msg::Offset(start) => self.table.offset = start,

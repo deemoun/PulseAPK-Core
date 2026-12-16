@@ -27,17 +27,39 @@ impl App {
         } else if signal.breakdown.is_empty() {
             details = details.push(text(self.tr("DetailRescan")));
         } else {
+            let linked = self
+                .report
+                .as_ref()
+                .and_then(|r| r.details.as_ref())
+                .is_some_and(|i| i.apk_digest.is_some())
+                && !self.apk.is_empty();
             for (dex, m) in &signal.breakdown {
-                details = details.push(
-                    text(format!(
-                        "{dex}   ·   {} {}   ·   {} {}",
-                        self.tr("ScanFiles"),
-                        m.files,
-                        self.tr("ScanLines"),
-                        m.lines
-                    ))
-                    .size(14),
-                );
+                let summary = text(format!(
+                    "{dex}   ·   {} {}   ·   {} {}",
+                    self.tr("ScanFiles"),
+                    m.files,
+                    self.tr("ScanLines"),
+                    m.lines
+                ))
+                .size(14)
+                .width(Fill);
+                details = if linked {
+                    details.push(
+                        row![
+                            summary,
+                            button(self.tr("ExploreSmali"))
+                                .style(design::secondary)
+                                .on_press(Msg::ExploreDex(dex.clone()))
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Center),
+                    )
+                } else {
+                    details.push(summary)
+                };
+            }
+            if !linked {
+                details = details.push(text(self.tr("DexScanFirst")).size(14));
             }
             if !signal.has_line_details() {
                 details = details.push(text(self.tr("DetailDex")).size(14));

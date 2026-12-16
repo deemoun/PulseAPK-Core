@@ -86,6 +86,7 @@ pub(super) struct Explorer {
     edits: Arc<Edits>,
     index: Option<Arc<Index>>,
     indexing: bool,
+    scan_target: Option<(String, String)>,
     error: Option<String>,
     filter: String,
     filtered: Vec<usize>,
@@ -124,6 +125,7 @@ impl Explorer {
     fn filter(&mut self) {
         if let Some(index) = &self.index {
             let typed = self.filter.trim();
+            let dex = typed.strip_prefix("dex:");
             let q = typed
                 .strip_prefix('L')
                 .and_then(|s| s.strip_suffix(';'))
@@ -135,7 +137,11 @@ impl Explorer {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, c)| {
-                    (q.is_empty() || c.name.to_lowercase().contains(&q)).then_some(i)
+                    match dex {
+                        Some(name) => index.dex_names[c.dex] == name,
+                        None => q.is_empty() || c.name.to_lowercase().contains(&q),
+                    }
+                    .then_some(i)
                 })
                 .collect();
             self.files.offset = AbsoluteOffset::default();
@@ -166,6 +172,25 @@ impl Explorer {
 }
 
 impl App {
+    pub(super) fn explore_scan_dex(&mut self, dex: String) -> Task<Msg> {
+        let Some(info) = self.report.as_ref().and_then(|r| r.details.as_ref()) else {
+            return Task::none();
+        };
+        let Some(digest) = info.apk_digest.clone() else {
+            return Task::none();
+        };
+        if self.page != Reports
+            || self.apk.is_empty()
+            || !info.dex.contains_key(&dex)
+            || !self.save_editor()
+        {
+            return Task::none();
+        }
+        self.explorer.reset();
+        self.explorer.scan_target = Some((digest, dex));
+        self.navigate(Explore)
+    }
+
     pub(super) fn explore(&mut self) -> Task<Msg> {
         let e = &mut self.explorer;
         if self.apk.is_empty() || e.indexing {
@@ -215,6 +240,7 @@ impl App {
         {
             return Task::none();
         }
+        let language = self.lang();
         let e = &mut self.explorer;
         if !matches!(event, Event::Restore | Event::Scroll(..)) {
             e.confirm = false
@@ -255,6 +281,17 @@ impl App {
                 match result {
                     Err(err) => e.error = Some(err),
                     Ok((index, edits)) => {
+                        if let Some((digest, dex)) = e.scan_target.take() {
+                            if digest != index.digest || !index.dex_names.contains(&dex) {
+                                e.error = Some(i18n::label(language, "DexChanged").into());
+                                return Task::none();
+                            }
+                            e.filter = format!("dex:{dex}");
+                            e.edits = edits;
+                            e.index = Some(index);
+                            e.filter();
+                            return operation::scroll_to(FILES, e.files.offset);
+                        }
                         e.edits = edits;
                         e.resume = e.resume.take().filter(|r| {
                             r.digest == index.digest
@@ -643,6 +680,8 @@ impl App {
                 .style(design::panel)
                 .padding(12),
             );
+        } else if e.selected.is_none() && e.filter.starts_with("dex:") {
+            right = right.push(text(self.tr("DexChoose")));
         } else {
             right = right.push(error());
         }
@@ -705,6 +744,36 @@ mod tests {
                 }
             }
         }
+    }
+    #[tokio::test]
+    #[ignore = "requires a multi-DEX PULSE_TEST_APK and pulse-dex"]
+    async fn scan_to_explorer() {
+        let mut app = App::new();
+        app.session = None;
+        app.apk = std::env::var("PULSE_TEST_APK").unwrap();
+        app.page = Reports;
+        app.exclude = false;
+        let task = app.update(Msg::ScanApk);
+        finish(&mut app, task).await;
+        assert!(app.report.is_some(), "{}", app.status);
+        let task = app.update(Msg::ExploreDex("classes2.dex".into()));
+        finish(&mut app, task).await;
+        assert_eq!(app.page, Explore);
+        let e = &app.explorer;
+        let index = e.index.as_ref().unwrap();
+        assert!(!e.filtered.is_empty());
+        assert!(
+            e.filtered
+                .iter()
+                .all(|i| index.dex_names[index.classes[*i].dex] == "classes2.dex")
+        );
+        assert!(e.selected.is_none());
+        let _ = app.update(Msg::Page(Reports));
+        let report = Arc::get_mut(app.report.as_mut().unwrap()).unwrap();
+        report.details.as_mut().unwrap().apk_digest = Some("stale".into());
+        let task = app.update(Msg::ExploreDex("classes.dex".into()));
+        finish(&mut app, task).await;
+        assert!(app.explorer.index.is_none() && app.explorer.error.is_some());
     }
     #[tokio::test]
     #[ignore = "requires PulseDebugFixture, pulse-dex and an empty output folder"]

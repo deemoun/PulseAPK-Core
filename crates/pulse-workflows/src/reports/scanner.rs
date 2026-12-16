@@ -163,8 +163,26 @@ impl super::Report {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        pulse_platform::project::run(apk, path.clone(), Some((true, true)), &log, &mut cancel)
-            .await?;
+        // Decode exactly the bytes identified by the explorer link, even if the original is replaced.
+        let snapshot = temp.path().join("input.apk");
+        let (snapshot, digest) = tokio::task::spawn_blocking(move || -> io::Result<_> {
+            use sha2::{Digest, Sha256};
+            std::fs::copy(apk, &snapshot)?;
+            let mut hash = Sha256::new();
+            io::copy(&mut std::fs::File::open(&snapshot)?, &mut hash)?;
+            Ok((snapshot, format!("{:x}", hash.finalize())))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        pulse_platform::project::run(
+            snapshot,
+            path.clone(),
+            Some((true, true)),
+            &log,
+            &mut cancel,
+        )
+        .await?;
         tokio::task::spawn_blocking(move || {
             let _keep = temp;
             let mut report = Self::scan(&path, exclude, || {
@@ -175,6 +193,9 @@ impl super::Report {
             })
             .map_err(|e| e.to_string())?;
             report.project = name;
+            if let Some(info) = report.details.as_mut() {
+                info.apk_digest = Some(digest);
+            }
             Ok(report)
         })
         .await

@@ -14,6 +14,8 @@ pub struct DexInfo {
 #[derive(Default, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectInfo {
+    #[serde(skip)]
+    pub apk_digest: Option<String>,
     pub dex: BTreeMap<String, DexInfo>,
     pub signals: Vec<Signal>,
     pub permissions: Vec<String>,

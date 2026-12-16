@@ -500,6 +500,12 @@ counts a matching line once even if several patterns match. Priority comes
 from the rule set. A match can be legitimate and requires review. Counts
 exclude blank lines and full-line comments. Reports omit matched literals
 and code locations for these categories. Click a category row to expand its explanation and counts by DEX.
+For a direct APK scan, choose **Explore Smali Code** next to a DEX to
+browse its classes. Clear the class filter to browse the entire APK again.
+The link checks the APK fingerprint and opens the DEX class list without
+selecting a particular match. Scanning takes a temporary copy of the APK.
+Folder scans and imported reports have no verified APK link.
+
 SQL and web categories also show up to 10,000 session-only Smali file and
 line references per category. Copy a reference to locate it in a matching
 decode. Paths are relative to the decoded tree, including for temporary APK
