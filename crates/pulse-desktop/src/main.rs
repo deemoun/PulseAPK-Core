@@ -112,7 +112,7 @@ fn main() -> iced::Result {
     .subscription(App::subscription)
     .exit_on_close_request(false)
     .window(window_settings())
-    .window_size((1280., 800.))
+    .window_size((1296., 800.))
     .run()
 }
 
@@ -1542,55 +1542,55 @@ impl App {
             self.rail
         }
     }
-    fn view(&self) -> Element<'_, Msg> {
+    fn sidebar(&self, height: f32) -> Element<'_, Msg> {
+        if self.narrow_rail() {
+            return self.small_rail(height);
+        }
         let idle = self.running.is_none();
         let theme = design::theme(self.settings.theme_mode == "light_mode");
         let accent = theme.palette().primary;
-        if self.page == Explore
-            && self.explorer.fullscreen()
-            && !self.overview.visible
-            && self.explorer.has_code()
-        {
-            return self.with_startup_dialog(
-                container(self.explorer_view())
-                    .padding(10)
-                    .width(Fill)
-                    .height(Fill)
-                    .into(),
-            );
-        }
+        // Height here excludes the menu. Allow for the APK overview and all nine tools.
+        let (gap, pad): (u16, u16) = if height >= 830. {
+            (9, 10)
+        } else if height >= 750. {
+            (6, 8)
+        } else if height >= 600. {
+            (4, 5)
+        } else {
+            (2, 2)
+        };
+        let tight = height < 750.;
         let mut nav = column![
             column![
                 row![
                     text("PulseAPK")
                         .font(BOLD)
-                        .size(28)
+                        .size(if tight { 22 } else { 28 })
                         .color(accent)
                         .width(Fill)
                         .center(),
                     design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail))
                 ]
                 .align_y(iced::Center),
-                text(self.tr("RailSubtitle"))
+                (!tight).then(|| text(self.tr("RailSubtitle"))
                     .font(MEDIUM)
                     .size(12)
-                    .color(design::highlight(&theme)),
+                    .color(design::highlight(&theme))),
             ]
             .spacing(4)
             .width(Fill)
             .align_x(iced::Center)
-            .padding([8, 0]),
+            .padding([gap - 1, 0]),
             container(space().width(Fill).height(1))
                 .style(move |_| container::Style::default().background(accent)),
             space().height(2)
         ]
-        .spacing(9);
-        nav = nav.push(self.apk_picker()).push(space().height(4));
+        .spacing(f32::from(gap));
+        nav = nav.push(self.apk_picker(tight)).push(space().height(4));
         if !self.apk.is_empty() {
-            nav = nav.push(self.overview_button())
+            nav = nav.push(self.overview_button(tight))
         }
         let pages = navigation::PAGES;
-        let mut title = "";
         for (page, key, glyph) in pages {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
@@ -1598,15 +1598,6 @@ impl App {
             let active = page == self.page
                 || (page == Tool(Job::Devices) && self.page == Tool(Job::DeviceInfo));
             let name = self.tr(key);
-            if active {
-                title = self.tr(match page {
-                    Tool(Job::Decode) => "DecompileHeader",
-                    Tool(Job::Build) => "MenuBuild",
-                    Tool(Job::Check) => "SettingsHeader",
-                    Reports => "AnalyserHeader",
-                    _ => key,
-                });
-            }
             nav = nav.push(
                 button(
                     row![
@@ -1628,11 +1619,77 @@ impl App {
                     .spacing(12)
                     .align_y(iced::Center),
                 )
-                .padding([10, 9])
+                .padding([pad, 9])
                 .width(Fill)
                 .style(move |t, status| design::nav(t, status, active))
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
+        }
+        container(
+            column![
+                scrollable(nav).spacing(6).height(Fill),
+                column![
+                    text(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .size(13)
+                        .font(MEDIUM)
+                        .style(design::muted),
+                    button(
+                        text(self.tr("SupportWork"))
+                            .size(14)
+                            .font(MEDIUM)
+                            .width(Fill)
+                            .center()
+                    )
+                    .style(design::support)
+                    .padding(9)
+                    .width(Fill)
+                    .on_press(Msg::Website(Website::Support))
+                ]
+                .align_x(iced::Center)
+                .spacing(f32::from(gap))
+            ]
+            .spacing(f32::from(gap)),
+        )
+        .style(design::rail)
+        .padding([if tight { 6 } else { 12 }, 16])
+        .width(Fill)
+        .height(Fill)
+        .into()
+    }
+    fn view(&self) -> Element<'_, Msg> {
+        let idle = self.running.is_none();
+        let theme = design::theme(self.settings.theme_mode == "light_mode");
+        let accent = theme.palette().primary;
+        if self.page == Explore
+            && self.explorer.fullscreen()
+            && !self.overview.visible
+            && self.explorer.has_code()
+        {
+            return self.with_startup_dialog(
+                container(self.explorer_view())
+                    .padding(10)
+                    .width(Fill)
+                    .height(Fill)
+                    .into(),
+            );
+        }
+        let pages = navigation::PAGES;
+        let mut title = "";
+        for (page, key, _) in pages {
+            if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
+                continue;
+            }
+            let active = page == self.page
+                || (page == Tool(Job::Devices) && self.page == Tool(Job::DeviceInfo));
+            if active {
+                title = self.tr(match page {
+                    Tool(Job::Decode) => "DecompileHeader",
+                    Tool(Job::Build) => "MenuBuild",
+                    Tool(Job::Check) => "SettingsHeader",
+                    Reports => "AnalyserHeader",
+                    _ => key,
+                });
+            }
         }
         let welcome = self.apk.is_empty()
             && matches!(self.page, Tool(Job::Decode) | Explore)
@@ -1964,40 +2021,9 @@ impl App {
                 },
             ))
         }
-        let sidebar = container(
-            column![
-                scrollable(nav).height(Fill),
-                column![
-                    text(concat!("v", env!("CARGO_PKG_VERSION")))
-                        .size(13)
-                        .font(MEDIUM)
-                        .style(design::muted),
-                    button(
-                        text(self.tr("SupportWork"))
-                            .size(14)
-                            .font(MEDIUM)
-                            .width(Fill)
-                            .center()
-                    )
-                    .style(design::support)
-                    .padding(9)
-                    .width(Fill)
-                    .on_press(Msg::Website(Website::Support))
-                ]
-                .align_x(iced::Center)
-                .spacing(12)
-            ]
-            .spacing(12),
-        )
-        .style(design::rail)
-        .padding(16)
-        .width(290)
-        .height(Fill);
-        let sidebar: Element<Msg> = if self.narrow_rail() {
-            self.small_rail()
-        } else {
-            sidebar.into()
-        };
+        let sidebar = iced::widget::responsive(|size| self.sidebar(size.height))
+            .width(if self.narrow_rail() { 72 } else { 306 })
+            .height(Fill);
         let main: Element<Msg> = if self.overview.visible {
             self.overview_view()
         } else {

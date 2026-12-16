@@ -221,7 +221,7 @@ impl App {
         };
         Task::batch([summary, page])
     }
-    pub(super) fn apk_picker(&self) -> Element<'_, Msg> {
+    pub(super) fn apk_picker(&self, tight: bool) -> Element<'_, Msg> {
         let idle = self.running.is_none();
         let name = std::path::Path::new(&self.apk)
             .file_name()
@@ -252,7 +252,7 @@ impl App {
             .spacing(7),
         )
         .width(Fill)
-        .padding(12)
+        .padding(if tight { 6 } else { 12 })
         .style(design::secondary)
         .on_press_maybe(idle.then_some(Msg::Browse(Field::Apk)));
         if name.is_empty() {

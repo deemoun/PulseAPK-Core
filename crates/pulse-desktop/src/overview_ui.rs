@@ -55,7 +55,7 @@ impl App {
             move |result| Msg::OverviewReady(id, result),
         )
     }
-    pub(super) fn overview_button(&self) -> Element<'_, Msg> {
+    pub(super) fn overview_button(&self, tight: bool) -> Element<'_, Msg> {
         let mut label = iced::widget::row![].spacing(10).align_y(iced::Center);
         if let Some(Ok(info)) = &self.overview.result {
             if let Some(h) = &info.icon {
@@ -79,7 +79,7 @@ impl App {
         }
         button(label.push(icon("M9 6l6 6-6 6").width(15)))
             .style(design::secondary)
-            .padding(9)
+            .padding(if tight { 5 } else { 9 })
             .width(Fill)
             .on_press(Msg::Overview)
             .into()
@@ -189,7 +189,7 @@ impl App {
             .height(Fill)
             .into()
     }
-    pub(super) fn small_rail(&self) -> Element<'_, Msg> {
+    pub(super) fn small_rail(&self, height: f32) -> Element<'_, Msg> {
         let idle = self.running.is_none();
         let mut items = column![
             design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail)),
@@ -205,7 +205,7 @@ impl App {
             )
         ]
         .align_x(iced::Center)
-        .spacing(10);
+        .spacing(if height < 590. { 4 } else { 10 });
         for (page, key, glyph) in navigation::PAGES {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
@@ -222,7 +222,7 @@ impl App {
                     }),
                 )
                 .style(move |t, status| design::nav(t, status, active))
-                .padding(10)
+                .padding(if height < 590. { 6 } else { 10 })
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
                 container(text(self.tr(key)).size(14))
                     .padding(7)
@@ -230,9 +230,9 @@ impl App {
                 iced::widget::tooltip::Position::FollowCursor,
             ));
         }
-        container(scrollable(items))
+        container(scrollable(items).spacing(4))
             .padding(9)
-            .width(64)
+            .width(Fill)
             .height(Fill)
             .style(design::rail)
             .into()
@@ -280,5 +280,68 @@ mod tests {
             let _ = app.update(Msg::Rail);
             let _ = app.view();
         }
+    }
+    #[test]
+    fn sidebar_fits_with_loaded_apk_and_device_tools() {
+        use iced::advanced::{layout::Limits, widget::Tree};
+        let renderer = iced::Renderer::new(design::UI, 16.into());
+        let mut app = App::new();
+        app.settings.is_device_tools_enabled = true;
+        app.page = Explore;
+        app.apk = format!("{}.apk", "W".repeat(36));
+        app.overview.result = Some(Ok(Arc::new(Info {
+            icon: Some(Handle::from_rgba(1, 1, vec![0; 4])),
+            data: Overview {
+                label: "W".repeat(24),
+                package: String::new(),
+                version: String::new(),
+                min: String::new(),
+                target: String::new(),
+                size: 0,
+                dex: 1,
+                classes: 1,
+                methods: 1,
+                abis: String::new(),
+                sha: String::new(),
+                certificate: None,
+                icon: None,
+            },
+        })));
+        let mut errors = vec![];
+        for (lang, _) in i18n::LANGUAGES {
+            app.settings.selected_language = lang.into();
+            for narrow in [false, true] {
+                app.rail = narrow;
+                for height in [540., 590., 600., 684., 730., 750., 764., 830.] {
+                    let mut view = app.sidebar(height);
+                    let mut tree = Tree::new(view.as_widget());
+                    let node = view.as_widget_mut().layout(
+                        &mut tree,
+                        &renderer,
+                        &Limits::new(
+                            iced::Size::ZERO,
+                            iced::Size::new(if narrow { 72. } else { 306. }, height),
+                        ),
+                    );
+                    let parent = &node.children()[0];
+                    let viewport = if narrow {
+                        parent
+                    } else {
+                        &parent.children()[0]
+                    };
+                    let content = &viewport.children()[0];
+                    if content.size().height > viewport.size().height {
+                        errors.push((
+                            lang,
+                            narrow,
+                            height,
+                            content.size().height,
+                            viewport.size().height,
+                        ))
+                    }
+                }
+            }
+        }
+        assert!(errors.is_empty(), "{errors:?}");
     }
 }
