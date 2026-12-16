@@ -232,15 +232,16 @@ All four DEX payloads were byte-identical to the input files.
 ### Frida scripts in the Pulse test app
 
 The original C# Patch screen uses profiles and a scripts folder. The Rust
-[Patch APK screen](images/rust-patch-fixture.png) offers **Version only**,
+**Patch APK** screen offers **Version only**,
 **Hello world sample** and **Attach script…**. The script modes use the Frida
 runtime already included in the original ARM64 PulseDebugFixture. They check
 its exact input digest before decoding. Other APKs support version-only mode.
 
-1. Enable **Settings → Frida scripts for PulseDebugFixture**. It defaults to off.
-   The desktop Frida SDK download is separate and optional.
-2. Open the original `PulseDebugFixture-arm64.apk`, select **Patch APK** and
-   choose the sample or a trusted local UTF-8 JavaScript file up to 256 KiB.
+1. Open the original `PulseDebugFixture-arm64.apk` and go to **Patch APK**.
+   The fixture already includes Frida Gadget. Patching reuses it without
+   downloading the desktop Frida SDK or adding another copy.
+2. Enable **Frida scripts for PulseDebugFixture** on this tab (off by default).
+   Choose the sample or a trusted local UTF-8 JavaScript file up to 256 KiB.
    [Hello world](tests/tools/PulseDebugFixture/scripts/hello-world.js) and
    [Step counter](tests/tools/PulseDebugFixture/scripts/step-counter.js) show
    how to provide a title using `PulseFixture.onStep`.

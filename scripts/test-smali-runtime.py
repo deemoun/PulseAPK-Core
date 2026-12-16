@@ -7,8 +7,24 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 
 PACKAGE = "org.pulse.fixture"
+
+
+def verify_fixture_gadget(apk):
+    """The original ARM64 fixture ships one Gadget and its matching config."""
+    expected = {
+        "libpulsefixture.so": "6c35774882220c30dd5b2629add54600add28dabd5951f970e0098938436abc9",
+        "libpulsefixture.config.so": "9ca22e2f0f0acee26d6278da5459a6b2981389036e34c6d8ce4c0d55ff96c452",
+    }
+    with zipfile.ZipFile(apk) as archive:
+        libs = sorted(n for n in archive.namelist() if n.startswith("lib/") and n.endswith(".so"))
+        if libs != sorted("lib/arm64-v8a/" + name for name in [*expected, "libcheck.so"]):
+            raise RuntimeError("Missing, duplicate or unexpected fixture libraries")
+        for name, digest in expected.items():
+            if hashlib.sha256(archive.read("lib/arm64-v8a/" + name)).hexdigest() != digest:
+                raise RuntimeError(f"Fixture component changed: {name}")
 
 
 def main():
@@ -38,6 +54,9 @@ def main():
         shell("sha256sum", path).split()[0] != digest
     ):
         parser.error("Install the exact test APK before running this check")
+
+    if args.variant in ("hello", "custom"):
+        verify_fixture_gadget(args.apk)
 
     args.output.mkdir(parents=True, exist_ok=False)
     delta = 3 if args.variant == "edited" else 1

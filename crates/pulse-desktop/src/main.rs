@@ -1107,7 +1107,14 @@ impl App {
 
     fn patch_controls(&self) -> Column<'_, Msg> {
         let idle = self.running.is_none();
-        let mut panel = column![].spacing(9);
+        let mut panel = column![
+            checkbox(self.settings.fixture_scripts)
+                .style(design::checkbox)
+                .label(self.tr("FixtureScripts"))
+                .on_toggle_maybe(idle.then_some(Msg::FixtureScripts)),
+            text(self.tr("FixtureGadget")).size(13)
+        ]
+        .spacing(9);
         if self.settings.fixture_scripts {
             let mode = |label, selected, msg| {
                 button(text(self.tr(label)).size(14))
@@ -1135,12 +1142,6 @@ impl App {
                 ]
                 .spacing(8)
                 .wrap(),
-            );
-        } else {
-            panel = panel.push(
-                button(self.tr("FixtureScripts"))
-                    .style(button::text)
-                    .on_press_maybe(idle.then_some(Msg::Page(Tool(Job::Check)))),
             );
         }
         if self.patch_mode == PatchMode::Hello {
@@ -1352,12 +1353,6 @@ impl App {
                 .style(design::checkbox)
                 .label(self.tr("FridaDiagnostics"))
                 .on_toggle_maybe(idle.then_some(Msg::FridaDiagnostics)),
-        );
-        tools = tools.push(
-            checkbox(s.fixture_scripts)
-                .style(design::checkbox)
-                .label(self.tr("FixtureScripts"))
-                .on_toggle_maybe(idle.then_some(Msg::FixtureScripts)),
         );
         if s.frida_diagnostics {
             #[cfg(feature = "frida-local-sdk")]
