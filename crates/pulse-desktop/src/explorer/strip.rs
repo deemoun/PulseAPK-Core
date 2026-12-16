@@ -14,13 +14,14 @@ use iced::{
 pub(super) struct Drag(Option<f32>);
 pub(super) enum Strip<'a> {
     Divider(f32),
+    Split(f32, f32),
     Map(&'a Explorer),
 }
 impl Widget<Msg, Theme, Renderer> for Strip<'_> {
     fn size(&self) -> Size<Length> {
         Size::new(
             Length::Fixed(match self {
-                Self::Divider(_) => 12.,
+                Self::Divider(_) | Self::Split(..) => 12.,
                 Self::Map(_) => 58.,
             }),
             Length::Fill,
@@ -54,7 +55,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 if cursor.is_over(bounds) =>
             {
                 *drag = Some(match self {
-                    Self::Divider(w) => cursor.position().unwrap().x - *w,
+                    Self::Divider(w) | Self::Split(w, _) => cursor.position().unwrap().x - *w,
                     Self::Map(_) => 0.,
                 });
             }
@@ -68,6 +69,9 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         }
         if let Some(point) = cursor.position() {
             let a = match self {
+                Self::Split(_, width) => {
+                    Action::Ratio((point.x - drag.unwrap_or_default()) / width.max(1.))
+                }
                 Self::Divider(_) => Action::Width(point.x - drag.unwrap_or_default()),
                 Self::Map(_) => {
                     Action::Map(((point.y - bounds.y) / bounds.height.max(1.)).clamp(0., 1.))
@@ -87,7 +91,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
     ) -> mouse::Interaction {
         if cursor.is_over(layout.bounds()) || tree.state.downcast_ref::<Drag>().0.is_some() {
             match self {
-                Self::Divider(_) => mouse::Interaction::ResizingHorizontally,
+                Self::Divider(_) | Self::Split(..) => mouse::Interaction::ResizingHorizontally,
                 Self::Map(_) => mouse::Interaction::Pointer,
             }
         } else {

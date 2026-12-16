@@ -4,6 +4,7 @@ use iced::widget::{opaque, stack};
 
 pub(super) enum Dialog {
     Close(usize),
+    Group(usize, bool),
     Replace {
         count: usize,
         samples: Vec<(usize, String, String)>,
@@ -65,13 +66,13 @@ impl App {
         .spacing(10);
         let mut body = column![].spacing(12);
         match dialog {
-            Dialog::Close(id) => {
+            Dialog::Close(_) | Dialog::Group(..) => {
                 body = body.push(text(self.tr("SaveBeforeClose")).font(BOLD).size(20));
                 if let Some(class) = self
                     .explorer
                     .index
                     .as_ref()
-                    .and_then(|i| i.classes.get(*id))
+                    .and_then(|i| i.classes.get(self.explorer.selected?))
                 {
                     body = body.push(text(&class.name).size(14));
                 }

@@ -23,7 +23,8 @@ impl Library {
 pub(crate) enum Action {
     Mark(usize, usize),
     Go(usize, usize),
-    CopyMethod,
+    CopyMethod(bool),
+    Ratio(f32),
     Export,
     Done(u64, Result<PathBuf, String>),
     Width(f32),
@@ -70,6 +71,39 @@ impl Explorer {
         let (first, last) = self.current_method()?;
         let src = self.visible_source()?;
         Some(src.text[src.rows[first].start..src.rows[last].end].to_owned())
+    }
+    pub(super) fn copy_as(&self, java: bool) -> Result<String, String> {
+        if java == self.java.is_some() {
+            return self.method_text().ok_or_else(|| "No method".into());
+        }
+        let source = self.source.as_ref().ok_or("No class")?;
+        let (start, _) = self.current_method().ok_or("No method")?;
+        let generated;
+        let mut smali = layout::Layout::default();
+        let (src, layout, n) = if java {
+            let view = if let Some(other) = &self.browser.other {
+                other
+            } else {
+                generated = browser::Parallel::new(source, false)?;
+                &generated
+            };
+            let at = view
+                .map
+                .java_line(start + 1)
+                .ok_or("No mapped method")?
+                .saturating_sub(1);
+            (&view.src, &view.layout, at)
+        } else {
+            smali.index(source, false);
+            (source.as_ref(), &smali, self.smali_row(start))
+        };
+        let (&a, &b) = layout
+            .methods
+            .range(..=n)
+            .next_back()
+            .filter(|(_, last)| n <= **last)
+            .ok_or("No mapped method")?;
+        Ok(src.text[src.rows[a].start..src.rows[b].end].to_owned())
     }
     pub(super) fn java_text(&self) -> Result<String, String> {
         if let Some(j) = &self.java {
@@ -145,6 +179,7 @@ impl App {
         }
         let e = &mut self.explorer;
         match action {
+            Ratio(v) => e.ratio = v.clamp(0.18, 0.82),
             Width(w) => e.panel = w.clamp(164., 460.),
             ToggleMap => e.no_map = !e.no_map,
             Map(ratio) => {
@@ -185,11 +220,10 @@ impl App {
                 e.browser.pending = Some(p);
                 return self.explorer_event(Event::Select(id));
             }
-            CopyMethod => {
-                if let Some(s) = e.method_text() {
-                    return iced::clipboard::write(s);
-                }
-            }
+            CopyMethod(java) => match e.copy_as(java) {
+                Ok(s) => return iced::clipboard::write(s),
+                Err(err) => e.tools.message = Some(err),
+            },
             Export => {
                 let (Some(index), Some(id)) = (&e.index, e.selected) else {
                     return Task::none();
@@ -254,11 +288,21 @@ impl App {
         };
         iced::widget::row![
             b(if marked { "UnmarkCode" } else { "MarkCode" }).on_press(msg(Action::Mark(id, n))),
-            b("CopyMethod").on_press_maybe(
-                e.current_method()
-                    .is_some()
-                    .then_some(msg(Action::CopyMethod))
-            ),
+            text(self.tr("CopyAs")).size(12),
+            button(text("Smali").size(12))
+                .style(design::secondary)
+                .on_press_maybe(
+                    e.current_method()
+                        .is_some()
+                        .then_some(msg(Action::CopyMethod(false)))
+                ),
+            button(text("Java").size(12))
+                .style(design::secondary)
+                .on_press_maybe(
+                    e.current_method()
+                        .is_some()
+                        .then_some(msg(Action::CopyMethod(true)))
+                ),
             b("ExportJava").on_press(msg(Action::Export)),
             space().width(Fill),
             checkbox(!e.no_map)

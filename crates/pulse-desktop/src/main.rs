@@ -8,6 +8,7 @@ mod fixture;
 mod menubar;
 mod navigation;
 mod overview_ui;
+mod palette;
 mod patch_ui;
 mod scan_details;
 mod settings_ui;
@@ -132,6 +133,7 @@ enum Msg {
     Blocked,
 
     Menu(Option<usize>),
+    Palette(palette::Action),
     MenuKey(iced::keyboard::key::Named),
     ToggleConsole,
     Website(Website),
@@ -226,6 +228,8 @@ struct App {
     rail: bool,
     overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
+    palette: Option<palette::Panel>,
+    recent_apks: Vec<String>,
     session: Option<PathBuf>,
     last_session: Vec<u8>,
     settings: Settings,
@@ -281,6 +285,8 @@ impl App {
         Self {
             settings,
             status,
+            palette: None,
+            recent_apks: vec![],
             session: None,
             rail: false,
             overview: Default::default(),
@@ -330,7 +336,9 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.work_prompt() {
+        let events = if self.palette.is_some() {
+            iced::event::listen_with(palette::keys)
+        } else if self.work_prompt() {
             iced::event::listen_with(|ev, _, _| match ev {
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
@@ -400,6 +408,7 @@ impl App {
                 && self.menu.is_none()
                 && !self.show_prompt()
                 && !self.work_prompt()
+                && self.palette.is_none()
                 && self.running.is_none()
             {
                 iced::event::listen_with(explorer::browser::keys)
@@ -461,6 +470,7 @@ impl App {
             self.menu = None;
         }
         match msg {
+            Msg::Palette(a) => return self.palette_event(a),
             Msg::Blocked => return Task::none(),
             Msg::ReleaseChecked(update) => {
                 self.choose_prompt(update);

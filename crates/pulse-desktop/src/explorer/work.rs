@@ -10,6 +10,8 @@ use text_editor::{Cursor, Position as Pos};
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Tab {
     pub id: usize,
+    #[serde(default)]
+    pub pinned: bool,
     row: usize,
     pub java: bool,
     pub split: bool,
@@ -19,6 +21,7 @@ pub(super) struct Tab {
 #[derive(Default)]
 pub(super) struct Workspace {
     pub tabs: Vec<Tab>,
+    pub(super) separate: bool,
     history: history::History,
     dialog: Option<Dialog>,
     save_error: Option<String>,
@@ -34,6 +37,9 @@ pub(super) struct Workspace {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
+    Separate(usize),
+    Pin(usize),
+    CloseGroup(usize, bool),
     Close(usize),
     Travel(bool),
     Resolve(bool),
@@ -114,6 +120,11 @@ impl Explorer {
         self.source.as_ref()?;
         Some(Tab {
             id: self.selected?,
+            pinned: self
+                .work
+                .tabs
+                .iter()
+                .any(|t| Some(t.id) == self.selected && t.pinned),
             row: self.active_row(),
             java: self.java.is_some(),
             split: self.browser.split,
@@ -146,12 +157,23 @@ impl Explorer {
         self.work.go = None;
         self.work.replace = false;
         if !self.work.tabs.iter().any(|t| t.id == id) {
-            self.work.tabs.push(Tab {
+            let fresh = Tab {
                 id,
                 java: self.prefer_java,
                 split: self.browser.split,
                 ..Default::default()
-            });
+            };
+            if !self.work.separate
+                && let Some(tab) = self
+                    .work
+                    .tabs
+                    .iter_mut()
+                    .find(|t| Some(t.id) == self.selected && !t.pinned)
+            {
+                *tab = fresh;
+            } else {
+                self.work.tabs.push(fresh)
+            }
         }
     }
     pub(super) fn resume_tab(&mut self, id: usize) -> Option<Task<Msg>> {
@@ -286,14 +308,19 @@ impl App {
             let dialog = e.work.dialog.take();
             e.work.save_error = None;
             match (dialog, a) {
-                (Some(Dialog::Close(id)), Resolve(save)) if e.selected == Some(id) => {
+                (Some(pending @ (Dialog::Close(_) | Dialog::Group(..))), Resolve(save)) => {
+                    let close = match pending {
+                        Dialog::Close(id) if Some(id) == e.selected => Close(id),
+                        Dialog::Group(id, right) => CloseGroup(id, right),
+                        _ => return Task::none(),
+                    };
                     if save && !self.save_editor() {
-                        self.explorer.work.dialog = Some(Dialog::Close(id));
+                        self.explorer.work.dialog = Some(pending);
                         self.explorer.work.save_error = Some(self.status.clone());
                         return Task::none();
                     }
                     self.explorer.dirty = false;
-                    return self.work_event(Close(id));
+                    return self.work_event(close);
                 }
                 (Some(Dialog::Replace { .. }), Resolve(true)) => e.replace_action(CommitAll),
                 _ => (),
@@ -301,6 +328,43 @@ impl App {
             return Task::none();
         }
         match a {
+            Separate(id) => {
+                e.work.separate = true;
+                let task = self.explorer_event(Event::Select(id));
+                self.explorer.work.separate = false;
+                return task;
+            }
+            Pin(id) => {
+                if let Some(tab) = e.work.tabs.iter_mut().find(|t| t.id == id) {
+                    tab.pinned = !tab.pinned
+                }
+            }
+            CloseGroup(id, right) => {
+                let Some(pos) = e.work.tabs.iter().position(|t| t.id == id) else {
+                    return Task::none();
+                };
+                let remove: Vec<_> = e
+                    .work
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, t)| t.id != id && !t.pinned && (!right || *i > pos))
+                    .map(|(_, t)| t.id)
+                    .collect();
+                if e.selected.is_some_and(|n| remove.contains(&n)) && e.dirty {
+                    e.work.dialog = Some(Dialog::Group(id, right));
+                    e.browser.ctrl = false;
+                    return Task::none();
+                }
+                for &n in &remove {
+                    e.work.history.forget(n);
+                }
+                let active = e.selected.is_some_and(|n| remove.contains(&n));
+                e.work.tabs.retain(|t| !remove.contains(&t.id));
+                if active {
+                    return self.explorer_event(Event::Select(id));
+                }
+            }
             Travel(redo) => {
                 e.travel(redo);
                 return operation::focus("smali-editor");
@@ -485,7 +549,11 @@ impl App {
                 } else {
                     ""
                 },
-                short(name, 17)
+                format_args!(
+                    "{}{}",
+                    if t.pinned { "⚑ " } else { "" },
+                    short(name, if t.pinned { 14 } else { 17 })
+                )
             );
             let id = t.id;
             let dragging = e.work.drag == Some(id);
@@ -528,6 +596,7 @@ impl App {
             .style(move |theme| design::code_tab(theme, active, hover, dragging, target));
             tabs = tabs.push(
                 iced::widget::mouse_area(tab)
+                    .on_right_press(crate::palette::open(crate::palette::Mode::Tab(id)))
                     .on_enter(msg(Action::Hover(id)))
                     .on_exit(msg(Action::Leave(id)))
                     .on_release(msg(Action::Drop(id))),
@@ -558,6 +627,11 @@ impl App {
                     .id("open-classes")
                     .width(Fill)
                     .height(44),
+                design::tool(
+                    "M12 4v16M4 12h16",
+                    self.tr("NewClassTab"),
+                    Some(crate::palette::open(crate::palette::Mode::Classes))
+                ),
                 history,
                 design::tool(
                     design::REPLACE,
@@ -809,5 +883,90 @@ mod interaction_tests {
         assert_eq!(app.explorer.browser.zoom, 0);
         let _ = app.browse(Wheel(12.));
         assert_eq!(app.explorer.browser.zoom, 1);
+    }
+}
+
+impl Explorer {
+    pub(crate) fn class_ids(&self, q: &str) -> Vec<usize> {
+        let Some(index) = &self.index else {
+            return vec![];
+        };
+        index
+            .classes
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| q.is_empty() || c.name.to_lowercase().contains(q))
+            .map(|(i, _)| i)
+            .collect()
+    }
+    pub(crate) fn palette_commands(&self) -> Vec<(&'static str, Msg)> {
+        let mut items = vec![];
+        if self.index.is_some() && !self.working() {
+            items.push((
+                "CodeCompare",
+                Msg::Explorer(Event::Tools(tools::Action::Compare)),
+            ));
+        }
+        if self.source.is_none() {
+            return items;
+        }
+        items.push(("CodeSplit", browser::msg(browser::Action::Split)));
+        items.push(("CodeMap", extra::msg(extra::Action::ToggleMap)));
+        items.push(("ExportJava", extra::msg(extra::Action::Export)));
+        if self.editor.is_none() {
+            items.push(("FoldMethods", layout::msg(layout::Change::All(true))));
+            items.push(("ExpandMethods", layout::msg(layout::Change::All(false))));
+            if !self.tools.symbol.is_empty() && !self.working() {
+                for (key, refs) in [("CodeDef", false), ("CodeRefs", true)] {
+                    items.push((
+                        key,
+                        Msg::Explorer(Event::Tools(tools::Action::Lookup(refs))),
+                    ));
+                }
+            }
+        } else if let Some(id) = self.selected {
+            for (key, redo) in [("UndoEdit", false), ("RedoEdit", true)] {
+                if self.work.history.index(id, redo).is_some() {
+                    items.push((key, msg(Action::Travel(redo))))
+                }
+            }
+        }
+        items
+    }
+    pub(crate) fn pinned(&self, id: usize) -> bool {
+        self.work.tabs.iter().any(|t| t.id == id && t.pinned)
+    }
+    pub(crate) fn tab_name(&self, id: usize) -> &str {
+        self.index
+            .as_ref()
+            .and_then(|i| i.classes.get(id))
+            .map_or("", |c| &c.name)
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+    #[test]
+    fn reuse_and_pin_and_close_group() {
+        let mut app = App::new();
+        let e = &mut app.explorer;
+        e.open_tab(1);
+        e.selected = Some(1);
+        e.open_tab(2);
+        assert_eq!(e.work.tabs.len(), 1);
+        assert_eq!(e.work.tabs[0].id, 2);
+        e.selected = Some(2);
+        let _ = app.work_event(Action::Pin(2));
+        app.explorer.open_tab(3);
+        assert_eq!(app.explorer.work.tabs.len(), 2);
+        app.explorer.work.tabs.push(Tab {
+            id: 4,
+            ..Tab::default()
+        });
+        let _ = app.work_event(Action::CloseGroup(3, true));
+        assert_eq!(app.explorer.work.tabs.len(), 2);
+        let _ = app.work_event(Action::CloseGroup(3, false));
+        assert!(app.explorer.pinned(2));
     }
 }

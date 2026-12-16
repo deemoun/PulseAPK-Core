@@ -57,6 +57,9 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
     if !mods.command() || mods.alt() {
         return None;
     }
+    if mods.shift() && matches!(key,Key::Character(c) if c.eq_ignore_ascii_case("p")) {
+        return Some(palette::open(palette::Mode::Commands));
+    }
     let action = match key {
         Key::Character(s) if s.eq_ignore_ascii_case("f") => {
             if mods.shift() {
@@ -207,6 +210,7 @@ impl App {
             self.device.pending = None;
             self.explorer.reset();
         }
+        self.remember_apk();
         self.patch.mode = PatchMode::Version;
         self.script_check += 1;
         self.script_support = None;

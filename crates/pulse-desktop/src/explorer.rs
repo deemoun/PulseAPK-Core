@@ -108,6 +108,8 @@ pub(super) struct Explorer {
     library_dirty: bool,
     panel: f32,
     no_map: bool,
+    ratio: f32,
+    occurrence: String,
     layout: layout::Layout,
     tools: tools::Tools,
     java: Option<tools::Java>,
@@ -457,6 +459,7 @@ impl App {
                 if e.tools.target.is_none() {
                     e.remember()
                 }
+                e.occurrence.clear();
                 e.open_tab(id);
                 let scroll = e.tab_scroll(id);
                 e.browser.other = None;
@@ -519,6 +522,7 @@ impl App {
                             e.layout.hide = r.hide;
                             e.panel = r.panel;
                             e.no_map = r.no_map;
+                            e.ratio = r.ratio;
                             e.browser.zoom = r.zoom.clamp(-3, 12);
                             e.browser.split = r.split && !r.java && r.editing.is_none();
                         }
@@ -887,25 +891,34 @@ impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
-            let code_pane = e.pane(code, false, self.settings.theme_mode == "light_mode");
+            let light = self.settings.theme_mode == "light_mode";
             if let Some(other) = &e.browser.other {
                 right = right.push(
-                    row![
-                        column![
-                            text("Java").size(12),
-                            e.pane(&other.src, true, self.settings.theme_mode == "light_mode")
+                    iced::widget::responsive(move |size| {
+                        let total = (size.width - 12.).max(1.);
+                        let ratio = if e.ratio == 0. {
+                            0.5
+                        } else {
+                            e.ratio.clamp(0.18, 0.82)
+                        };
+                        let w = total * ratio;
+                        row![
+                            column![text("Java").size(12), e.pane(&other.src, true, light)]
+                                .width(w)
+                                .height(Fill),
+                            Element::new(strip::Strip::Split(w, total)),
+                            column![text("Smali").size(12), e.pane(code, false, light)]
+                                .width(Fill)
+                                .height(Fill)
                         ]
-                        .width(Fill)
-                        .height(Fill),
-                        column![text("Smali").size(12), code_pane]
-                            .width(Fill)
-                            .height(Fill)
-                    ]
-                    .spacing(8)
-                    .height(Fill),
+                        .height(Fill)
+                        .into()
+                    })
+                    .height(Fill)
+                    .width(Fill),
                 );
             } else {
-                right = right.push(code_pane)
+                right = right.push(e.pane(code, false, light))
             }
         } else if e.selected.is_none() {
             right = right.push(text(self.tr("DexChoose")));
@@ -1015,6 +1028,11 @@ impl Explorer {
                 folded,
                 &theme,
                 CODE_SIZE + zoom,
+                syntax::Links {
+                    row: i,
+                    second,
+                    word: &e.occurrence,
+                },
             );
             let mut bar = container(token).width(Fill).height(height).center_y(height);
             if selected {

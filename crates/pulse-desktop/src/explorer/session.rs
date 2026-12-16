@@ -34,12 +34,16 @@ pub(super) struct Bookmark {
     #[serde(default)]
     pub panel: f32,
     #[serde(default)]
+    pub ratio: f32,
+    #[serde(default)]
     pub no_map: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Session {
     page: usize,
+    #[serde(default)]
+    recent_apks: Vec<String>,
     apk: String,
     project: String,
     unsigned: String,
@@ -106,7 +110,7 @@ impl App {
         let overview = app.load_overview();
         (app, Task::batch([task, check, overview]))
     }
-    pub(super) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
+    pub(crate) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
         self.session = Some(dir.clone());
         let state: Session = match read(&dir.join("session.json")) {
             Ok(s) => s,
@@ -116,11 +120,18 @@ impl App {
             }
         };
         self.rail = state.rail;
+        self.recent_apks = state
+            .recent_apks
+            .into_iter()
+            .filter(|p| Path::new(p).is_file())
+            .take(10)
+            .collect();
         if !self.apk.is_empty() && self.apk != state.apk {
             return Task::none();
         }
         if Path::new(&state.apk).is_file() {
             self.apk = state.apk;
+
             self.patch = state.patch;
             self.explorer.resume = Some(state.bookmark);
         }
@@ -206,6 +217,7 @@ impl App {
             split: e.browser.split,
             tabs: e.work.tabs.clone(),
             panel: e.panel,
+            ratio: e.ratio,
             no_map: e.no_map,
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
@@ -220,6 +232,7 @@ impl App {
                 .map(|(page, t)| (number(*page), t.folder.clone(), t.filter.clone())),
         );
         let state = Session {
+            recent_apks: self.recent_apks.clone(),
             apk: self.apk.clone(),
             project: self.project.clone(),
             unsigned: self.unsigned.clone(),

@@ -9,7 +9,7 @@ const WIDTH: f32 = 94.;
 use iced::keyboard::key::Named;
 
 impl App {
-    fn commands(&self, menu: usize) -> Vec<(&'static str, String, Option<Msg>)> {
+    pub(super) fn commands(&self, menu: usize) -> Vec<(&'static str, String, Option<Msg>)> {
         let modifier = if cfg!(target_os = "macos") {
             "⌘"
         } else {
@@ -32,6 +32,19 @@ impl App {
         match menu {
             0 => {
                 add("OpenApk", "O", shortcut(Action::Open));
+                add("RecentApks", "", Some(palette::open(palette::Mode::Recent)));
+                add(
+                    "CommandPalette",
+                    "Shift+P",
+                    Some(palette::open(palette::Mode::Commands)),
+                );
+                if explore {
+                    add(
+                        "NewClassTab",
+                        "",
+                        Some(palette::open(palette::Mode::Classes)),
+                    );
+                }
                 add(
                     "OverviewApk",
                     "",

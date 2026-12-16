@@ -64,7 +64,7 @@ pub(super) struct Parallel {
     pub highlight: Option<usize>,
 }
 impl Parallel {
-    fn new(s: &Source, formatted: bool) -> Result<Self, String> {
+    pub(super) fn new(s: &Source, formatted: bool) -> Result<Self, String> {
         let mut map = pulse_dex::java_view(&s.text).map_err(|err| err.to_string())?;
         let src = Source::new(std::mem::take(&mut map.text))?;
         let mut layout = layout::Layout {

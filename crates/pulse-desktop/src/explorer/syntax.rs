@@ -224,6 +224,32 @@ fn lex(line: &str, java: bool) -> Vec<Token> {
     }
     out
 }
+pub(super) struct Links<'a> {
+    pub row: usize,
+    pub second: bool,
+    pub word: &'a str,
+}
+fn identifiers(raw: &str, java: bool) -> Vec<Token> {
+    let mut out = Vec::new();
+    for (r, k) in lex(raw, java) {
+        if k != Kind::Plain {
+            out.push((r, k));
+            continue;
+        }
+        let mut start = r.start;
+        let mut word = false;
+        for (n, c) in raw[r.clone()].char_indices() {
+            let current = c.is_alphanumeric() || matches!(c, '_' | '$');
+            if current != word && n > 0 {
+                out.push((start..r.start + n, k));
+                start = r.start + n;
+            }
+            word = current;
+        }
+        out.push((start..r.end, k));
+    }
+    out
+}
 pub(super) fn line<'a>(
     raw: &'a str,
     java: bool,
@@ -231,17 +257,45 @@ pub(super) fn line<'a>(
     folded: bool,
     t: &Theme,
     size: f32,
+    links: Links<'_>,
 ) -> Element<'a, Msg> {
-    let mut spans = lex(raw, java)
+    let mut spans = identifiers(raw, java)
         .into_iter()
         .map(|(r, k)| {
-            span::<(), Font>(&raw[r]).color(if selected { Color::BLACK } else { k.color(t) })
+            let word = &raw[r.clone()];
+            let s = span::<Range<usize>, Font>(word).color(if selected {
+                Color::BLACK
+            } else {
+                k.color(t)
+            });
+            if !matches!(
+                k,
+                Kind::Method
+                    | Kind::Field
+                    | Kind::Type
+                    | Kind::Register
+                    | Kind::Plain
+                    | Kind::Label
+            ) || !word.chars().any(|c| c.is_alphanumeric() || c == '_')
+            {
+                return s;
+            }
+            let s = s.link(r);
+            if word == links.word {
+                s.background(t.palette().primary.scale_alpha(0.34))
+            } else {
+                s
+            }
         })
         .collect::<Vec<_>>();
     if folded {
         spans.push(span("  …"))
     }
+    let Links { row, second, .. } = links;
     rich_text(spans)
+        .on_link_click(move |range| {
+            Msg::Explorer(Event::Tools(tools::Action::Token(row, second, range)))
+        })
         .font(design::CODE)
         .size(size)
         .wrapping(iced::widget::text::Wrapping::None)

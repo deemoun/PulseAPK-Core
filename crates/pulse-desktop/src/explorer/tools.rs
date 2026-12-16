@@ -11,6 +11,7 @@ pub(crate) enum Action {
     Compare,
     Baseline(u64, Option<PathBuf>),
     Pick(usize),
+    Token(usize, bool, Range<usize>),
     Symbol(String),
     Lookup(bool),
     Open(usize),
@@ -327,7 +328,71 @@ impl App {
             Query(q) => t.query = q,
             Scope(s) => t.scope = Some(s),
             Symbol(s) => t.symbol = s,
+            Token(i, second, range) => {
+                let Some(id) = e.selected else {
+                    return Task::none();
+                };
+                let Some(src) = (if second {
+                    e.browser.other.as_ref().map(|x| &x.src)
+                } else {
+                    e.visible_source()
+                }) else {
+                    return Task::none();
+                };
+                if i >= src.rows.len() {
+                    return Task::none();
+                }
+                let Some(token) = src.line(i).get(range.clone()) else {
+                    return Task::none();
+                };
+                let word = token.to_owned();
+                let ctrl = e.browser.ctrl;
+                let java = second || e.java.is_some();
+                let n = if second {
+                    e.browser
+                        .other
+                        .as_ref()
+                        .and_then(|o| o.map.smali_line(i + 1))
+                        .unwrap_or(1)
+                        .saturating_sub(1)
+                } else {
+                    e.smali_row(i)
+                };
+                let owner = format!("L{};", e.tab_name(id).replace('.', "/"));
+                let symbol = e
+                    .source
+                    .as_ref()
+                    .filter(|s| n < s.rows.len())
+                    .and_then(|s| {
+                        let line = s.line(n);
+                        if java {
+                            let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+                            line.match_indices(&word)
+                                .filter(|(offset, _)| {
+                                    !line[..*offset].ends_with(part)
+                                        && !line[offset + word.len()..].starts_with(part)
+                                })
+                                .find_map(|(offset, _)| pulse_dex::symbol_at(&owner, line, offset))
+                        } else {
+                            pulse_dex::symbol_at(&owner, line, range.start)
+                        }
+                    });
+                let task = if second {
+                    self.browse(browser::Action::JavaLine(i))
+                } else {
+                    self.tools_event(Pick(i))
+                };
+                self.explorer.occurrence = word;
+                if let Some(key) = symbol {
+                    self.explorer.tools.symbol = key;
+                    if ctrl {
+                        return Task::batch([task, self.tools_event(Lookup(false))]);
+                    }
+                }
+                return task;
+            }
             Pick(i) => {
+                e.occurrence.clear();
                 if let (Some(idx), Some(id), Some(src)) = (&e.index, e.selected, &e.source) {
                     let owner = format!("L{};", idx.classes[id].name.replace('.', "/"));
                     let n = e.smali_row(i);
@@ -726,7 +791,11 @@ mod tests {
         let _ = app.view();
         let _ = app.work_event(W::Resolve(true));
         assert!(app.explorer.dirty);
-        let task = app.explorer_event(Event::Select(1 - first));
+        let _ = app.update(crate::palette::open(crate::palette::Mode::Classes));
+        let _ = app.view();
+        let name = app.explorer.tab_name(1 - first).to_owned();
+        let _ = app.palette_event(crate::palette::Action::Query(name));
+        let task = app.palette_event(crate::palette::Action::Accept);
         finish(&mut app, task).await;
         assert_eq!(app.explorer.work.tabs.len(), 2);
         assert!(app.explorer.edits[&first].contains("newCall()V"));
@@ -734,6 +803,8 @@ mod tests {
         assert!(app.explorer.fullscreen());
         let _ = app.view();
         let _ = app.work_event(W::Escape);
+        let _ = app.work_event(W::Pin(first));
+        let _ = app.extra_event(extra::Action::Ratio(0.63));
         let _ = app.work_event(W::Press(first));
         let _ = app.work_event(W::Drop(1 - first));
         assert_eq!(app.explorer.work.tabs[1].id, first);
@@ -744,6 +815,8 @@ mod tests {
         finish(&mut restored, task).await;
         assert!(restored.rail);
         assert_eq!(restored.explorer.work.tabs[1].id, first);
+        assert!(restored.explorer.pinned(first));
+        assert_eq!(restored.explorer.ratio, 0.63);
         assert_eq!(restored.explorer.work.tabs.len(), 2);
         let task = restored.work_event(W::Next(true));
         finish(&mut restored, task).await;
@@ -929,8 +1002,17 @@ mod tests {
         let row = app.explorer.matches[0];
         send(&mut app, Action::Pick(row)).await;
         assert_eq!(app.explorer.tools.symbol, "Ldemo/Z;->run()V");
-        send(&mut app, Action::Lookup(false)).await;
+        let offset = selected(&app.explorer).find("run").unwrap();
+        send(&mut app, Action::Token(row, false, offset..offset + 3)).await;
+        assert_eq!(app.explorer.occurrence, "run");
+        let _ = app.browse(browser::Action::Control(true));
+        send(&mut app, Action::Token(row, false, offset..offset + 3)).await;
+        let _ = app.browse(browser::Action::Control(false));
+        assert_eq!(app.explorer.work.tabs.len(), 1);
+        assert!(app.explorer.occurrence.is_empty());
         assert!(selected(&app.explorer).starts_with(".method"));
+        assert!(app.explorer.copy_as(true).unwrap().contains("run("));
+        assert!(app.explorer.copy_as(false).unwrap().contains("run()V"));
         assert_eq!(app.explorer.selected, Some(1));
         let at = app.explorer.matches[0];
         let _ = app.explorer_event(Event::SwitchView);
@@ -942,6 +1024,7 @@ mod tests {
                 .contains("after")
         );
         assert!(app.explorer.java.is_some());
+        assert!(app.explorer.copy_as(false).unwrap().contains("run()V"));
         let _ = app.explorer_event(Event::SwitchView);
         assert_eq!(app.explorer.matches, [at]);
         send(&mut app, Action::Lookup(true)).await;
