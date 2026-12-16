@@ -91,7 +91,7 @@ def macos(binary, work, version):
     return archive
 
 
-def linux(binary, work, version):
+def linux(binary, work, version, machine):
     app = work / "PulseAPK.AppDir"
     app.mkdir()
     shutil.copy2(binary, app / "AppRun")
@@ -108,16 +108,18 @@ def linux(binary, work, version):
         "[Desktop Entry]\nName=PulseAPK\nType=Application\n"
         "Exec=AppRun\nIcon=pulseapk\nStartupWMClass=pulseapk\nTerminal=false\nCategories=Development;\n"
     )
-    archive = work / f"PulseAPK-{version}-linux-x64.AppImage"
+    arch = "x86_64" if machine == "x86_64" else "aarch64"
+    suffix = "x64" if arch == "x86_64" else "arm64"
+    archive = work / f"PulseAPK-{version}-linux-{suffix}.AppImage"
     run("appimagetool", app, archive,
-        env=dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1"))
+        env=dict(os.environ, ARCH=arch, APPIMAGE_EXTRACT_AND_RUN="1"))
     return archive
 
 
 def main():
     host = platform.system()
     machine = platform.machine().lower()
-    supported = {"Darwin": ("arm64",), "Windows": ("amd64", "x86_64"), "Linux": ("x86_64",)}
+    supported = {"Darwin": ("arm64",), "Windows": ("amd64", "x86_64"), "Linux": ("x86_64", "aarch64", "arm64")}
     launch = host == "Darwin" and sys.argv[1:2] == ["--run"]
     if not launch and machine not in supported.get(host, ()):
         raise SystemExit(f"Unsupported target {host} {machine}")
@@ -145,7 +147,7 @@ def main():
         if host == "Darwin":
             artifact = macos(binary, work, version)
         elif host == "Linux":
-            artifact = linux(binary, work, version)
+            artifact = linux(binary, work, version, machine)
         else:
             artifact = windows(binary, work, version)
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()

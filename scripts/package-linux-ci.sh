@@ -2,10 +2,30 @@
 # Keep the distributed ELF binaries independent of the Actions runner's glibc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case "$(uname -m)" in
+    x86_64)
+        arch=x86_64
+        docker_arch=amd64
+        digest=b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2
+        ;;
+    aarch64|arm64)
+        arch=aarch64
+        docker_arch=arm64
+        digest=a48972e5ae91c944c5a7c80214e7e0a42dd6aa3ae979d8756203512a74ff574d
+        ;;
+    *) echo "Unsupported Linux architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+tools=$(mktemp -d)
+trap 'rm -rf "$tools"' EXIT
+curl --fail --location --retry 3 \
+    "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$arch.AppImage" \
+    -o "$tools/appimagetool"
+echo "$digest  $tools/appimagetool" | sha256sum --check
+chmod +x "$tools/appimagetool"
 mkdir -p target/packages
 # Include the version stamped in the checkout, without host build caches or Git credentials.
-git ls-files -z | tar -cf - --null -T - | docker run --rm -i --platform linux/amd64 \
-    -v "$(command -v appimagetool):/usr/local/bin/appimagetool:ro" \
+git ls-files -z | tar -cf - --null -T - | docker run --rm -i --platform "linux/$docker_arch" \
+    -v "$tools/appimagetool:/usr/local/bin/appimagetool:ro" \
     -v "$PWD/target/packages:/out" -w /build rust:1-bookworm bash -eu -c '
     tar -xf -
     apt-get update

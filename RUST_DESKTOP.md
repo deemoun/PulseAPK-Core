@@ -563,7 +563,7 @@ Review free-form descriptions and project paths before sharing.
 
 Run `python3 scripts/package-rust.py` on the target host with stable
 Rust and Python 3. Linux requires appimagetool. The script writes a Windows
-x64 ZIP, Linux x64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
+x64 ZIP, Linux x64 or ARM64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
 under `target/packages/`. The macOS build uses ad-hoc signing for local tests.
 Packages include the separate pulse-dex executable and source. Setting
 PULSE_LOCAL_DEX=0 omits that helper and disables out-of-box source decoding.
@@ -571,7 +571,7 @@ The Rust desktop workflow runs only on manual dispatch. After packaging, it veri
 the checksum and tests the extracted helper against a generated APK using
 the native folder workflow. Each runner uploads its verified package and checksum
 to the run. Select the [draft release option](RUST_RELEASE.md#build-packages-or-prepare-a-draft)
-to attach all three packages and checksums to an unpublished GitHub release.
+to attach all four packages and checksums to an unpublished GitHub release.
 
 ## Verification
 

@@ -34,7 +34,22 @@ def check_windows_runtime(executable):
         raise ValueError(f"{executable.name} requires the Visual C++ Redistributable: {external}")
 
 
+def linux_target():
+    # Release suffix and ELF e_machine value (EM_X86_64 or EM_AARCH64).
+    machine = platform.machine().lower()
+    if machine == "x86_64":
+        return "x64", 62
+    if machine in ("aarch64", "arm64"):
+        return "arm64", 183
+    raise ValueError(f"Unsupported Linux architecture: {machine}")
+
+
 def check_linux_runtime(executable):
+    arch, expected = linux_target()
+    with executable.open("rb") as binary:
+        header = binary.read(20)
+    if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != expected:
+        raise ValueError(f"{executable.name} is not a Linux {arch} ELF binary")
     # Inspect version requirements, not the glibc installed on the CI host.
     output = subprocess.check_output(
         ["readelf", "--version-info", "--wide", executable],
@@ -52,8 +67,10 @@ def check_linux_runtime(executable):
 
 def unpack(work):
     host = platform.system()
-    suffix = {"Darwin": "macos-arm64.zip", "Windows": "windows-x64.zip",
-              "Linux": "linux-x64.AppImage"}[host]
+    if host == "Linux":
+        suffix = f"linux-{linux_target()[0]}.AppImage"
+    else:
+        suffix = {"Darwin": "macos-arm64.zip", "Windows": "windows-x64.zip"}[host]
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     package = ROOT / "target/packages" / f"PulseAPK-{version}-{suffix}"
     digest = hashlib.sha256(package.read_bytes()).hexdigest()

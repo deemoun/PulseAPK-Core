@@ -9,8 +9,14 @@ In GitHub Actions, choose a manual workflow and select **Run workflow**.
   checks. It keeps formatting, Clippy, Rust tests, package and checksum checks,
   and a build and index test using the bundled DEX helper.
 
-Neither workflow starts an emulator. Both build the same three packages
+Neither workflow starts an emulator. Both build the same four packages
 and offer the same draft release options.
+
+Both Linux packages build on native runners in Debian 12 containers. CI checks
+the executable architectures and glibc requirements, launches the desktop on
+a virtual display and exercises the packaged DEX helper. Linux ARM64 uses the
+SDK-free package check in both workflows. The full workflow runs Android SDK
+integration checks on Linux x64, Windows and macOS.
 
 Select the branch to build. Leave the version blank to use
 the root Cargo workspace version, or enter a numeric version such as
@@ -20,9 +26,9 @@ only in the runner checkout. It does not commit a version bump.
 By default the workflow uploads verified packages and checksums to the run.
 Select **Create draft release after all builds pass** to also create an
 unpublished GitHub release targeting the selected commit. The workflow
-checks all three packages against their SHA-256 files and refuses an existing
+checks all four packages against their SHA-256 files and refuses an existing
 tag or release for the same version. It attaches the Windows x64 ZIP,
-Linux x64 AppImage, macOS ARM64 ZIP and three individual checksums.
+Linux x64 and ARM64 AppImages, macOS ARM64 ZIP and four individual checksums.
 
 Review the generated notes and assets under **Releases** before publishing
 manually. The separate **Build draft release** workflow builds the legacy
