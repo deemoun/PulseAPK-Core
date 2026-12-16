@@ -7,8 +7,10 @@ mod fixture;
 mod menubar;
 mod navigation;
 mod patch_ui;
+mod settings_ui;
 mod source_debug;
 use design::{BOLD, MEDIUM, icon};
+use settings_ui::Signing;
 mod i18n;
 mod table;
 use iced::widget::{Column, pick_list};
@@ -98,6 +100,7 @@ enum Msg {
     MenuKey(iced::keyboard::key::Named),
     ToggleConsole,
     Website(Website),
+    OpenLicense,
     Close,
     Checkpoint,
     Page(Page),
@@ -127,12 +130,11 @@ enum Msg {
     PatchMode(PatchMode),
     PickScript,
     CopySample,
-    CustomKey(bool),
+    Signing(Signing),
     Alias(String),
     StorePassword(pulse_core::Password),
     KeyPassword(pulse_core::Password),
-    UberSigner(bool),
-    UberDebugKey(bool),
+
     Apktool(bool),
     Name(String),
     Reveal,
@@ -544,17 +546,7 @@ impl App {
             _ if self.running.is_some() => (),
             Msg::Shortcut(action) => return self.shortcut(action),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
-            Msg::CustomKey(on) => {
-                if on {
-                    self.settings.use_uber_signer = false;
-                    self.settings.use_uber_debug_key = false;
-                    self.settings
-                        .custom_keystore
-                        .get_or_insert_with(Default::default);
-                } else {
-                    self.settings.custom_keystore = None
-                }
-            }
+            Msg::Signing(mode) => mode.apply(&mut self.settings),
             Msg::Alias(value) => {
                 if let Some(k) = &mut self.settings.custom_keystore {
                     k.alias = value
@@ -568,20 +560,6 @@ impl App {
             Msg::KeyPassword(value) => {
                 if let Some(k) = &mut self.settings.custom_keystore {
                     k.key_password = value
-                }
-            }
-            Msg::UberSigner(value) => {
-                self.settings.use_uber_signer = value;
-                if value {
-                    self.settings.custom_keystore = None;
-                    self.settings.use_uber_debug_key = false;
-                }
-            }
-            Msg::UberDebugKey(value) => {
-                self.settings.use_uber_debug_key = value;
-                if value {
-                    self.settings.custom_keystore = None;
-                    self.settings.use_uber_signer = false;
                 }
             }
             Msg::Apktool(value) => self.settings.use_apktool = value,
@@ -639,6 +617,11 @@ impl App {
             Msg::PatchName(value) => self.patch_name = value,
             Msg::Website(Website::FridaReleases) if !self.settings.frida_diagnostics => (),
             Msg::Name(value) => self.name = value,
+            Msg::OpenLicense => {
+                if let Err(e) = pulse_platform::open_license() {
+                    self.status = self.tr_error(&e.to_string());
+                }
+            }
             Msg::Website(site) => {
                 if let Err(e) = site.open() {
                     self.status = self.tr_error(&e.to_string());
@@ -1025,6 +1008,11 @@ impl App {
                     .to_string()
             }
             Field::Project => self.tr("DropProject").to_owned(),
+            Field::Java => "java (PATH)".into(),
+            Field::Adb => "adb (PATH)".into(),
+            Field::Signer => "uber-apk-signer-1.3.0.jar".into(),
+            Field::Apktool => "apktool.jar".into(),
+            Field::Keystore => "*.jks, *.p12, *.pfx".into(),
             _ => "…".to_owned(),
         };
         row![
@@ -1211,211 +1199,6 @@ impl App {
         ]
         .spacing(7)
     }
-    fn settings_view<'a>(&'a self) -> Column<'a, Msg> {
-        let idle = self.running.is_none();
-        let s = &self.settings;
-        let themes = [self.tr("ThemeModeDark"), self.tr("ThemeModeLight")];
-        let section = |key, fields: Column<'a, Msg>| {
-            container(column![text(self.tr(key)).font(BOLD).size(18), fields].spacing(14))
-                .width(Fill)
-                .padding(17)
-                .style(design::panel)
-        };
-        let appearance = row![
-            column![
-                text(self.tr("LanguageLabel")).size(14),
-                pick_list(
-                    i18n::LANGUAGES.map(|(_, name)| name),
-                    Some(i18n::LANGUAGES[self.lang()].1),
-                    Msg::Locale
-                )
-                .width(Fill)
-                .padding(9)
-            ]
-            .spacing(6)
-            .width(Fill),
-            column![
-                text(self.tr("ThemeLabel")).size(14),
-                pick_list(
-                    themes,
-                    Some(themes[usize::from(s.theme_mode == "light_mode")]),
-                    move |v| Msg::Light(v == themes[1])
-                )
-                .width(Fill)
-                .padding(9)
-            ]
-            .spacing(6)
-            .width(Fill)
-        ]
-        .spacing(18);
-        let mut tools = column![
-            text(self.tr("ToolHint")).size(14).style(design::muted),
-            checkbox(s.use_apktool)
-                .style(design::checkbox)
-                .label("Apktool")
-                .on_toggle_maybe(idle.then_some(Msg::Apktool)),
-            checkbox(s.use_uber_signer)
-                .style(design::checkbox)
-                .label("Uber APK Signer (Java)")
-                .on_toggle_maybe(idle.then_some(Msg::UberSigner))
-        ]
-        .spacing(12);
-        tools = tools.push(
-            checkbox(s.custom_keystore.is_some())
-                .style(design::checkbox)
-                .label(self.tr("CustomKey"))
-                .on_toggle_maybe(idle.then_some(Msg::CustomKey)),
-        );
-        if let Some(k) = &s.custom_keystore {
-            tools = tools
-                .push(self.field("StorePath", Field::Keystore, &k.path))
-                .push(
-                    text_input(self.tr("StoreAlias"), &k.alias)
-                        .style(design::input)
-                        .padding(9)
-                        .on_input_maybe(idle.then_some(Msg::Alias)),
-                )
-                .push(
-                    row![
-                        text_input(self.tr("StorePassword"), k.store_password.expose())
-                            .secure(true)
-                            .padding(9)
-                            .style(design::input)
-                            .on_input_maybe(
-                                idle.then_some(|v: String| Msg::StorePassword(v.into()))
-                            ),
-                        text_input(self.tr("KeyPassword"), k.key_password.expose())
-                            .secure(true)
-                            .padding(9)
-                            .style(design::input)
-                            .on_input_maybe(idle.then_some(|v: String| Msg::KeyPassword(v.into())))
-                    ]
-                    .spacing(10),
-                )
-                .push(text(self.tr("KeyHint")).size(13).style(design::muted));
-        } else if !s.use_uber_signer {
-            tools = tools.push(
-                checkbox(s.use_uber_debug_key)
-                    .style(design::checkbox)
-                    .label(self.tr("UberDebugKey"))
-                    .on_toggle_maybe(idle.then_some(Msg::UberDebugKey)),
-            );
-            if s.use_uber_debug_key {
-                tools = tools
-                    .push(text(self.tr("SharedDebug")).size(14))
-                    .push(text(self.tr("UberImport")).size(14).style(design::muted));
-            }
-        }
-        if s.use_apktool || s.use_uber_signer {
-            tools = tools.push(
-                row![
-                    self.field("Java", Field::Java, &s.java_path),
-                    button(self.tr("GetJava"))
-                        .padding(9)
-                        .style(design::secondary)
-                        .on_press(Msg::Website(Website::Java))
-                ]
-                .spacing(10)
-                .align_y(iced::Center),
-            );
-        }
-        for (show, label, field, path, download, jar) in [
-            (
-                s.use_apktool,
-                "ApktoolPath",
-                Field::Apktool,
-                &s.apktool_path,
-                "DownloadApktoolButton",
-                Download::Apktool,
-            ),
-            (
-                s.use_uber_signer || s.use_uber_debug_key,
-                "UbersignPath",
-                Field::Signer,
-                &s.ubersign_path,
-                "DownloadUbersignerButton",
-                Download::Signer,
-            ),
-        ] {
-            if show {
-                tools = tools.push(
-                    row![
-                        self.field(label, field, path),
-                        button(self.tr(download))
-                            .padding(9)
-                            .style(design::secondary)
-                            .on_press_maybe(idle.then_some(Msg::Install(jar)))
-                    ]
-                    .spacing(10)
-                    .align_y(iced::Center),
-                );
-            }
-        }
-        tools = tools.push(
-            checkbox(s.frida_diagnostics)
-                .style(design::checkbox)
-                .label(self.tr("FridaDiagnostics"))
-                .on_toggle_maybe(idle.then_some(Msg::FridaDiagnostics)),
-        );
-        if s.frida_diagnostics {
-            #[cfg(feature = "frida-local-sdk")]
-            let status = format!("Frida Core {} · frida-rust", frida::Frida::version());
-            #[cfg(not(feature = "frida-local-sdk"))]
-            let status = self.tr("FridaUnlinked").to_owned();
-            tools = tools.push(
-                row![
-                    text(status).size(14).width(Fill),
-                    button(self.tr("InstallFrida"))
-                        .padding(9)
-                        .on_press_maybe(idle.then_some(Msg::Install(Download::Frida))),
-                    button(self.tr("GetFrida"))
-                        .style(design::secondary)
-                        .padding(9)
-                        .on_press_maybe(idle.then_some(Msg::Website(Website::FridaReleases)))
-                ]
-                .align_y(iced::Center)
-                .spacing(10),
-            );
-            if !s.frida_sdk_path.is_empty() {
-                tools = tools.push(text(&s.frida_sdk_path).size(13).style(design::muted));
-            }
-        }
-        let mut devices = column![
-            checkbox(s.is_device_tools_enabled)
-                .style(design::checkbox)
-                .label(self.tr("DeviceToolsHeader"))
-                .on_toggle_maybe(idle.then_some(Msg::Devices))
-        ]
-        .spacing(12);
-        if s.is_device_tools_enabled {
-            if self.script_support == Some(true) {
-                devices = devices.push(
-                    checkbox(s.frida_fixture_debug)
-                        .style(design::checkbox)
-                        .label(self.tr("FixtureDebug"))
-                        .on_toggle_maybe(idle.then_some(Msg::FixtureEnabled)),
-                );
-            }
-            devices = devices.push(
-                row![
-                    self.field("ADB", Field::Adb, &s.adb_path),
-                    button(self.tr("GetAdb"))
-                        .padding(9)
-                        .style(design::secondary)
-                        .on_press(Msg::Website(Website::PlatformTools))
-                ]
-                .align_y(iced::Center)
-                .spacing(10),
-            );
-        }
-        column![
-            section("Appearance", column![appearance]),
-            section("Toolchain", tools),
-            section("Android Debug Bridge", devices)
-        ]
-        .spacing(14)
-    }
-
     fn view(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
         let theme = design::theme(self.settings.theme_mode == "light_mode");
@@ -1495,38 +1278,38 @@ impl App {
         let s = &self.settings;
         match self.page {
             About => {
-                body = body
-                    .push(
-                        container(
-                            column![
-                                text("PulseAPK").font(BOLD).size(30).color(accent),
-                                text(self.tr("About_Subtitle")),
-                                text(
-                                    self.tr("About_Version")
-                                        .replace("{0}", env!("CARGO_PKG_VERSION"))
-                                ),
-                                text(format!(
-                                    "{} Dmitry Yarygin  •  2026",
-                                    self.tr("About_DevelopedBy")
-                                )),
-                                row![
-                                    button(self.tr("About_ProjectPage"))
-                                        .on_press(Msg::Website(Website::Project)),
-                                    button(self.tr("About_DeveloperPage"))
-                                        .style(design::secondary)
-                                        .on_press(Msg::Website(Website::Developer))
-                                ]
-                                .spacing(10)
-                                .wrap()
+                body = body.push(
+                    container(
+                        column![
+                            text("PulseAPK").font(BOLD).size(30).color(accent),
+                            text(self.tr("About_Subtitle")),
+                            text(
+                                self.tr("About_Version")
+                                    .replace("{0}", env!("CARGO_PKG_VERSION"))
+                            ),
+                            text(format!(
+                                "{} Dmitry Yarygin  •  2026",
+                                self.tr("About_DevelopedBy")
+                            )),
+                            row![
+                                button(self.tr("About_ProjectPage"))
+                                    .on_press(Msg::Website(Website::Project)),
+                                button(self.tr("About_DeveloperPage"))
+                                    .style(design::secondary)
+                                    .on_press(Msg::Website(Website::Developer)),
+                                button(self.tr("OpenLicense"))
+                                    .style(design::secondary)
+                                    .on_press(Msg::OpenLicense)
                             ]
-                            .spacing(12),
-                        )
-                        .width(Fill)
-                        .padding(20)
-                        .style(design::panel),
+                            .spacing(10)
+                            .wrap()
+                        ]
+                        .spacing(12),
                     )
-                    .push(text(include_str!("../../../NOTICE")).size(15))
-                    .push(text(include_str!("../../../LICENSE.md")).size(13));
+                    .width(Fill)
+                    .padding(20)
+                    .style(design::panel),
+                );
             }
             Explore => body = body.push(self.explorer_view()),
             Reports => body = body.push(self.report_view()),
@@ -1739,8 +1522,13 @@ impl App {
                         .padding([10, 16])
                         .style(design::secondary)
                         .on_press_maybe(idle.then_some(Msg::Start(Job::Check))),
+                    text(self.tr("SettingsHelp"))
+                        .size(13)
+                        .style(design::muted)
+                        .width(Fill),
                 ]
-                .spacing(10),
+                .align_y(iced::Center)
+                .spacing(12),
             );
         }
         if self.console_visible() {
@@ -1904,8 +1692,8 @@ mod tests {
         let mut app = App::new();
         app.settings = Settings::default();
         app.page = Tool(Job::Check);
-        let _ = app.update(Msg::UberSigner(true));
-        let _ = app.update(Msg::CustomKey(true));
+        let _ = app.update(Msg::Signing(Signing::Java));
+        let _ = app.update(Msg::Signing(Signing::Custom));
         assert!(!app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
         let _ = app.update(Msg::Edit(Field::Keystore, "one.jks".into()));
         let _ = app.update(Msg::Alias("first".into()));
@@ -1919,7 +1707,7 @@ mod tests {
                 && k.store_password.expose().is_empty()
                 && k.key_password.expose().is_empty()
         );
-        let _ = app.update(Msg::UberDebugKey(true));
+        let _ = app.update(Msg::Signing(Signing::Shared));
         assert!(app.settings.custom_keystore.is_none());
     }
 
@@ -1928,11 +1716,11 @@ mod tests {
         let mut app = App::new();
         app.settings = Settings::default();
         assert!(!app.settings.use_uber_debug_key);
-        let _ = app.update(Msg::UberDebugKey(true));
+        let _ = app.update(Msg::Signing(Signing::Shared));
         assert!(app.settings.use_uber_debug_key && !app.settings.use_uber_signer);
-        let _ = app.update(Msg::UberSigner(true));
+        let _ = app.update(Msg::Signing(Signing::Java));
         assert!(app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
-        let _ = app.update(Msg::UberSigner(false));
+        let _ = app.update(Msg::Signing(Signing::Local));
         assert!(!app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
     }
 

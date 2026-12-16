@@ -758,7 +758,7 @@ mod tests {
         // Optional disposable test stores generated with keytool, never user credentials.
         if let Some(path) = std::env::var_os("PULSE_FIXTURE_STORE") {
             let path = PathBuf::from(path);
-            let _ = app.update(Msg::CustomKey(true));
+            let _ = app.update(Msg::Signing(Signing::Custom));
             let _ = app.update(Msg::Edit(Field::Keystore, path.display().to_string()));
             let _ = app.update(Msg::Alias("pulse-test".into()));
             let _ = app.update(Msg::StorePassword("wrong".to_string().into()));

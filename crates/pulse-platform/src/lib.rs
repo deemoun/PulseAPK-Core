@@ -188,6 +188,36 @@ pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
     open_target(dir.as_os_str())
 }
 
+fn license_document(root: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    const TEXT: &str = concat!(
+        include_str!("../../../LICENSE.md"),
+        "\n\nNOTICE\n\n",
+        include_str!("../../../NOTICE")
+    );
+    std::fs::create_dir_all(root)?;
+    let path = root.join("PulseAPK License.txt");
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    file.write_all(TEXT.as_bytes())?;
+    file.persist(&path)?;
+    Ok(path)
+}
+
+pub fn open_license() -> std::io::Result<()> {
+    let path = license_document(&profile::root()?.join("rust/legal"))?;
+    open_target(path.as_os_str())
+}
+
+#[test]
+fn offline_license_includes_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = license_document(dir.path()).unwrap();
+    assert_eq!(path, license_document(dir.path()).unwrap());
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains(include_str!("../../../LICENSE.md")));
+    assert!(text.contains(include_str!("../../../NOTICE")));
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Website {
     Project,

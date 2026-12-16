@@ -146,9 +146,9 @@ See [2.0.6 disassembly results](benchmarks/apk-2.0.6/README.md),
 [Decompilation](images/rust-decompile.png) and
 [Build APK](images/rust-build.png) place Browse and Run together.
 Drop an APK or decoded directory onto the window to fill the input.
-The sidebar and [About](images/rust-about.png) display the Cargo workspace version.
-Choose language and theme in
-[Settings](images/rust-settings.png). The console retains filtering
+The sidebar and **About** display the Cargo workspace version. **Open license**
+opens a local text copy of the Apache license and NOTICE in the system viewer.
+Choose language and theme in **Settings → Appearance**. The console retains filtering
 and copying. New file hints and console text use the nine desktop locales.
 
 ## Native signing
@@ -168,7 +168,7 @@ are for debugging only.
 
 ### Signing with your own keystore
 
-1. In **Settings**, enable **Custom keystore** and browse to a JKS or PKCS#12
+1. In **Settings → APK signing**, select **Custom keystore** and browse to a JKS or PKCS#12
    file (up to 16 MiB). Select the file first. Changing it clears the alias and passwords.
 2. Enter the key alias exactly as stored and the keystore password. For a JKS
    entry with a separate key password, enter it in the second password field.
@@ -192,8 +192,7 @@ Android requires matching signing identities for these updates. Keep the
 default local key for new development. For a test app previously signed
 with the embedded Uber APK Signer 1.3.0 key, use the following steps.
 
-1. In [Settings](images/rust-uber-compatibility.png), leave **Uber APK Signer
-   (Java)** off. Select **Rust signing with Uber’s shared debug key**.
+1. In **Settings → APK signing**, select **Rust signing with Uber’s shared debug key**.
 2. Select the pinned Uber APK Signer 1.3.0 JAR or use **Get Ubersigner** once.
    PulseAPK reads this archive as data and never invokes Java for this mode.
 3. Choose **Check tools** to verify and cache the key, then **Save**. The
@@ -295,7 +294,7 @@ original fixture. See the [runtime tests](tests/tools/PulseDebugFixture/README.m
 
 ### Optional Frida Core SDK
 
-In **Settings → Toolchain**, turn on **Frida version and downloads**,
+In **Settings → Frida Core SDK**, turn on **Frida version and downloads**,
 choose **Install Frida Core SDK**, then **Save**. The switch defaults to
 off. Turning it on alone makes no network request. Turning it off hides
 the controls and retains the cached files.
@@ -417,9 +416,9 @@ or Ctrl on Windows and Linux with the following keys.
 ## First run
 
 1. Native APK operations need no downloads. To use an external tool,
-   enable it in [Settings](images/rust-legacy-tools.png). Apktool and
-   Uber APK Signer are independent. Each reveals its own path, download
-   button and the shared Java controls. Device Tools reveals ADB controls.
+   enable it in **Settings**. Apktool and Uber APK Signer each reveal a
+   path and download button. The Java section also applies to Gradle builds.
+   Leave the Java field empty to use the executable on PATH. Device Tools reveals ADB controls.
    Get Java and Get ADB open the respective providers' download pages.
 2. Review any existing paths. Use **Get ApkTool** or **Get Ubersigner**
    to fetch Apktool 3.0.2 or
