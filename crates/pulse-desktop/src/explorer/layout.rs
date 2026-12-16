@@ -20,7 +20,7 @@ fn directive(s: &str) -> bool {
     s.split_whitespace().next() == Some(".line")
 }
 impl Layout {
-    fn index(&mut self, src: &Source, java: bool) {
+    pub(super) fn index(&mut self, src: &Source, java: bool) {
         self.methods.clear();
         self.folded.clear();
         let mut start = None;
@@ -48,7 +48,7 @@ impl Layout {
             }
         }
     }
-    fn build(&mut self, src: &Source, java: bool) {
+    pub(super) fn build(&mut self, src: &Source, java: bool) {
         self.rows.clear();
         let mut i = 0;
         let mut prev = "";
@@ -136,7 +136,9 @@ impl Explorer {
         }
     }
     pub(super) fn layout_event(&mut self, c: Change) -> Task<Msg> {
-        let first = self.layout.original((self.code.offset.y / LINE) as usize);
+        let first = self
+            .layout
+            .original((self.code.offset.y / self.height()) as usize);
         let l = &mut self.layout;
         match c {
             Change::Format(v) => l.formatted = v,
@@ -151,6 +153,12 @@ impl Explorer {
             _ => return Task::none(),
         }
         self.relayout(false);
+        if let Some(other) = &mut self.browser.other
+            && other.layout.formatted != self.layout.formatted
+        {
+            other.layout.formatted = self.layout.formatted;
+            other.layout.build(&other.src, true);
+        }
         let anchor = self
             .layout
             .folded
@@ -159,7 +167,7 @@ impl Explorer {
             .copied()
             .filter(|n| self.layout.methods[n] >= first)
             .unwrap_or(first);
-        self.code.offset.y = self.layout.position(anchor) as f32 * LINE;
+        self.code.offset.y = self.layout.position(anchor) as f32 * self.height();
         operation::scroll_to(SOURCE, self.code.offset)
     }
 }

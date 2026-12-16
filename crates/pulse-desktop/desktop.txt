@@ -287,3 +287,6 @@ CodeFormatted|Formatted|С отступами|З відступами|Con format
 HideLine|Hide .line|Скрыть .line|Сховати .line|Ocultar .line|隐藏 .line|.line ausblenden|Masquer .line|Ocultar .line|إخفاء .line
 FoldMethods|Fold all|Свернуть всё|Згорнути все|Plegar todo|全部折叠|Alle einklappen|Tout replier|Recolher tudo|طي الكل
 ExpandMethods|Expand all|Развернуть всё|Розгорнути все|Expandir todo|全部展开|Alle ausklappen|Tout déplier|Expandir tudo|توسيع الكل
+CodePackages|Packages|Пакеты|Пакети|Paquetes|软件包|Pakete|Paquets|Pacotes|الحزم
+CodeOutline|Outline|Структура|Структура|Estructura|结构|Struktur|Structure|Estrutura|البنية
+CodeSplit|Split view|Рядом|Поруч|Vista dividida|分屏|Geteilte Ansicht|Vue fractionnée|Tela dividida|عرض منقسم

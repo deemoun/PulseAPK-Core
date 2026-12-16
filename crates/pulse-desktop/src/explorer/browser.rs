@@ -1,0 +1,576 @@
+use super::*;
+use iced::widget::column;
+use std::collections::BTreeSet;
+pub(super) const SECOND: &str = "explore-java";
+pub(super) const SIDE: &str = "explore-side";
+const HEIGHT: f32 = 31.;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    Classes,
+    Packages,
+    Outline,
+}
+#[derive(Clone, Debug)]
+pub(crate) enum Action {
+    Tab(Tab),
+    Folder(String),
+    Member(usize),
+    History(bool),
+    Zoom(i8),
+    Split,
+    JavaLine(usize),
+    Control(bool),
+}
+pub(crate) fn msg(a: Action) -> Msg {
+    Msg::Explorer(Event::Browse(a))
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Place {
+    pub id: usize,
+    pub line: usize,
+    pub java: bool,
+    pub split: bool,
+}
+#[derive(Default)]
+pub(super) struct Browser {
+    pub tab: Tab,
+    expanded: BTreeSet<String>,
+    tree: Vec<Node>,
+    pub(super) outline: Vec<(usize, String)>,
+    pub side: Position,
+    pub zoom: i8,
+    pub ctrl: bool,
+
+    back: Vec<Place>,
+    forward: Vec<Place>,
+    pub pending: Option<Place>,
+    pub split: bool,
+    pub other: Option<Parallel>,
+    pub second: Position,
+}
+enum Node {
+    Folder(String),
+    Class(usize),
+}
+pub(super) struct Parallel {
+    pub src: Source,
+    pub map: pulse_dex::JavaView,
+    pub layout: layout::Layout,
+    pub highlight: Option<usize>,
+}
+impl Parallel {
+    fn new(s: &Source, formatted: bool) -> Result<Self, String> {
+        let mut map = pulse_dex::java_view(&s.text).map_err(|err| err.to_string())?;
+        let src = Source::new(std::mem::take(&mut map.text))?;
+        let mut layout = layout::Layout {
+            formatted,
+            ..Default::default()
+        };
+        layout.index(&src, true);
+        layout.build(&src, true);
+        Ok(Self {
+            src,
+            map,
+            layout,
+            highlight: None,
+        })
+    }
+    fn nearest(&self, line: usize) -> usize {
+        let mut lo = 0;
+        let mut hi = self.src.rows.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.map.smali_line(mid + 1).unwrap_or(1) < line + 1 {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        [lo.saturating_sub(1), lo]
+            .into_iter()
+            .filter(|&n| n < self.src.rows.len())
+            .min_by_key(|n| self.map.smali_line(n + 1).unwrap_or(1).abs_diff(line + 1))
+            .unwrap_or(0)
+    }
+}
+fn members(src: &Source) -> Vec<(usize, String)> {
+    src.text
+        .lines()
+        .enumerate()
+        .filter_map(|(n, line)| {
+            let line = line.trim_start();
+            let name = if let Some(method) = line.strip_prefix(".method ") {
+                method.split_whitespace().next_back()?
+            } else {
+                line.strip_prefix(".field ")?
+                    .split('=')
+                    .next()?
+                    .split_whitespace()
+                    .next_back()?
+            };
+            Some((n, name.to_string()))
+        })
+        .collect()
+}
+impl Explorer {
+    pub(crate) fn reset_modifier(&mut self) {
+        self.browser.ctrl = false;
+    }
+    pub(super) fn height(&self) -> f32 {
+        LINE + self.browser.zoom as f32 * 1.5
+    }
+    pub(super) fn filtered_tree(&mut self) {
+        // Expand only small result sets, so a broad query cannot open thousands of packages.
+        if self.browser.tab == Tab::Packages
+            && !self.filter.trim().is_empty()
+            && self.filtered.len() <= 100
+            && let Some(idx) = &self.index
+        {
+            for &id in &self.filtered {
+                let name = &idx.classes[id].name;
+                for (i, _) in name.match_indices('.').take(128) {
+                    self.browser.expanded.insert(name[..i].to_owned());
+                }
+            }
+        }
+        self.tree();
+    }
+    pub(super) fn tree(&mut self) {
+        let b = &mut self.browser;
+        b.tree.clear();
+        if b.tab != Tab::Packages {
+            return;
+        }
+        let Some(idx) = &self.index else { return };
+        let mut seen = BTreeSet::new();
+        'class: for &id in &self.filtered {
+            let name = &idx.classes[id].name;
+            for (i, _) in name.match_indices('.') {
+                let prefix = &name[..i];
+                if seen.insert(prefix) {
+                    b.tree.push(Node::Folder(prefix.into()))
+                }
+                if !b.expanded.contains(prefix) {
+                    continue 'class;
+                }
+            }
+            b.tree.push(Node::Class(id));
+        }
+    }
+    pub(super) fn rebuild_members(&mut self) {
+        self.browser.outline = self.source.as_deref().map(members).unwrap_or_default();
+        if self.browser.tab == Tab::Outline {
+            self.browser.side.offset = AbsoluteOffset::default();
+        }
+    }
+    pub(super) fn rebuild_split(&mut self) {
+        self.browser.other = None;
+        if self.browser.split
+            && self.java.is_none()
+            && let Some(src) = &self.source
+        {
+            match Parallel::new(src, self.layout.formatted) {
+                Ok(other) => self.browser.other = Some(other),
+                Err(err) => {
+                    self.browser.split = false;
+                    self.tools.message = Some(err)
+                }
+            }
+        }
+    }
+    pub(super) fn sync_java(&mut self, line: usize) -> Task<Msg> {
+        let height = self.height();
+        let Some(p) = &mut self.browser.other else {
+            return Task::none();
+        };
+        let n = p.nearest(line);
+        p.highlight = Some(n);
+        self.browser.second.offset.y = p.layout.position(n).saturating_sub(4) as f32 * height;
+        operation::scroll_to(SECOND, self.browser.second.offset)
+    }
+    fn place(&self) -> Option<Place> {
+        self.source.as_ref()?;
+        let top = (self.code.offset.y / self.height()) as usize;
+        let row = self
+            .editor
+            .as_ref()
+            .map(|c| c.cursor().position.line)
+            .or_else(|| {
+                self.matches.get(self.hit).copied().filter(|&n| {
+                    let pos = self.layout.position(n);
+                    pos >= top && pos <= top + (self.code.height.max(210.) / self.height()) as usize
+                })
+            })
+            .unwrap_or_else(|| self.layout.original(top));
+        Some(Place {
+            id: self.selected?,
+            line: self.smali_row(row),
+            java: self.java.is_some(),
+            split: self.browser.split,
+        })
+    }
+    pub(super) fn remember(&mut self) {
+        if self.browser.pending.is_none()
+            && let Some(p) = self.place()
+            && self.browser.back.last() != Some(&p)
+        {
+            if self.browser.back.len() >= 128 {
+                self.browser.back.remove(0);
+            }
+            self.browser.back.push(p);
+            self.browser.forward.clear();
+        }
+    }
+    pub(super) fn visit(&mut self, p: Place) -> Task<Msg> {
+        self.browser.pending = None;
+        self.editor = None;
+        self.browser.split = p.split;
+        if self.java.is_some() != p.java {
+            let _ = self.switch_view();
+        }
+        self.prefer_java = self.java.is_some();
+        if self.browser.split != self.browser.other.is_some() {
+            self.rebuild_split()
+        }
+        self.find.clear();
+        let line = self
+            .java
+            .as_ref()
+            .map(|j| {
+                j.map
+                    .java_line(p.line + 1)
+                    .map(|i| i - 1)
+                    .unwrap_or_else(|| {
+                        (0..j.source.rows.len())
+                            .min_by_key(|i| {
+                                j.map.smali_line(i + 1).unwrap_or(1).abs_diff(p.line + 1)
+                            })
+                            .unwrap_or(0)
+                    })
+            })
+            .unwrap_or(p.line);
+        self.focus_line(line)
+    }
+}
+impl App {
+    pub(super) fn browse(&mut self, a: Action) -> Task<Msg> {
+        use Action::*;
+        if matches!(a, History(_) | Member(_) | Split) && !self.save_editor() {
+            return Task::none();
+        }
+        let e = &mut self.explorer;
+        match a {
+            Control(v) => e.browser.ctrl = v,
+
+            Tab(t) => {
+                e.browser.tab = t;
+                e.tools.report = None;
+                e.filtered_tree();
+                e.browser.side.offset = AbsoluteOffset::default();
+                return operation::scroll_to(SIDE, e.browser.side.offset);
+            }
+            Folder(name) => {
+                if !e.browser.expanded.remove(&name) {
+                    e.browser.expanded.insert(name);
+                }
+                e.tree();
+            }
+            Member(line) => {
+                if let Some(mut p) = e.place() {
+                    e.remember();
+                    p.line = line;
+                    return e.visit(p);
+                }
+            }
+            History(back) => {
+                let Some(current) = e.place() else {
+                    return Task::none();
+                };
+                let b = &mut e.browser;
+                let (from, to) = if back {
+                    (&mut b.back, &mut b.forward)
+                } else {
+                    (&mut b.forward, &mut b.back)
+                };
+                while from.last() == Some(&current) {
+                    from.pop();
+                }
+                if let Some(p) = from.pop() {
+                    to.push(current);
+                    e.tools.report = None;
+                    if Some(p.id) == e.selected {
+                        return e.visit(p);
+                    }
+                    e.browser.pending = Some(p);
+                    return self.explorer_event(Event::Select(p.id));
+                }
+            }
+            Split => {
+                if let Some(mut p) = e.place() {
+                    p.java = false;
+                    p.split = !p.split;
+                    return e.visit(p);
+                }
+            }
+            JavaLine(i) => {
+                let Some(line) = e
+                    .browser
+                    .other
+                    .as_ref()
+                    .and_then(|p| p.map.smali_line(i + 1))
+                else {
+                    return Task::none();
+                };
+                e.remember();
+                let n = line.saturating_sub(1);
+                let _ = self.tools_event(tools::Action::Pick(n));
+                let e = &mut self.explorer;
+                let task = e.focus_line(n);
+                if let Some(other) = &mut e.browser.other {
+                    other.highlight = Some(i);
+                }
+                return task;
+            }
+            Zoom(delta) => {
+                let old = e.height();
+                e.browser.zoom = if delta == 0 {
+                    0
+                } else {
+                    (e.browser.zoom + delta).clamp(-3, 12)
+                };
+                let ratio = e.height() / old;
+                e.code.offset.y *= ratio;
+                e.browser.second.offset.y *= ratio;
+                return Task::batch([
+                    operation::scroll_to(SOURCE, e.code.offset),
+                    operation::scroll_to(SECOND, e.browser.second.offset),
+                ]);
+            }
+        }
+        Task::none()
+    }
+    pub(super) fn browse_bar(&self) -> Element<'_, Msg> {
+        let e = &self.explorer;
+        let b = &e.browser;
+        let mut bar = iced::widget::row![
+            button("←").on_press_maybe((!b.back.is_empty()).then_some(msg(Action::History(true)))),
+            button("→")
+                .on_press_maybe((!b.forward.is_empty()).then_some(msg(Action::History(false))))
+        ]
+        .spacing(5)
+        .align_y(iced::Center);
+        for (tab, key) in [
+            (Tab::Classes, "CodeClass"),
+            (Tab::Packages, "CodePackages"),
+            (Tab::Outline, "CodeOutline"),
+        ] {
+            let btn = button(text(self.tr(key)).size(13)).on_press(msg(Action::Tab(tab)));
+            bar = bar.push(if tab == b.tab && e.tools.report.is_none() {
+                btn
+            } else {
+                btn.style(design::secondary)
+            });
+        }
+        let split = button(text(self.tr("CodeSplit")).size(13))
+            .on_press_maybe(e.source.is_some().then_some(msg(Action::Split)));
+        bar.push(space().width(Fill))
+            .push(if b.split {
+                split
+            } else {
+                split.style(design::secondary)
+            })
+            .push(
+                button("−")
+                    .style(design::secondary)
+                    .on_press(msg(Action::Zoom(-1))),
+            )
+            .push(
+                button(
+                    text(format!(
+                        "{} px",
+                        if e.editor.is_some() {
+                            EDIT_SIZE
+                        } else {
+                            CODE_SIZE
+                        } + b.zoom as f32
+                    ))
+                    .size(13),
+                )
+                .style(design::secondary)
+                .on_press(msg(Action::Zoom(0))),
+            )
+            .push(
+                button("+")
+                    .style(design::secondary)
+                    .on_press(msg(Action::Zoom(1))),
+            )
+            .into()
+    }
+    pub(super) fn side_view(&self) -> Element<'_, Msg> {
+        let e = &self.explorer;
+        let b = &e.browser;
+        let index = e.index.as_ref().unwrap();
+        let outline = b.tab == Tab::Outline;
+        let total = if outline {
+            b.outline.len()
+        } else {
+            b.tree.len()
+        };
+        let range = b.side.visible(total, HEIGHT);
+        let mut list = column![space().height(range.start as f32 * HEIGHT)].width(Fill);
+        for i in range.clone() {
+            let (label, event, depth) = if outline {
+                let (line, name) = &b.outline[i];
+                (
+                    format!("{}  {}", line + 1, name),
+                    msg(Action::Member(*line)),
+                    0,
+                )
+            } else {
+                match &b.tree[i] {
+                    Node::Folder(path) => (
+                        format!(
+                            "{} {}",
+                            if b.expanded.contains(path) {
+                                "▾"
+                            } else {
+                                "▸"
+                            },
+                            path.rsplit('.').next().unwrap()
+                        ),
+                        msg(Action::Folder(path.clone())),
+                        path.matches('.').count(),
+                    ),
+                    Node::Class(id) => {
+                        let name = &index.classes[*id].name;
+                        (
+                            format!(
+                                "{} {}",
+                                if e.selected == Some(*id) { "●" } else { " " },
+                                name.rsplit('.').next().unwrap()
+                            ),
+                            Msg::Explorer(Event::Select(*id)),
+                            name.matches('.').count(),
+                        )
+                    }
+                }
+            };
+            let button = button(
+                text(short(&label, 32))
+                    .size(13)
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .height(HEIGHT)
+            .width(Fill)
+            .style(button::text)
+            .on_press(event);
+            list = list.push(iced::widget::row![
+                space().width((depth.min(8) * 10) as f32),
+                iced::widget::tooltip(
+                    button,
+                    container(text(label).size(13))
+                        .style(design::panel)
+                        .padding(6),
+                    iced::widget::tooltip::Position::Right
+                )
+            ]);
+        }
+        list = list.push(space().height((total - range.end) as f32 * HEIGHT));
+        let mut side = column![].spacing(6).width(iced::Length::FillPortion(3));
+        if outline && e.dirty {
+            return side
+                .push(text(self.tr("UnsavedSmali")).size(13))
+                .push(button(self.tr("Save")).on_press(Msg::Explorer(Event::Save)))
+                .into();
+        }
+        if !outline {
+            side = side.push(
+                text_input(self.tr("ClassFilter"), &e.filter)
+                    .id("classes-filter")
+                    .style(design::input)
+                    .padding(8)
+                    .on_input(|q| Msg::Explorer(Event::Filter(q))),
+            )
+        }
+        if total == 0 {
+            side = side.push(text(self.tr("CodeEmpty")).size(13))
+        }
+        side.push(scrollable(list).height(Fill).id(SIDE).on_scroll(|v| {
+            Msg::Explorer(Event::Scroll(SIDE, v.absolute_offset(), v.bounds().height))
+        }))
+        .into()
+    }
+}
+
+pub(crate) fn keys(event: iced::Event, _: iced::event::Status, _: iced::window::Id) -> Option<Msg> {
+    use iced::keyboard::{Event, Key, key::Named};
+    match event {
+        iced::Event::Window(iced::window::Event::Unfocused) => Some(msg(Action::Control(false))),
+        iced::Event::Keyboard(Event::ModifiersChanged(m)) => {
+            Some(msg(Action::Control(m.command() || m.control())))
+        }
+        iced::Event::Keyboard(Event::KeyPressed { key, modifiers, .. }) => {
+            let a = match key.as_ref() {
+                Key::Named(Named::ArrowLeft) if modifiers.alt() => Action::History(true),
+                Key::Named(Named::ArrowRight) if modifiers.alt() => Action::History(false),
+                _ if !modifiers.command() && !modifiers.control() => return None,
+                Key::Character("+" | "=") => Action::Zoom(1),
+                Key::Character("-" | "_") => Action::Zoom(-1),
+                Key::Character("0") => Action::Zoom(0),
+                _ => return None,
+            };
+            Some(msg(a))
+        }
+        _ => None,
+    }
+}
+impl Explorer {
+    pub(super) fn zoom_area<'a>(&self, pane: Element<'a, Msg>) -> Element<'a, Msg> {
+        let base = iced::widget::stack![pane].width(Fill).height(Fill);
+        if !self.browser.ctrl {
+            return base.into();
+        }
+        // Intercept the wheel before the editor or scrollable advances its viewport.
+        let wheel = iced::widget::mouse_area(space().width(Fill).height(Fill)).on_scroll(|d| {
+            use iced::mouse::ScrollDelta::*;
+            let y = match d {
+                Lines { y, .. } | Pixels { y, .. } => y,
+            };
+            if y == 0. {
+                Msg::Blocked
+            } else {
+                msg(Action::Zoom(if y > 0. { 1 } else { -1 }))
+            }
+        });
+        base.push(wheel).into()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn outline_keeps_overloads_fields_and_constructors() {
+        let s=Source::new(".field private count:I = 3\n.method constructor <init>()V\n.method public f(I)V\n.method public f()Z\n".into()).unwrap();
+        assert_eq!(
+            members(&s),
+            vec![
+                (0, "count:I".into()),
+                (1, "<init>()V".into()),
+                (2, "f(I)V".into()),
+                (3, "f()Z".into())
+            ]
+        );
+    }
+    #[test]
+    fn bounded_zoom_preserves_top_row() {
+        let mut app = App::new();
+        app.explorer.code.offset.y = LINE * 137.;
+        for _ in 0..25 {
+            let _ = app.browse(Action::Zoom(1));
+        }
+        assert_eq!(app.explorer.browser.zoom, 12);
+        let _ = app.browse(Action::Zoom(0));
+        assert!((app.explorer.code.offset.y - LINE * 137.).abs() < 0.01);
+    }
+}

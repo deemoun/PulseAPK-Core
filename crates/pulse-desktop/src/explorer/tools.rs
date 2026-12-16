@@ -165,9 +165,9 @@ pub(super) struct Tools {
     pub(super) symbol: String,
     active: Option<Active>,
     navigation: Option<Arc<Navigation>>,
-    report: Option<Arc<Report>>,
+    pub(super) report: Option<Arc<Report>>,
     page: usize,
-    message: Option<String>,
+    pub(super) message: Option<String>,
     pub(super) target: Option<(usize, usize, String)>,
 }
 
@@ -332,10 +332,13 @@ impl App {
                     let owner = format!("L{};", idx.classes[id].name.replace('.', "/"));
                     let n = e.smali_row(i);
                     if n < src.rows.len() {
+                        e.remember();
+                        let src = e.source.as_ref().unwrap();
                         e.tools.symbol = line_symbol(&owner, src.line(n)).unwrap_or_default();
                         e.matches = vec![i];
                         e.hit = 0;
                         e.find.clear();
+                        return e.sync_java(n);
                     }
                 }
             }
@@ -397,6 +400,7 @@ impl App {
                     return Task::none();
                 }
                 let e = &mut self.explorer;
+                e.remember();
                 e.tools.message = None;
                 if e.java.take().is_some() {
                     e.relayout(true)
@@ -575,7 +579,7 @@ impl App {
 }
 
 pub(super) struct Java {
-    map: pulse_dex::JavaView,
+    pub(super) map: pulse_dex::JavaView,
     pub(super) source: Source,
     anchor: (usize, usize),
 }
@@ -586,14 +590,14 @@ impl Explorer {
             .map(|j| &j.source)
             .or(self.source.as_deref())
     }
-    fn smali_row(&self, i: usize) -> usize {
+    pub(super) fn smali_row(&self, i: usize) -> usize {
         match &self.java {
             Some(j) if j.anchor.0 == i => j.anchor.1,
             Some(j) => j.map.smali_line(i + 1).unwrap_or(1).saturating_sub(1),
             None => i,
         }
     }
-    fn focus_line(&mut self, i: usize) -> Task<Msg> {
+    pub(super) fn focus_line(&mut self, i: usize) -> Task<Msg> {
         self.matches = vec![
             i.min(
                 self.visible_source()
@@ -607,14 +611,16 @@ impl Explorer {
         let Some(src) = self.source.as_ref() else {
             return Task::none();
         };
-        let first = self.layout.original((self.code.offset.y / LINE) as usize);
+        let first = self
+            .layout
+            .original((self.code.offset.y / self.height()) as usize);
         let at = self
             .editor
             .as_ref()
             .map(|c| c.cursor().position.line)
             .or_else(|| {
                 self.matches.get(self.hit).copied().filter(|&n| {
-                    n >= first && n <= first + (self.code.height.max(210.) / LINE) as usize
+                    n >= first && n <= first + (self.code.height.max(210.) / self.height()) as usize
                 })
             })
             .unwrap_or(first);
@@ -700,6 +706,55 @@ mod tests {
     }
     fn selected(e: &Explorer) -> &str {
         e.source.as_ref().unwrap().line(e.matches[e.hit])
+    }
+    #[tokio::test]
+    async fn class_history_split_zoom_and_outline() {
+        use browser::{Action as B, Tab};
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("input.apk");
+        fixture(&apk, "demo");
+        let mut app = open(&apk).await;
+        app.session = Some(dir.path().join("session"));
+        let start = app.explorer.selected.unwrap();
+        let _ = app.browse(B::Tab(Tab::Packages));
+        let _ = app.browse(B::Folder("demo".into()));
+        let _ = app.view();
+        let _ = app.browse(B::Tab(Tab::Outline));
+        let member = app.explorer.browser.outline[0].0;
+        let _ = app.browse(B::Member(member));
+        assert!(selected(&app.explorer).starts_with(".method"));
+        let _ = app.browse(B::Split);
+        let _ = app.view();
+        assert!(app.explorer.browser.split);
+        let java = app.explorer.browser.other.as_ref().unwrap();
+        let row = java.highlight.unwrap();
+        assert_eq!(java.map.smali_line(row + 1), Some(member + 1));
+        let _ = app.browse(B::JavaLine(row));
+        assert_eq!(app.explorer.matches, [member]);
+        let _ = app.browse(B::Zoom(1));
+        let _ = app.browse(B::Control(true));
+        let _ = app.view();
+        let _ = app.browse(B::Control(false));
+        assert!(app.explorer.height() > LINE);
+        let task = app.explorer_event(Event::Select(1 - start));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.selected, Some(1 - start));
+        let task = app.browse(B::History(true));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.selected, Some(start));
+        assert_eq!(app.explorer.matches, [member]);
+        assert!(app.explorer.browser.other.is_some());
+        let task = app.browse(B::History(false));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.selected, Some(1 - start));
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let task = restored.restore(app.session.clone().unwrap());
+        finish(&mut restored, task).await;
+        assert_eq!(restored.explorer.browser.zoom, 1);
+        assert!(restored.explorer.browser.other.is_some());
+        let _ = restored.browse(B::Zoom(0));
+        assert_eq!(restored.explorer.height(), LINE);
     }
     #[tokio::test]
     async fn display_preferences_roundtrip_without_source_changes() {
@@ -847,6 +902,25 @@ mod tests {
         send(&mut app, Action::Open(pos)).await;
         assert_eq!(app.explorer.selected, Some(id));
         let original = app.explorer.source.clone().unwrap();
+        let _ = app.browse(browser::Action::Tab(browser::Tab::Packages));
+        let _ = app.view();
+        let _ = app.browse(browser::Action::Tab(browser::Tab::Outline));
+        let _ = app.browse(browser::Action::Split);
+        assert!(app.explorer.browser.other.is_some());
+        let _ = app.view();
+        if let Some(&(n, _)) = app.explorer.browser.outline.first() {
+            let _ = app.browse(browser::Action::Member(n));
+            assert!(
+                app.explorer
+                    .browser
+                    .other
+                    .as_ref()
+                    .unwrap()
+                    .highlight
+                    .is_some()
+            );
+        }
+        let _ = app.browse(browser::Action::Split);
         for change in [
             layout::Change::Format(true),
             layout::Change::Hide(true),

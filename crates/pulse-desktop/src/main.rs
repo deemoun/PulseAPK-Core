@@ -364,6 +364,15 @@ impl App {
         Subscription::batch([
             events,
             menu_keys,
+            if self.page == Explore
+                && self.menu.is_none()
+                && !self.show_prompt()
+                && self.running.is_none()
+            {
+                iced::event::listen_with(explorer::browser::keys)
+            } else {
+                Subscription::none()
+            },
             if self.explorer.working() {
                 iced::time::every(Duration::from_millis(120)).map(|_| Msg::Tick)
             } else {

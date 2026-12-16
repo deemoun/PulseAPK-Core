@@ -230,6 +230,7 @@ pub(super) fn line<'a>(
     selected: bool,
     folded: bool,
     t: &Theme,
+    size: f32,
 ) -> Element<'a, Msg> {
     let mut spans = lex(raw, java)
         .into_iter()
@@ -242,7 +243,7 @@ pub(super) fn line<'a>(
     }
     rich_text(spans)
         .font(design::CODE)
-        .size(CODE_SIZE)
+        .size(size)
         .wrapping(iced::widget::text::Wrapping::None)
         .into()
 }

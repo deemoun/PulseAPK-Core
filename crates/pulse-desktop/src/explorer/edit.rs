@@ -41,6 +41,8 @@ impl Explorer {
         session::save(&changes(dir, index), &edits).map_err(|e| e.to_string())?;
         self.source = Some(code);
         self.relayout(true);
+        self.rebuild_members();
+        self.rebuild_split();
         self.edits = Arc::new(edits);
         self.dirty = false;
         self.search();

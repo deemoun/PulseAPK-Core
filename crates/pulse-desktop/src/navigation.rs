@@ -156,6 +156,7 @@ impl App {
                 folder: std::mem::replace(&mut self.folder, next.folder),
             },
         ));
+        self.explorer.reset_modifier();
         self.page = page;
         if page == Tool(Job::Patch) && self.script_support.is_none() {
             return self.check_script_support();

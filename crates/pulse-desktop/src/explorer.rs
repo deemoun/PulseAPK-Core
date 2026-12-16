@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod browser;
 mod edit;
 mod layout;
 mod session;
@@ -59,6 +60,7 @@ pub(super) enum Event {
     SwitchView,
     Tools(tools::Action),
     Layout(layout::Change),
+    Browse(browser::Action),
     Reload,
     Indexed(u64, Result<(Arc<Index>, Arc<Edits>), String>),
     Toggle,
@@ -89,6 +91,7 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    browser: browser::Browser,
     layout: layout::Layout,
     tools: tools::Tools,
     java: Option<tools::Java>,
@@ -165,6 +168,8 @@ impl Explorer {
                 })
                 .collect();
             self.files.offset = AbsoluteOffset::default();
+            self.filtered_tree();
+            self.browser.side.offset = AbsoluteOffset::default();
         }
     }
     fn search(&mut self) {
@@ -184,9 +189,12 @@ impl Explorer {
             self.reveal(n);
             self.code.offset = AbsoluteOffset {
                 x: 0.,
-                y: self.layout.position(n).saturating_sub(4) as f32 * LINE,
+                y: self.layout.position(n).saturating_sub(4) as f32 * self.height(),
             };
-            return operation::scroll_to(SOURCE, self.code.offset);
+            return Task::batch([
+                operation::scroll_to(SOURCE, self.code.offset),
+                self.sync_java(n),
+            ]);
         }
         Task::none()
     }
@@ -226,6 +234,8 @@ impl App {
             return Task::batch([
                 operation::scroll_to(FILES, e.files.offset),
                 operation::scroll_to(SOURCE, e.code.offset),
+                operation::scroll_to(browser::SECOND, e.browser.second.offset),
+                operation::scroll_to(browser::SIDE, e.browser.side.offset),
             ]);
         }
         let path = PathBuf::from(&self.apk);
@@ -283,24 +293,30 @@ impl App {
             e.confirm = false
         }
         match event {
+            Event::Browse(a) => return self.browse(a),
             Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
             Event::Edit(action) if let Some(content) = &mut e.editor => {
                 e.dirty |= action.is_edit();
                 content.perform(action);
             }
-            Event::SwitchView if e.source.is_some() => return e.switch_view(),
+            Event::SwitchView if e.source.is_some() => {
+                e.browser.split = false;
+                e.browser.other = None;
+                return e.switch_view();
+            }
             Event::Toggle if e.java.is_none() => {
                 if let Some(content) = e.editor.take() {
                     let n = content.cursor().position.line;
                     e.reveal(n);
-                    e.code.offset.y = e.layout.position(n).saturating_sub(4) as f32 * LINE;
+                    e.code.offset.y = e.layout.position(n).saturating_sub(4) as f32 * e.height();
                     return operation::scroll_to(SOURCE, e.code.offset);
                 }
+                e.browser.split = false;
+                e.browser.other = None;
                 e.edit(
-                    e.matches
-                        .get(e.hit)
-                        .copied()
-                        .unwrap_or_else(|| e.layout.original((e.code.offset.y / LINE) as usize)),
+                    e.matches.get(e.hit).copied().unwrap_or_else(|| {
+                        e.layout.original((e.code.offset.y / e.height()) as usize)
+                    }),
                 );
             }
             Event::Restore => {
@@ -352,7 +368,10 @@ impl App {
                             e.edits = edits;
                             e.index = Some(index);
                             e.filter();
-                            return operation::scroll_to(FILES, e.files.offset);
+                            return Task::batch([
+                                operation::scroll_to(FILES, e.files.offset),
+                                operation::scroll_to(browser::SIDE, e.browser.side.offset),
+                            ]);
                         }
                         e.edits = edits;
                         e.resume = e.resume.take().filter(|r| {
@@ -394,6 +413,15 @@ impl App {
                 if id >= index.classes.len() || (e.selected == Some(id) && e.error.is_none()) {
                     return Task::none();
                 }
+                if e.browser.pending.is_some_and(|p| p.id != id) {
+                    e.browser.pending = None;
+                }
+                if e.tools.target.is_none() {
+                    e.remember()
+                }
+                e.browser.other = None;
+                e.browser.outline.clear();
+                e.browser.second.offset = AbsoluteOffset::default();
                 if e.selected.is_some() {
                     e.scan_line = None;
                 }
@@ -444,8 +472,15 @@ impl App {
                         if let Some(r) = &e.resume {
                             e.layout.formatted = r.formatted;
                             e.layout.hide = r.hide;
+                            e.browser.zoom = r.zoom.clamp(-3, 12);
+                            e.browser.split = r.split && !r.java && r.editing.is_none();
                         }
                         e.relayout(true);
+                        e.rebuild_members();
+                        e.rebuild_split();
+                        if let Some(p) = e.browser.pending.take().filter(|p| p.id == id) {
+                            return e.visit(p);
+                        }
                         if e.tools.target.is_some() {
                             return e.land(id, i18n::label(language, "LineChanged"));
                         }
@@ -484,7 +519,12 @@ impl App {
                                 e.edit(line)
                             }
                             if self.page == Explore {
-                                return operation::scroll_to(SOURCE, e.code.offset);
+                                let first =
+                                    e.layout.original((e.code.offset.y / e.height()) as usize);
+                                return Task::batch([
+                                    operation::scroll_to(SOURCE, e.code.offset),
+                                    e.sync_java(first),
+                                ]);
                             }
                         }
                         if self.page == Explore {
@@ -495,11 +535,18 @@ impl App {
                             };
                         }
                     }
-                    Err(err) => e.error = Some(err),
+                    Err(err) => {
+                        e.browser.pending = None;
+                        e.error = Some(err)
+                    }
                 }
             }
             Event::Scroll(id, offset, height) => {
-                let pos = if id == FILES {
+                let pos = if id == browser::SIDE {
+                    &mut e.browser.side
+                } else if id == browser::SECOND {
+                    &mut e.browser.second
+                } else if id == FILES {
                     &mut e.files
                 } else {
                     &mut e.code
@@ -510,15 +557,22 @@ impl App {
             Event::Filter(s) => {
                 e.filter = s;
                 e.filter();
-                return operation::scroll_to(FILES, e.files.offset);
+                return Task::batch([
+                    operation::scroll_to(FILES, e.files.offset),
+                    operation::scroll_to(browser::SIDE, e.browser.side.offset),
+                ]);
             }
             Event::Find(s) => {
+                if e.find.is_empty() && !s.is_empty() {
+                    e.remember()
+                }
                 e.find = s;
                 e.search();
                 return e.jump();
             }
             Event::Next(back) if !e.matches.is_empty() && e.editor.is_none() => {
                 let size = e.matches.len();
+                e.remember();
                 e.hit = (e.hit + if back { size - 1 } else { 1 }) % size;
                 return e.jump();
             }
@@ -564,7 +618,11 @@ impl App {
         if index.classes.is_empty() {
             return text(self.tr("NoDex")).into();
         }
-        let range = e.files.visible(e.filtered.len(), CLASS_HEIGHT);
+        let range = if e.browser.tab == browser::Tab::Classes && e.tools.report.is_none() {
+            e.files.visible(e.filtered.len(), CLASS_HEIGHT)
+        } else {
+            0..0
+        };
         let mut files = column![space().height(range.start as f32 * CLASS_HEIGHT)].width(Fill);
         for i in range.clone() {
             let id = e.filtered[i];
@@ -647,7 +705,13 @@ impl App {
         ]
         .spacing(10)
         .width(iced::Length::FillPortion(3));
-        let left = self.code_results().unwrap_or_else(|| left.into());
+        let left = self.code_results().unwrap_or_else(|| {
+            if e.browser.tab == browser::Tab::Classes {
+                left.into()
+            } else {
+                self.side_view()
+            }
+        });
         let mut right = column![].spacing(10).width(iced::Length::FillPortion(7));
         if let Some(n) = e.selected {
             let c = &index.classes[n];
@@ -710,16 +774,19 @@ impl App {
         }
         if let Some(content) = &e.editor {
             right = right.push(
-                text_editor(content)
-                    .height(Fill)
-                    .font(design::CODE)
-                    .highlight_with::<syntax::Editor>(
-                        self.settings.theme_mode == "light_mode",
-                        syntax::format,
-                    )
-                    .size(EDIT_SIZE)
-                    .padding(12)
-                    .on_action(|a| Msg::Explorer(Event::Edit(a))),
+                e.zoom_area(
+                    text_editor(content)
+                        .height(Fill)
+                        .font(design::CODE)
+                        .highlight_with::<syntax::Editor>(
+                            self.settings.theme_mode == "light_mode",
+                            syntax::format,
+                        )
+                        .size(EDIT_SIZE + e.browser.zoom as f32)
+                        .padding(12)
+                        .on_action(|a| Msg::Explorer(Event::Edit(a)))
+                        .into(),
+                ),
             );
         } else if let Some(code) = e.visible_source() {
             right = right.push(self.layout_bar());
@@ -753,74 +820,26 @@ impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
-            let theme = design::theme(self.settings.theme_mode == "light_mode");
-            let range = e.code.visible(e.layout.rows.len(), LINE);
-            let mut lines = column![space().height(range.start as f32 * LINE)]
-                .width(code.width.max(600.) + 48.);
-            for row_index in range.clone() {
-                let (i, blank) = e.layout.rows[row_index];
-                if blank {
-                    lines = lines.push(space().height(LINE));
-                    continue;
-                }
-                let folded = e.layout.folded.contains(&i);
-                let selected = hit == Some(&i);
-                let arrow: Element<'_, Msg> = if e.layout.methods.contains_key(&i) {
-                    button(if folded { "▸" } else { "▾" })
-                        .padding(0)
-                        .width(22)
-                        .style(button::text)
-                        .on_press(layout::msg(layout::Change::Fold(i)))
-                        .into()
-                } else {
-                    space().width(22).into()
-                };
-                let token = syntax::line(code.line(i), e.java.is_some(), selected, folded, &theme);
-                let mut bar = container(token).width(Fill).height(LINE).center_y(LINE);
-                if selected {
-                    bar = bar.style(|_: &Theme| {
-                        container::Style::default().background(iced::color!(0xffda76))
-                    });
-                }
-                lines = lines.push(
+            let code_pane = e.pane(code, false, self.settings.theme_mode == "light_mode");
+            if let Some(other) = &e.browser.other {
+                right = right.push(
                     row![
-                        text((i + 1).to_string())
-                            .size(GUTTER_SIZE)
-                            .font(design::CODE)
-                            .style(design::muted)
-                            .width(55),
-                        arrow,
-                        iced::widget::mouse_area(bar)
-                            .on_press(action(Event::Tools(tools::Action::Pick(i))))
-                            .interaction(iced::mouse::Interaction::Pointer)
-                    ]
-                    .height(LINE)
-                    .align_y(iced::Center)
-                    .width(Fill),
-                );
-            }
-            lines = lines.push(space().height((e.layout.rows.len() - range.end) as f32 * LINE));
-            right = right.push(
-                container(
-                    scrollable(lines)
-                        .direction(Direction::Both {
-                            vertical: Default::default(),
-                            horizontal: Default::default(),
-                        })
-                        .id(SOURCE)
-                        .height(Fill)
+                        column![
+                            text("Java").size(12),
+                            e.pane(&other.src, true, self.settings.theme_mode == "light_mode")
+                        ]
                         .width(Fill)
-                        .on_scroll(|v| {
-                            Msg::Explorer(Event::Scroll(
-                                SOURCE,
-                                v.absolute_offset(),
-                                v.bounds().height,
-                            ))
-                        }),
-                )
-                .style(design::panel)
-                .padding(12),
-            );
+                        .height(Fill),
+                        column![text("Smali").size(12), code_pane]
+                            .width(Fill)
+                            .height(Fill)
+                    ]
+                    .spacing(8)
+                    .height(Fill),
+                );
+            } else {
+                right = right.push(code_pane)
+            }
         } else if e.selected.is_none() && e.filter.starts_with("dex:") {
             right = right.push(text(self.tr("DexChoose")));
         } else {
@@ -838,6 +857,7 @@ impl App {
         };
         column![
             self.code_toolbar(),
+            self.browse_bar(),
             row![left, right].spacing(16).height(Fill),
             row![
                 column![
@@ -868,6 +888,100 @@ impl App {
         .spacing(12)
         .height(Fill)
         .into()
+    }
+}
+
+impl Explorer {
+    fn pane<'a>(&'a self, code: &'a Source, second: bool, light: bool) -> Element<'a, Msg> {
+        let e = self;
+        let height = e.height();
+        let zoom = e.browser.zoom as f32;
+        let (layout, pos, hit, id) = if second {
+            let other = e.browser.other.as_ref().unwrap();
+            (
+                &other.layout,
+                &e.browser.second,
+                other.highlight.as_ref(),
+                browser::SECOND,
+            )
+        } else {
+            (&e.layout, &e.code, e.matches.get(e.hit), SOURCE)
+        };
+        let theme = design::theme(light);
+        let range = pos.visible(layout.rows.len(), height);
+        let mut lines = column![space().height(range.start as f32 * height)]
+            .width((code.width * (CODE_SIZE + zoom) / CODE_SIZE).max(350.) + 48.);
+        for row_index in range.clone() {
+            let (i, blank) = layout.rows[row_index];
+            if blank {
+                lines = lines.push(space().height(height));
+                continue;
+            }
+            let folded = layout.folded.contains(&i);
+            let selected = hit == Some(&i);
+            let arrow: Element<'_, Msg> = if !second && layout.methods.contains_key(&i) {
+                button(if folded { "▸" } else { "▾" })
+                    .padding(0)
+                    .width(22)
+                    .style(button::text)
+                    .on_press(layout::msg(layout::Change::Fold(i)))
+                    .into()
+            } else {
+                space().width(22).into()
+            };
+            let token = syntax::line(
+                code.line(i),
+                second || e.java.is_some(),
+                selected,
+                folded,
+                &theme,
+                CODE_SIZE + zoom,
+            );
+            let mut bar = container(token).width(Fill).height(height).center_y(height);
+            if selected {
+                bar = bar.style(|_: &Theme| {
+                    container::Style::default().background(iced::color!(0xffda76))
+                });
+            }
+            lines = lines.push(
+                row![
+                    text((i + 1).to_string())
+                        .size(GUTTER_SIZE + zoom)
+                        .font(design::CODE)
+                        .style(design::muted)
+                        .width(55),
+                    arrow,
+                    iced::widget::mouse_area(bar)
+                        .on_press(if second {
+                            browser::msg(browser::Action::JavaLine(i))
+                        } else {
+                            Msg::Explorer(Event::Tools(tools::Action::Pick(i)))
+                        })
+                        .interaction(iced::mouse::Interaction::Pointer)
+                ]
+                .height(height)
+                .align_y(iced::Center)
+                .width(Fill),
+            );
+        }
+        lines = lines.push(space().height((layout.rows.len() - range.end) as f32 * height));
+        let pane: Element<Msg> = (container(
+            scrollable(lines)
+                .direction(Direction::Both {
+                    vertical: Default::default(),
+                    horizontal: Default::default(),
+                })
+                .id(id)
+                .height(Fill)
+                .width(Fill)
+                .on_scroll(move |v| {
+                    Msg::Explorer(Event::Scroll(id, v.absolute_offset(), v.bounds().height))
+                }),
+        )
+        .style(design::panel)
+        .padding(12))
+        .into();
+        e.zoom_area(pane)
     }
 }
 

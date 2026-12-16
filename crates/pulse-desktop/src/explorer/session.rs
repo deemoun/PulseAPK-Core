@@ -25,6 +25,10 @@ pub(super) struct Bookmark {
     pub folded: Vec<usize>,
     #[serde(default)]
     pub hide: bool,
+    #[serde(default)]
+    pub zoom: i8,
+    #[serde(default)]
+    pub split: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -173,6 +177,8 @@ impl App {
             formatted: e.layout.formatted,
             folded: e.layout.folded.iter().copied().collect(),
             hide: e.layout.hide,
+            zoom: e.browser.zoom,
+            split: e.browser.split,
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
         let mut tabs = vec![(
