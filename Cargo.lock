@@ -3556,6 +3556,7 @@ dependencies = [
  "roxmltree 0.20.0",
  "rsa",
  "rust-apk",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

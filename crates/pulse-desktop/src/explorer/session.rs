@@ -76,7 +76,14 @@ impl App {
                 Task::none()
             }
         };
-        (app, task)
+        let dir = app.session.clone();
+        let check = Task::perform(
+            async move {
+                pulse_platform::updates::check(env!("CARGO_PKG_VERSION"), dir.as_deref()).await
+            },
+            Msg::ReleaseChecked,
+        );
+        (app, Task::batch([task, check]))
     }
     pub(super) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
         self.session = Some(dir.clone());

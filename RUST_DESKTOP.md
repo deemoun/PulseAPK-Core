@@ -413,6 +413,16 @@ or Ctrl on Windows and Linux with the following keys.
 | Shift+F | Find text in the open class |
 | G | Go to the next matching line |
 
+## Checking for updates
+
+PulseAPK checks [GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases)
+once at startup in the background. A newer stable release shows the installed
+and available versions when the app is idle. **Yes** opens the releases page
+in your browser. You choose the package and install it yourself. **No** saves
+the skipped version in your local profile. The prompt returns only for a newer
+version. If GitHub is unavailable, PulseAPK starts normally and checks again
+next time.
+
 ## First run
 
 1. In-app APK operations need no downloads. To use an external tool,

@@ -1,4 +1,5 @@
 pub mod profile;
+pub mod updates;
 
 use pulse_core::CommandSpec;
 use std::process::Stdio;
@@ -220,6 +221,7 @@ fn offline_license_includes_notice() {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Website {
+    Releases,
     Project,
     Developer,
     Support,
@@ -233,6 +235,7 @@ impl Website {
             Self::Java => "https://adoptium.net/temurin/releases/",
             Self::FridaReleases => "https://github.com/frida/frida/releases",
             Self::PlatformTools => "https://developer.android.com/tools/releases/platform-tools",
+            Self::Releases => "https://github.com/deemoun/PulseAPK-Core/releases",
             Self::Project => "https://github.com/deemoun/PulseAPK-Core",
             Self::Developer => "https://yarygintech.com/",
             Self::Support => "https://yarygintech.com/support-work/",

@@ -14,6 +14,7 @@ use design::{BOLD, MEDIUM, icon};
 use settings_ui::Signing;
 mod i18n;
 mod table;
+mod update_dialog;
 use iced::widget::{Column, pick_list};
 use pulse_workflows::{patch::Mode as PatchMode, reports::Report};
 use std::sync::Arc;
@@ -97,6 +98,10 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    ReleaseChecked(Option<pulse_platform::updates::Update>),
+    ReleaseAnswer(bool),
+    Blocked,
+
     Menu(Option<usize>),
     MenuKey(iced::keyboard::key::Named),
     ToggleConsole,
@@ -185,6 +190,7 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 struct App {
+    release: Option<pulse_platform::updates::Update>,
     session: Option<PathBuf>,
     last_session: Vec<u8>,
     settings: Settings,
@@ -241,6 +247,7 @@ impl App {
             settings,
             status,
             session: None,
+            release: None,
             last_session: vec![],
             page: Tool(Job::Decode),
             closing: false,
@@ -286,7 +293,9 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.running.is_some() {
+        let events = if self.show_release() {
+            Subscription::none()
+        } else if self.running.is_some() {
             iced::time::every(Duration::from_millis(80)).map(|_| Msg::Tick)
         } else {
             iced::event::listen_with(|event, _, _| match event {
@@ -363,6 +372,7 @@ impl App {
         if !matches!(
             &msg,
             Msg::Tick
+                | Msg::ReleaseChecked(_)
                 | Msg::ScriptSupport(..)
                 | Msg::Checkpoint
                 | Msg::Explorer(
@@ -376,6 +386,17 @@ impl App {
             self.menu = None;
         }
         match msg {
+            Msg::Blocked => return Task::none(),
+            Msg::ReleaseChecked(update) => {
+                self.release = update;
+                return Task::none();
+            }
+            Msg::ReleaseAnswer(yes) => {
+                if let Some(site) = self.answer_release(yes) {
+                    return self.update(Msg::Website(site));
+                }
+                return Task::none();
+            }
             Msg::Checkpoint => {
                 if let Err(e) = self.checkpoint() {
                     self.status = e.to_string()
@@ -1762,7 +1783,7 @@ impl App {
         } else {
             row![sidebar, main]
         };
-        self.with_menubar(body.height(Fill).into())
+        self.with_release_dialog(self.with_menubar(body.height(Fill).into()))
     }
 }
 
