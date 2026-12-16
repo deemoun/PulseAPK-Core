@@ -7,6 +7,7 @@ mod session;
 mod strip;
 mod syntax;
 mod tools;
+pub(crate) mod work;
 use iced::widget::text_editor;
 use iced::widget::{
     column, operation, row,
@@ -70,6 +71,7 @@ pub(super) enum Event {
     Layout(layout::Change),
     Browse(browser::Action),
     Extra(extra::Action),
+    Work(work::Action),
     Reload,
     Indexed(u64, Result<Arc<Snapshot>, String>),
     Toggle,
@@ -101,6 +103,7 @@ impl Position {
 #[derive(Default)]
 pub(super) struct Explorer {
     browser: browser::Browser,
+    work: work::Workspace,
     library: extra::Library,
     library_dirty: bool,
     panel: f32,
@@ -316,10 +319,12 @@ impl App {
             e.confirm = false
         }
         match event {
+            Event::Work(a) => return self.work_event(a),
             Event::Extra(a) => return self.extra_event(a),
             Event::Browse(a) => return self.browse(a),
             Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
             Event::Edit(action) if let Some(content) = &mut e.editor => {
+                e.work.reset_match();
                 e.dirty |= action.is_edit();
                 content.perform(action);
             }
@@ -330,6 +335,7 @@ impl App {
             }
             Event::Toggle if e.java.is_none() => {
                 if let Some(content) = e.editor.take() {
+                    e.work.reset_panel();
                     let n = content.cursor().position.line;
                     e.reveal(n);
                     e.code.offset.y = e.layout.position(n).saturating_sub(4) as f32 * e.height();
@@ -405,6 +411,14 @@ impl App {
                             r.digest == index.digest
                                 && r.selected.is_some_and(|id| id < index.classes.len())
                         });
+                        if let Some(r) = &e.resume {
+                            e.work.tabs = r
+                                .tabs
+                                .iter()
+                                .filter(|t| t.id < index.classes.len())
+                                .cloned()
+                                .collect();
+                        }
                         let first = index
                             .classes
                             .iter()
@@ -446,6 +460,8 @@ impl App {
                 if e.tools.target.is_none() {
                     e.remember()
                 }
+                e.open_tab(id);
+                let scroll = e.tab_scroll(id);
                 e.browser.other = None;
                 e.browser.outline.clear();
                 e.browser.second.offset = AbsoluteOffset::default();
@@ -466,20 +482,23 @@ impl App {
                 e.code.offset = AbsoluteOffset::default();
                 e.matches.clear();
                 let epoch = e.epoch;
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            index
-                                .source(id)
-                                .map_err(|e| e.to_string())
-                                .and_then(Source::new)
-                                .map(Arc::new)
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?
-                    },
-                    move |r| Msg::Explorer(Event::Loaded(epoch, id, r)),
-                );
+                return Task::batch([
+                    scroll,
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                index
+                                    .source(id)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(Source::new)
+                                    .map(Arc::new)
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                        },
+                        move |r| Msg::Explorer(Event::Loaded(epoch, id, r)),
+                    ),
+                ]);
             }
             Event::Loaded(epoch, id, result) if epoch == e.epoch && e.selected == Some(id) => {
                 match result {
@@ -505,6 +524,15 @@ impl App {
                             e.no_map = r.no_map;
                             e.browser.zoom = r.zoom.clamp(-3, 12);
                             e.browser.split = r.split && !r.java && r.editing.is_none();
+                        }
+                        if e.resume.is_none()
+                            && e.tools.target.is_none()
+                            && e.browser.pending.is_none()
+                            && e.scan_line.is_none()
+                            && let Some(tab) = e.work.tabs.iter().find(|t| t.id == id)
+                        {
+                            e.prefer_java = tab.java;
+                            e.browser.split = tab.split;
                         }
                         e.relayout(true);
                         e.rebuild_members();
@@ -532,6 +560,11 @@ impl App {
                             let _ = e.switch_view();
                             e.find = find;
                             e.search();
+                        }
+                        if e.resume.is_none()
+                            && let Some(task) = e.resume_tab(id)
+                        {
+                            return task;
                         }
                         if let Some(r) = e.resume.take() {
                             if !r.folded.is_empty() && r.java == e.java.is_some() {
@@ -743,7 +776,7 @@ impl App {
                 self.side_view()
             }
         });
-        let mut right = column![].spacing(10).width(iced::Length::FillPortion(7));
+        let mut right = column![].spacing(6).width(iced::Length::FillPortion(7));
         if let Some(n) = e.selected {
             right = right.push(
                 row![
@@ -764,9 +797,11 @@ impl App {
                         (e.java.is_none() && e.source.is_some() && index.editable(n))
                             .then_some(action(Event::Toggle))
                     ),
-                    button(self.tr("Copy"))
-                        .style(design::secondary)
-                        .on_press_maybe(e.source.is_some().then_some(action(Event::Copy)))
+                    design::tool(
+                        design::DUP,
+                        self.tr("Copy"),
+                        e.source.is_some().then_some(action(Event::Copy))
+                    )
                 ]
                 .align_y(iced::Center)
                 .spacing(8),
@@ -809,6 +844,7 @@ impl App {
             right = right.push(
                 e.zoom_area(
                     text_editor(content)
+                        .id("smali-editor")
                         .height(Fill)
                         .font(design::CODE)
                         .highlight_with::<syntax::Editor>(
@@ -873,7 +909,7 @@ impl App {
             } else {
                 right = right.push(code_pane)
             }
-        } else if e.selected.is_none() && e.filter.starts_with("dex:") {
+        } else if e.selected.is_none() {
             right = right.push(text(self.tr("DexChoose")));
         } else {
             right = right.push(error());
@@ -888,9 +924,16 @@ impl App {
         } else {
             self.tr("NativeSigning")
         };
+        if e.work.full {
+            return column![self.work_bar(), right]
+                .spacing(6)
+                .height(Fill)
+                .into();
+        }
         column![
             self.code_toolbar(),
             self.browse_bar(),
+            self.work_bar(),
             row![
                 left,
                 Element::new(strip::Strip::Divider(e.panel_width())),
@@ -923,7 +966,7 @@ impl App {
             .align_y(iced::Center)
             .spacing(8)
         ]
-        .spacing(12)
+        .spacing(6)
         .height(Fill)
         .into()
     }

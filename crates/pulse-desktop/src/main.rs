@@ -6,6 +6,7 @@ mod explorer;
 mod fixture;
 mod menubar;
 mod navigation;
+mod overview_ui;
 mod patch_ui;
 mod scan_details;
 mod settings_ui;
@@ -136,6 +137,10 @@ enum Msg {
     OpenLicense,
     Close,
     Checkpoint,
+    Rail,
+    Overview,
+    OverviewReady(u64, Result<Arc<overview_ui::Info>, String>),
+    CopyInfo(String),
     Page(Page),
     Explorer(explorer::Event),
     Shortcut(navigation::Action),
@@ -217,6 +222,8 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 struct App {
+    rail: bool,
+    overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
     session: Option<PathBuf>,
     last_session: Vec<u8>,
@@ -274,6 +281,8 @@ impl App {
             settings,
             status,
             session: None,
+            rail: false,
+            overview: Default::default(),
             prompt: None,
             last_session: vec![],
             page: Tool(Job::Decode),
@@ -365,6 +374,7 @@ impl App {
             events,
             menu_keys,
             if self.page == Explore
+                && !self.overview.visible
                 && self.menu.is_none()
                 && !self.show_prompt()
                 && self.running.is_none()
@@ -413,6 +423,7 @@ impl App {
         if !matches!(
             &msg,
             Msg::Tick
+                | Msg::OverviewReady(..)
                 | Msg::ReleaseChecked(_)
                 | Msg::ScriptSupport(..)
                 | Msg::Checkpoint
@@ -708,6 +719,15 @@ impl App {
                     && let Err(e) = pulse_platform::show_folder(dir)
                 {
                     self.status = self.tr_error(&e.to_string());
+                }
+            }
+            Msg::Rail => self.rail = !self.rail,
+            Msg::Overview => return self.overview_task(),
+            Msg::CopyInfo(value) => return iced::clipboard::write(value),
+            Msg::OverviewReady(id, result) => {
+                if id == self.overview.generation {
+                    self.overview.loading = false;
+                    self.overview.result = Some(result)
                 }
             }
             Msg::Page(page) => return self.navigate(page),
@@ -1415,9 +1435,31 @@ impl App {
         let idle = self.running.is_none();
         let theme = design::theme(self.settings.theme_mode == "light_mode");
         let accent = theme.palette().primary;
+        if self.page == Explore
+            && self.explorer.fullscreen()
+            && !self.overview.visible
+            && self.explorer.has_code()
+        {
+            return self.with_startup_dialog(
+                container(self.explorer_view())
+                    .padding(10)
+                    .width(Fill)
+                    .height(Fill)
+                    .into(),
+            );
+        }
         let mut nav = column![
             column![
-                text("PulseAPK").font(BOLD).size(30).color(accent),
+                row![
+                    text("PulseAPK")
+                        .font(BOLD)
+                        .size(28)
+                        .color(accent)
+                        .width(Fill)
+                        .center(),
+                    design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail))
+                ]
+                .align_y(iced::Center),
                 text(self.tr("RailSubtitle"))
                     .font(MEDIUM)
                     .size(12)
@@ -1433,6 +1475,9 @@ impl App {
         ]
         .spacing(9);
         nav = nav.push(self.apk_picker()).push(space().height(4));
+        if !self.apk.is_empty() {
+            nav = nav.push(self.overview_button())
+        }
         let pages = navigation::PAGES;
         let mut title = "";
         for (page, key, glyph) in pages {
@@ -1478,11 +1523,16 @@ impl App {
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
         }
-        let heading = row![text(title).size(27).font(BOLD).width(Fill)]
-            .spacing(10)
-            .align_y(iced::Center);
+        let heading = row![
+            text(title)
+                .size(if self.page == Explore { 21 } else { 27 })
+                .font(BOLD)
+                .width(Fill)
+        ]
+        .spacing(10)
+        .align_y(iced::Center);
         let mut body = column![heading]
-            .spacing(18)
+            .spacing(if self.page == Explore { 7 } else { 18 })
             .padding(iced::Padding::default().right(10));
         if self.page == Tool(Job::Patch) {
             body = body.push(self.patch_tabs());
@@ -1493,7 +1543,16 @@ impl App {
                 body = body.push(
                     container(
                         column![
-                            text("PulseAPK").font(BOLD).size(30).color(accent),
+                            row![
+                                text("PulseAPK")
+                                    .font(BOLD)
+                                    .size(28)
+                                    .color(accent)
+                                    .width(Fill)
+                                    .center(),
+                                design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail))
+                            ]
+                            .align_y(iced::Center),
                             text(self.tr("About_Subtitle")),
                             text(format!("PulseDEX {}  •  GPL-3.0-only", pulse_dex::VERSION)),
                             text(
@@ -1819,7 +1878,19 @@ impl App {
         .padding(16)
         .width(290)
         .height(Fill);
-        let main = content.padding(28).width(Fill);
+        let sidebar: Element<Msg> = if self.rail {
+            self.small_rail()
+        } else {
+            sidebar.into()
+        };
+        let main: Element<Msg> = if self.overview.visible {
+            self.overview_view()
+        } else {
+            content
+                .padding(if self.page == Explore { 14 } else { 28 })
+                .width(Fill)
+                .into()
+        };
         let body = if self.lang() == 8 {
             row![main, sidebar]
         } else {

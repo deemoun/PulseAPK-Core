@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 pulse-dex = { workspace = true, features = ["apk"] }
 pulse-core.workspace = true
 pulse-workflows.workspace = true
@@ -14,7 +15,7 @@ tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "advanced", "svg"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "advanced", "svg", "image-without-codecs"] }
 rfd = "0.15"
 
 [build-dependencies]

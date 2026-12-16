@@ -298,3 +298,14 @@ CopyMethod|Copy method|Копировать метод|Копіювати мет
 ExportJava|Export Java|Экспорт Java|Експорт Java|Exportar Java|导出 Java|Java exportieren|Exporter Java|Exportar Java|تصدير Java
 CodeMap|Minimap|Миникарта|Мінікарта|Minimapa|缩略图|Minikarte|Minicarte|Minimapa|خريطة مصغرة
 NoMarks|Click a line number to bookmark it.|Нажмите номер строки, чтобы добавить закладку.|Натисніть номер рядка для закладки.|Pulsa el número de línea para marcarla.|点击行号添加书签。|Zeilennummer anklicken, um sie zu markieren.|Cliquez sur un numéro de ligne pour le marquer.|Clique no número da linha para marcar.|انقر على رقم السطر لإضافة إشارة.
+OverviewApk|APK Overview|Обзор APK|Огляд APK|Resumen del APK|APK 概览|APK-Übersicht|Aperçu de l’APK|Visão geral do APK|نظرة عامة على APK
+ApkCert|Certificate|Сертификат|Сертифікат|Certificado|证书|Zertifikat|Certificat|Certificado|الشهادة
+NoApkCert|No verified certificate available|Нет подтверждённого сертификата|Немає підтвердженого сертифіката|Sin certificado verificado|无已验证证书|Kein geprüftes Zertifikat|Aucun certificat vérifié|Sem certificado verificado|لا توجد شهادة موثقة
+BackCode|Back|Назад|Назад|Atrás|返回|Zurück|Retour|Voltar|رجوع
+ToggleRail|Collapse or expand sidebar|Свернуть или развернуть панель|Згорнути або розгорнути панель|Alternar barra lateral|切换侧栏|Seitenleiste umschalten|Afficher ou masquer le volet|Alternar barra lateral|تبديل الشريط الجانبي
+CloseTab|Close tab|Закрыть вкладку|Закрити вкладку|Cerrar pestaña|关闭标签页|Tab schließen|Fermer l’onglet|Fechar aba|إغلاق التبويب
+GoLine|Go to line|К строке|До рядка|Ir a línea|转到行|Gehe zu Zeile|Aller à la ligne|Ir para linha|انتقل إلى السطر
+ReplaceText|Replace|Заменить|Замінити|Reemplazar|替换|Ersetzen|Remplacer|Substituir|استبدال
+ReplaceAll|Replace all|Заменить всё|Замінити все|Reemplazar todo|全部替换|Alle ersetzen|Tout remplacer|Substituir tudo|استبدال الكل
+FullCode|Fullscreen code · F11|Код на весь экран · F11|Код на весь екран · F11|Pantalla completa · F11|全屏代码 · F11|Vollbild · F11|Plein écran · F11|Tela cheia · F11|ملء الشاشة · F11
+ForwardCode|Forward|Вперёд|Вперед|Adelante|前进|Vorwärts|Suivant|Avançar|إلى الأمام

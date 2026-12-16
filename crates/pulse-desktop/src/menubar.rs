@@ -19,16 +19,25 @@ impl App {
         let mut add = |key: &'static str, keys: &str, msg: Option<Msg>| {
             let shortcut = if keys.is_empty() {
                 String::new()
+            } else if keys == "F3" {
+                keys.into()
             } else {
                 format!("{modifier}{keys}").replace("⌘Shift+", "⇧⌘")
             };
             commands.push((key, shortcut, msg))
         };
         let shortcut = |a| Some(Msg::Shortcut(a));
-        let explore = self.page == Explore;
+        let explore = self.page == Explore && !self.overview.visible;
+        use explorer::work::{Action as Code, msg as code};
         match menu {
             0 => {
                 add("OpenApk", "O", shortcut(Action::Open));
+                add(
+                    "OverviewApk",
+                    "",
+                    (!self.apk.is_empty()).then_some(Msg::Overview),
+                );
+                add("CloseTab", "W", explore.then_some(code(Code::CloseCurrent)));
                 add("OpenDecoded", "Shift+O", shortcut(Action::Folder));
                 add(
                     "Save",
@@ -52,9 +61,11 @@ impl App {
                 );
                 add(
                     "NextMatch",
-                    "G",
+                    "F3",
                     explore.then_some(Msg::Shortcut(Action::Next)),
                 );
+                add("GoLine", "G", explore.then_some(code(Code::Go)));
+                add("ReplaceText", "H", explore.then_some(code(Code::Replace)));
                 add(
                     "CopyLog",
                     "",
@@ -67,6 +78,8 @@ impl App {
                         add(key, &(i + 1).to_string(), Some(Msg::Page(page)))
                     }
                 }
+                add("ToggleRail", "", Some(Msg::Rail));
+                add("FullCode", "", explore.then_some(code(Code::Full)));
                 add("ConsoleLog", "`", Some(Msg::ToggleConsole));
             }
             3 => {

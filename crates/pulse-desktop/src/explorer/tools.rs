@@ -708,6 +708,53 @@ mod tests {
         e.source.as_ref().unwrap().line(e.matches[e.hit])
     }
     #[tokio::test]
+    async fn tabs_save_restore_and_close() {
+        use work::Action as W;
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("multi.apk");
+        fixture(&apk, "demo");
+        let mut app = open(&apk).await;
+        let session = dir.path().join("session");
+        app.session = Some(session.clone());
+        let first = app.explorer.selected.unwrap();
+        let _ = app.work_event(W::Replace);
+        let _ = app.work_event(W::Query("call()V".into()));
+        let _ = app.work_event(W::With("newCall()V".into()));
+        let _ = app.work_event(W::Apply(true));
+        assert!(app.explorer.dirty);
+        let task = app.explorer_event(Event::Select(1 - first));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.work.tabs.len(), 2);
+        assert!(app.explorer.edits[&first].contains("newCall()V"));
+        let _ = app.work_event(W::Full);
+        assert!(app.explorer.fullscreen());
+        let _ = app.view();
+        let _ = app.work_event(W::Escape);
+        app.rail = true;
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let task = restored.restore(session);
+        finish(&mut restored, task).await;
+        assert!(restored.rail);
+        assert_eq!(restored.explorer.work.tabs.len(), 2);
+        let task = restored.work_event(W::Next(true));
+        finish(&mut restored, task).await;
+        assert_eq!(restored.explorer.selected, Some(first));
+        assert!(
+            restored
+                .explorer
+                .editor
+                .as_ref()
+                .unwrap()
+                .text()
+                .contains("newCall()V")
+        );
+        let task = restored.work_event(W::CloseCurrent);
+        finish(&mut restored, task).await;
+        assert_eq!(restored.explorer.selected, Some(1 - first));
+        assert_eq!(restored.explorer.work.tabs.len(), 1);
+    }
+    #[tokio::test]
     async fn library_jump_method_export_and_panels() {
         use extra::Action as X;
         let dir = tempfile::tempdir().unwrap();

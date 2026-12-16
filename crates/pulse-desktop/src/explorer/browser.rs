@@ -345,9 +345,16 @@ impl App {
         let e = &self.explorer;
         let b = &e.browser;
         let mut bar = iced::widget::row![
-            button("←").on_press_maybe((!b.back.is_empty()).then_some(msg(Action::History(true)))),
-            button("→")
-                .on_press_maybe((!b.forward.is_empty()).then_some(msg(Action::History(false))))
+            design::tool(
+                "M20 12H4M11 5l-7 7 7 7",
+                self.tr("BackCode"),
+                (!b.back.is_empty()).then_some(msg(Action::History(true)))
+            ),
+            design::tool(
+                "M4 12h16M13 5l7 7-7 7",
+                self.tr("ForwardCode"),
+                (!b.forward.is_empty()).then_some(msg(Action::History(false)))
+            )
         ]
         .spacing(5)
         .align_y(iced::Center);
@@ -508,6 +515,21 @@ pub(crate) fn keys(event: iced::Event, _: iced::event::Status, _: iced::window::
             Some(msg(Action::Control(m.command() || m.control())))
         }
         iced::Event::Keyboard(Event::KeyPressed { key, modifiers, .. }) => {
+            let ctrl = modifiers.command() || modifiers.control();
+            let shortcut = match key.as_ref() {
+                Key::Named(Named::F11) => Some(work::Action::Full),
+                Key::Named(Named::Escape) => Some(work::Action::Escape),
+                Key::Named(Named::Tab) if modifiers.control() => {
+                    Some(work::Action::Next(modifiers.shift()))
+                }
+                Key::Character("g") if ctrl => Some(work::Action::Go),
+                Key::Character("h") if ctrl => Some(work::Action::Replace),
+                Key::Character("w") if ctrl => Some(work::Action::CloseCurrent),
+                _ => None,
+            };
+            if let Some(a) = shortcut {
+                return Some(work::msg(a));
+            }
             let a = match key.as_ref() {
                 Key::Named(Named::ArrowLeft) if modifiers.alt() => Action::History(true),
                 Key::Named(Named::ArrowRight) if modifiers.alt() => Action::History(false),

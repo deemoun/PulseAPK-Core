@@ -96,7 +96,12 @@ Vstavané podpisovanie používa miestny ladiaci kľúč. Pri aktualizácii vybe
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |
-| Ctrl+G | ⌘G | Next match |
+| Ctrl+G | ⌘G | Go to line |
+| F3 | F3 | Next match |
+| Ctrl+H | ⌘H | Search and replace in Smali |
+| Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous class |
+| Ctrl+W | ⌘W | Close tab |
+| F11 / Esc | F11 / Esc | Fullscreen code / exit |
 | Ctrl+S | ⌘S | Save |
 | Ctrl+Enter | ⌘Enter | Run |
 | Ctrl+, | ⌘, | Settings |

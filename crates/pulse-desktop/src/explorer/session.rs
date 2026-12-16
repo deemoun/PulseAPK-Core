@@ -30,6 +30,8 @@ pub(super) struct Bookmark {
     #[serde(default)]
     pub split: bool,
     #[serde(default)]
+    pub tabs: Vec<work::Tab>,
+    #[serde(default)]
     pub panel: f32,
     #[serde(default)]
     pub no_map: bool,
@@ -47,6 +49,8 @@ struct Session {
     patch: pulse_workflows::patch::Options,
     tabs: Vec<(usize, String, String)>,
     bookmark: Bookmark,
+    #[serde(default)]
+    rail: bool,
 }
 
 pub(super) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
@@ -99,7 +103,8 @@ impl App {
             },
             Msg::ReleaseChecked,
         );
-        (app, Task::batch([task, check]))
+        let overview = app.load_overview();
+        (app, Task::batch([task, check, overview]))
     }
     pub(super) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
         self.session = Some(dir.clone());
@@ -110,6 +115,7 @@ impl App {
                 return Task::none();
             }
         };
+        self.rail = state.rail;
         if !self.apk.is_empty() && self.apk != state.apk {
             return Task::none();
         }
@@ -177,6 +183,7 @@ impl App {
         let Some(dir) = &self.session else {
             return Ok(());
         };
+        self.explorer.remember_tab();
         let e = &self.explorer;
         let bookmark = e.resume.clone().unwrap_or_else(|| Bookmark {
             digest: e
@@ -197,6 +204,7 @@ impl App {
             hide: e.layout.hide,
             zoom: e.browser.zoom,
             split: e.browser.split,
+            tabs: e.work.tabs.clone(),
             panel: e.panel,
             no_map: e.no_map,
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
@@ -221,6 +229,7 @@ impl App {
             page: number(self.page),
             tabs,
             bookmark,
+            rail: self.rail,
         };
         let bytes = serde_json::to_vec(&state)?;
         if bytes != self.last_session {

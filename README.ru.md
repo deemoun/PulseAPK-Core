@@ -50,6 +50,10 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 ## Explore Code
 
+Откройте **Обзор APK** под выбранным файлом, чтобы увидеть версию, пакет, SDK, архитектуры, размер, SHA-256, статистику DEX и сведения о сертификате. Кнопка рядом с названием PulseAPK сворачивает боковую панель до иконок.
+
+Классы открываются во вкладках. При переключении правки Smali сохраняются локально. Для получения нового APK нужна пересборка. **Заменить** ищет точный текст с учётом регистра в активном классе Smali. Переход к строке использует номера текущего представления. **F11** оставляет на экране вкладки и редактор.
+
 Перетащите APK в окно. Выбранный файл сохраняется при переходе между вкладками. Отфильтруйте классы по имени пакета, откройте класс, внесите правки и сохраните их. Команда **Rebuild & sign** создаст подписанную копию.
 
 В режиме **Java →** доступен псевдокод для чтения. Кнопка **← Smali** возвращает к соответствующей инструкции. Несколько инструкций могут отображаться одной строкой Java. Редактировать код можно в Smali.
@@ -115,7 +119,12 @@ Workspace/
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |
-| Ctrl+G | ⌘G | Next match |
+| Ctrl+G | ⌘G | Go to line |
+| F3 | F3 | Next match |
+| Ctrl+H | ⌘H | Search and replace in Smali |
+| Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous class |
+| Ctrl+W | ⌘W | Close tab |
+| F11 / Esc | F11 / Esc | Fullscreen code / exit |
 | Ctrl+S | ⌘S | Save |
 | Ctrl+Enter | ⌘Enter | Run |
 | Ctrl+, | ⌘, | Settings |

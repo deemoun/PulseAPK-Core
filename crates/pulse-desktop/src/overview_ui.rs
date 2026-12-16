@@ -1,0 +1,284 @@
+use super::*;
+use iced::widget::{column, image::Handle, row};
+use pulse_platform::project::overview::{self, Overview};
+#[derive(Default)]
+pub(super) struct State {
+    pub visible: bool,
+    pub loading: bool,
+    pub result: Option<Result<Arc<Info>, String>>,
+    pub generation: u64,
+}
+#[derive(Debug)]
+pub(super) struct Info {
+    pub data: Overview,
+    pub icon: Option<Handle>,
+}
+fn decode(bytes: Vec<u8>) -> Option<Handle> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 << 20);
+    let mut reader = reader;
+    reader.limits(limits);
+    let img = reader.decode().ok()?.thumbnail(128, 128).to_rgba8();
+    Some(Handle::from_rgba(img.width(), img.height(), img.into_raw()))
+}
+impl App {
+    pub(super) fn overview_task(&mut self) -> Task<Msg> {
+        self.overview.visible = !self.overview.visible;
+        if !self.overview.visible || self.overview.result.as_ref().is_some_and(Result::is_ok) {
+            return Task::none();
+        }
+        self.load_overview()
+    }
+    pub(super) fn load_overview(&mut self) -> Task<Msg> {
+        if self.apk.is_empty() || self.overview.loading {
+            return Task::none();
+        }
+        self.overview.loading = true;
+        self.overview.result = None;
+        let id = self.overview.generation;
+        let path = PathBuf::from(&self.apk);
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut data = overview::read(&path).map_err(|err| err.to_string())?;
+                    let icon = data.icon.take().and_then(decode);
+                    Ok(Arc::new(Info { data, icon }))
+                })
+                .await
+                .map_err(|err| err.to_string())?
+            },
+            move |result| Msg::OverviewReady(id, result),
+        )
+    }
+    pub(super) fn overview_button(&self) -> Element<'_, Msg> {
+        let mut label = iced::widget::row![].spacing(10).align_y(iced::Center);
+        if let Some(Ok(info)) = &self.overview.result {
+            if let Some(h) = &info.icon {
+                label = label.push(iced::widget::image(h.clone()).width(32).height(32));
+            } else {
+                label = label.push(icon(design::SUMMARY))
+            }
+            label = label.push(
+                column![
+                    text(explorer::short(&info.data.label, 24))
+                        .font(MEDIUM)
+                        .size(14),
+                    text(self.tr("OverviewApk")).size(12).style(design::muted)
+                ]
+                .width(Fill),
+            )
+        } else {
+            label = label
+                .push(icon(design::SUMMARY))
+                .push(text(self.tr("OverviewApk")).size(14).width(Fill))
+        }
+        button(label.push(icon("M9 6l6 6-6 6").width(15)))
+            .style(design::secondary)
+            .padding(9)
+            .width(Fill)
+            .on_press(Msg::Overview)
+            .into()
+    }
+    pub(super) fn overview_view(&self) -> Element<'_, Msg> {
+        let mut body = column![
+            row![
+                icon(design::SUMMARY).width(28).height(28),
+                text(self.tr("OverviewApk")).size(26).font(BOLD).width(Fill),
+                button(self.tr("BackCode")).on_press(Msg::Overview)
+            ]
+            .align_y(iced::Center)
+            .spacing(10),
+            text(&self.apk).size(13).style(design::muted)
+        ]
+        .spacing(16);
+        match &self.overview.result {
+            None => body = body.push(text(self.tr("Reading"))),
+            Some(Err(err)) => body = body.push(text(err)),
+            Some(Ok(info)) => {
+                let d = &info.data;
+                let logo: Element<'_, Msg> = match &info.icon {
+                    Some(handle) => iced::widget::image(handle.clone())
+                        .height(72)
+                        .width(72)
+                        .into(),
+                    None => icon(design::SUMMARY).width(56).height(56).into(),
+                };
+                body = body.push(
+                    container(
+                        row![
+                            logo,
+                            column![
+                                text(&d.label).font(BOLD).size(23),
+                                text(&d.package).size(15),
+                                text(&d.version).style(design::muted).size(14)
+                            ]
+                            .spacing(4)
+                        ]
+                        .align_y(iced::Center)
+                        .spacing(18),
+                    )
+                    .width(Fill)
+                    .style(design::panel)
+                    .padding(18),
+                );
+                let stat = |title: &'static str, value: String| {
+                    container(
+                        column![
+                            text(title).size(13).style(design::muted),
+                            text(value).size(19).font(BOLD)
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(14)
+                    .style(design::panel)
+                    .width(Fill)
+                };
+                body = body.push(
+                    row![
+                        stat("APK", format!("{:.2} MiB", d.size as f64 / 1048576.)),
+                        stat("DEX", d.dex.to_string()),
+                        stat(self.tr("CodeClass"), d.classes.to_string()),
+                        stat(self.tr("CodeMethod"), d.methods.to_string())
+                    ]
+                    .spacing(8),
+                );
+                let mut details = column![].spacing(12);
+                for (label, value) in [
+                    ("Min SDK", d.min.as_str()),
+                    ("Target SDK", &d.target),
+                    ("ABI", if d.abis.is_empty() { "—" } else { &d.abis }),
+                    ("SHA-256", &d.sha),
+                    (
+                        self.tr("ApkCert"),
+                        d.certificate.as_deref().unwrap_or(self.tr("NoApkCert")),
+                    ),
+                ] {
+                    details = details.push(
+                        row![
+                            text(label).width(140).font(MEDIUM),
+                            text(value)
+                                .width(Fill)
+                                .size(14)
+                                .wrapping(iced::widget::text::Wrapping::Glyph),
+                            design::tool(
+                                design::DUP,
+                                self.tr("Copy"),
+                                Some(Msg::CopyInfo(value.to_owned()))
+                            )
+                        ]
+                        .align_y(iced::Center)
+                        .spacing(8),
+                    );
+                }
+                body = body.push(
+                    container(details)
+                        .width(Fill)
+                        .padding(16)
+                        .style(design::panel),
+                );
+            }
+        }
+        container(scrollable(body).height(Fill))
+            .padding(20)
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+    pub(super) fn small_rail(&self) -> Element<'_, Msg> {
+        let idle = self.running.is_none();
+        let mut items = column![
+            design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail)),
+            design::tool(
+                design::OPEN_FILE,
+                self.tr("OpenApk"),
+                idle.then_some(Msg::Browse(Field::Apk))
+            ),
+            design::tool(
+                design::SUMMARY,
+                self.tr("OverviewApk"),
+                (!self.apk.is_empty()).then_some(Msg::Overview)
+            )
+        ]
+        .align_x(iced::Center)
+        .spacing(10);
+        for (page, key, glyph) in navigation::PAGES {
+            if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
+                continue;
+            }
+            let active = page == self.page && !self.overview.visible;
+            items = items.push(iced::widget::tooltip(
+                button(
+                    icon(glyph).style(move |t: &Theme, _| iced::widget::svg::Style {
+                        color: Some(if active {
+                            t.palette().primary
+                        } else {
+                            t.palette().text
+                        }),
+                    }),
+                )
+                .style(move |t, status| design::nav(t, status, active))
+                .padding(10)
+                .on_press_maybe(idle.then_some(Msg::Page(page))),
+                container(text(self.tr(key)).size(14))
+                    .padding(7)
+                    .style(design::panel),
+                iced::widget::tooltip::Position::FollowCursor,
+            ));
+        }
+        container(scrollable(items))
+            .padding(9)
+            .width(64)
+            .height(Fill)
+            .style(design::rail)
+            .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stale_overview_does_not_replace_selection() {
+        let mut app = App::new();
+        let id = app.overview.generation;
+        let _ = app.select_apk("different.apk".into());
+        let _ = app.update(Msg::OverviewReady(id, Err("stale".into())));
+        assert!(app.overview.result.is_none());
+        assert!(app.overview.loading);
+    }
+    #[tokio::test]
+    #[ignore = "requires PULSE_TEST_APK"]
+    async fn overview_desktop() {
+        use iced::futures::StreamExt;
+        let mut app = App::new();
+        let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let task = app.update(Msg::Dropped(path));
+        let mut events = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(event) = events.next().await {
+            if let iced_runtime::Action::Output(m) = event {
+                let _ = app.update(m);
+            }
+        }
+        let result = app.overview.result.as_ref().unwrap().as_ref().unwrap();
+        assert!(result.data.classes > 0);
+        eprintln!(
+            "{} · icon={} certificate={}",
+            result.data.label,
+            result.icon.is_some(),
+            result.data.certificate.is_some()
+        );
+        assert!(result.data.dex > 0);
+        app.overview.visible = true;
+        for (_, language) in i18n::LANGUAGES {
+            let _ = app.update(Msg::Locale(language));
+            let _ = app.view();
+            let _ = app.update(Msg::Rail);
+            let _ = app.view();
+        }
+    }
+}

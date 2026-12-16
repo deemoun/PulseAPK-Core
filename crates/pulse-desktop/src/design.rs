@@ -194,3 +194,30 @@ pub fn checkbox(
     }
     style
 }
+
+pub const CLOSE: &str = "M6 6l12 12M18 6L6 18";
+pub const FULL: &str = "M3 9V3h6M15 3h6v6M3 15v6h6M15 21h6v-6";
+pub const EXIT: &str = "M3 9h6V3M15 3v6h6M3 15h6v6M15 21v-6h6";
+pub const LINE_ICON: &str = "M4 5h16M4 19h16M12 12h8M3 12h6M6 9l3 3-3 3";
+pub const REPLACE: &str = "M4 7h15M16 4l3 3-3 3M20 17H5M8 14l-3 3 3 3";
+pub const RAIL: &str = "M4 3h16a1 1 0 011 1v16a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1M9 3v18";
+pub const OPEN_FILE: &str = "M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z";
+pub const SUMMARY: &str = "M12 2L2 7v10l10 5 10-5V7L12 2zM2 7l10 5 10-5M12 12v10M7 5l10 5";
+pub fn tool(
+    d: &'static str,
+    label: &'static str,
+    action: Option<super::Msg>,
+) -> iced::Element<'static, super::Msg> {
+    iced::widget::tooltip(
+        button(icon(d))
+            .padding(5)
+            .style(button::text)
+            .on_press_maybe(action),
+        container(iced::widget::text(label).size(13))
+            .style(panel)
+            .padding(7),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .into()
+}
+pub const DUP: &str = "M8 8h13v13H8zM16 5V3H3v13h2";

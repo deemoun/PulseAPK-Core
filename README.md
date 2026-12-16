@@ -69,6 +69,10 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 ## Explore Code
 
+Open **APK Overview** below the selected APK for package, version, SDK levels, ABIs, file size, SHA-256, DEX counts and signing certificate details. The sidebar toggle keeps the navigation icons visible.
+
+Each selected class opens in a tab. Switching tabs saves pending Smali edits locally. Rebuild to produce a new APK. **Replace** matches literal, case-sensitive text in the active Smali class. **Go to line** uses the displayed language’s line numbers. Use **F11** for a focused view with the class tabs and editor.
+
 Select a class and click **Java →** to read Java-like pseudocode. **← Smali** returns to the corresponding instruction. Some instructions share a Java line or remain as Smali comments. Edit in Smali and rebuild to apply changes.
 
 Use **Packages** to browse the package tree or **Outline** to jump to fields, constructors and methods. **Split view** shows Java on the left and Smali on the right. Click either pane to highlight the corresponding line. Merged instructions use the nearest available Java line.
@@ -141,7 +145,11 @@ On macOS, replace **Ctrl** with **⌘**.
 | --- | --- |
 | Open APK / decoded folder | Ctrl+O / Ctrl+Shift+O |
 | Filter classes / find in code | Ctrl+F / Ctrl+Shift+F |
-| Next match | Ctrl+G |
+| Go to line / next match | Ctrl+G / F3 |
+| Find and replace in Smali | Ctrl+H |
+| Next / previous class tab | Ctrl+Tab / Ctrl+Shift+Tab (also on macOS) |
+| Close current tab | Ctrl+W |
+| Fullscreen code / exit | F11 / Esc |
 | Save edits or settings | Ctrl+S |
 | Run the current action | Ctrl+Enter |
 | Open settings | Ctrl+, |

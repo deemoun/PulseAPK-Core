@@ -45,6 +45,9 @@ pub(super) const PAGES: [(Page, &str, &str); 9] = [
 ];
 
 pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Option<Msg> {
+    if key == Key::Named(Named::F3) {
+        return Some(Msg::Shortcut(Action::Next));
+    }
     if key == Key::Named(Named::F10) {
         return Some(Msg::Menu(Some(0)));
     }
@@ -67,7 +70,7 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
         Key::Character("`") => Action::Console,
         Key::Character("s") => Action::SaveEdit,
         Key::Character("o") => Action::Open,
-        Key::Character("g") => Action::Next,
+
         Key::Character(",") => Action::Page(Tool(Job::Check)),
         Key::Named(Named::Enter) => Action::Run,
         Key::Character(s) => Action::Page(PAGES.get(s.parse::<usize>().ok()?.checked_sub(1)?)?.0),
@@ -126,6 +129,7 @@ impl App {
         self.update(msg)
     }
     pub(super) fn navigate(&mut self, page: Page) -> Task<Msg> {
+        self.overview.visible = false;
         if page == self.page
             || (page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled)
         {
@@ -191,6 +195,10 @@ impl App {
             if let Err(err) = self.save_library() {
                 self.status = err.to_string();
             }
+            self.overview = overview_ui::State {
+                generation: self.overview.generation.wrapping_add(1),
+                ..Default::default()
+            };
             self.apk = value;
             self.report = None;
             self.patch = Default::default();
@@ -202,13 +210,15 @@ impl App {
         self.patch.mode = PatchMode::Version;
         self.script_check += 1;
         self.script_support = None;
-        if self.page == Tool(Job::Patch) {
-            return self.check_script_support();
-        }
-        if self.page == Explore {
-            return self.explore();
-        }
-        Task::none()
+        let summary = self.load_overview();
+        let page = if self.page == Tool(Job::Patch) {
+            self.check_script_support()
+        } else if self.page == Explore {
+            self.explore()
+        } else {
+            Task::none()
+        };
+        Task::batch([summary, page])
     }
     pub(super) fn apk_picker(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
@@ -224,7 +234,7 @@ impl App {
         let open = button(
             column![
                 row![
-                    icon(design::DECODE),
+                    icon(design::OPEN_FILE),
                     text(self.tr("OpenApk")).size(15).font(MEDIUM),
                     space().width(Fill),
                     text(if cfg!(target_os = "macos") {

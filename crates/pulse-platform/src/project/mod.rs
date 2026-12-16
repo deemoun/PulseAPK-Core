@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
 pub mod explore;
 mod link;
+pub mod overview;
 mod strings;
 mod table;
 pub const MARKER: &str = ".pulseapk/entries.json";
