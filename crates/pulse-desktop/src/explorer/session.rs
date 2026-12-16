@@ -29,6 +29,10 @@ pub(super) struct Bookmark {
     pub zoom: i8,
     #[serde(default)]
     pub split: bool,
+    #[serde(default)]
+    pub panel: f32,
+    #[serde(default)]
+    pub no_map: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -155,7 +159,21 @@ impl App {
         Task::none()
     }
 
+    pub(crate) fn save_library(&mut self) -> io::Result<()> {
+        let Some(dir) = &self.session else {
+            return Ok(());
+        };
+        let e = &mut self.explorer;
+        if let Some(idx) = &e.index
+            && e.library_dirty
+        {
+            save(&extra::Library::path(dir, idx), &e.library)?;
+            e.library_dirty = false;
+        }
+        Ok(())
+    }
     pub(crate) fn checkpoint(&mut self) -> io::Result<()> {
+        self.save_library()?;
         let Some(dir) = &self.session else {
             return Ok(());
         };
@@ -179,6 +197,8 @@ impl App {
             hide: e.layout.hide,
             zoom: e.browser.zoom,
             split: e.browser.split,
+            panel: e.panel,
+            no_map: e.no_map,
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
         let mut tabs = vec![(

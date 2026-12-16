@@ -188,6 +188,9 @@ impl App {
             if !self.save_editor() {
                 return Task::none();
             }
+            if let Err(err) = self.save_library() {
+                self.status = err.to_string();
+            }
             self.apk = value;
             self.report = None;
             self.patch = Default::default();

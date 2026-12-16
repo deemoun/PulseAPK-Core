@@ -572,7 +572,7 @@ impl App {
                 scrollable(list).id("code-results").height(Fill)
             ]
             .spacing(6)
-            .width(iced::Length::FillPortion(3))
+            .width(self.explorer.side_width())
             .into(),
         )
     }
@@ -706,6 +706,64 @@ mod tests {
     }
     fn selected(e: &Explorer) -> &str {
         e.source.as_ref().unwrap().line(e.matches[e.hit])
+    }
+    #[tokio::test]
+    async fn library_jump_method_export_and_panels() {
+        use extra::Action as X;
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("sample.apk");
+        fixture(&apk, "demo");
+        let session = dir.path().join("session");
+        let mut app = open(&apk).await;
+        app.session = Some(session.clone());
+        let id = app.explorer.selected.unwrap();
+        let n = app.explorer.browser.outline[0].0;
+        let _ = app.extra_event(X::Mark(id, n));
+        let _ = app.extra_event(X::Width(301.));
+        let _ = app.extra_event(X::ToggleMap);
+        let _ = app.extra_event(X::Go(id, n));
+        let _ = app.explorer_event(Event::Layout(layout::Change::Fold(n)));
+        let method = app.explorer.method_text().unwrap();
+        assert!(method.starts_with(".method ") && method.ends_with(".end method"));
+        assert!(app.explorer.crumb(id).contains("call()V"));
+        let java = app.explorer.java_text().unwrap();
+        assert!(java.contains("class A"));
+        let output = dir.path().join(extra::file_name("demo.A"));
+        extra::write_java(output.clone().into(), &java)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(output).unwrap(), java);
+        assert!(extra::write_java(apk.clone().into(), &java).await.is_err());
+        let _ = app.browse(browser::Action::Split);
+        assert_eq!(java, app.explorer.java_text().unwrap());
+        let task = app.explorer_event(Event::Select(1 - id));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.library.recent, [1 - id, id]);
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let task = restored.restore(session);
+        finish(&mut restored, task).await;
+        assert!(restored.explorer.library.marks.contains(&(id, n)));
+        assert_eq!(restored.explorer.panel_width(), 301.);
+        assert!(restored.explorer.no_map);
+        for tab in [browser::Tab::Marks, browser::Tab::Recent] {
+            let _ = restored.browse(browser::Action::Tab(tab));
+            let _ = restored.view();
+        }
+        let task = restored.extra_event(X::Go(id, n));
+        finish(&mut restored, task).await;
+        assert_eq!(restored.explorer.matches, [n]);
+        assert_eq!(restored.explorer.library.recent, [id, 1 - id]);
+        let _ = restored.extra_event(X::Mark(id, n));
+        assert!(restored.explorer.library.marks.is_empty());
+        let _ = restored.extra_event(X::ToggleMap);
+        let _ = restored.extra_event(X::Map(0.));
+        assert_eq!(restored.explorer.matches, [0]);
+        let _ = restored.extra_event(X::Map(1.));
+        assert_eq!(
+            restored.explorer.matches[0] + 1,
+            restored.explorer.source.as_ref().unwrap().rows.len()
+        );
     }
     #[tokio::test]
     async fn class_history_split_zoom_and_outline() {
@@ -920,6 +978,21 @@ mod tests {
                     .is_some()
             );
         }
+        let temp = tempfile::tempdir().unwrap();
+        let java = app.explorer.java_text().unwrap();
+        let path_out = temp.path().join(extra::file_name(&name));
+        extra::write_java(path_out.clone().into(), &java)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(path_out).unwrap(), java);
+        let _ = app.extra_event(extra::Action::Map(0.5));
+        let line = app.explorer.matches[0];
+        let _ = app.extra_event(extra::Action::Mark(id, line));
+        let _ = app.browse(browser::Action::Tab(browser::Tab::Marks));
+        let _ = app.view();
+        let _ = app.extra_event(extra::Action::Go(id, line));
+        assert_eq!(app.explorer.matches, [line]);
+        let _ = app.extra_event(extra::Action::Mark(id, line));
         let _ = app.browse(browser::Action::Split);
         for change in [
             layout::Change::Format(true),

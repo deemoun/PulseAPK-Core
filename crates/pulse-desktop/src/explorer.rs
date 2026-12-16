@@ -1,8 +1,10 @@
 use super::*;
 pub(crate) mod browser;
 mod edit;
+mod extra;
 mod layout;
 mod session;
+mod strip;
 mod syntax;
 mod tools;
 use iced::widget::text_editor;
@@ -55,14 +57,21 @@ impl Source {
         &self.text[self.rows[i].clone()]
     }
 }
+#[derive(Debug)]
+pub(super) struct Snapshot {
+    index: Arc<Index>,
+    edits: Arc<Edits>,
+    library: extra::Library,
+}
 #[derive(Clone, Debug)]
 pub(super) enum Event {
     SwitchView,
     Tools(tools::Action),
     Layout(layout::Change),
     Browse(browser::Action),
+    Extra(extra::Action),
     Reload,
-    Indexed(u64, Result<(Arc<Index>, Arc<Edits>), String>),
+    Indexed(u64, Result<Arc<Snapshot>, String>),
     Toggle,
     Save,
     Restore,
@@ -92,6 +101,10 @@ impl Position {
 #[derive(Default)]
 pub(super) struct Explorer {
     browser: browser::Browser,
+    library: extra::Library,
+    library_dirty: bool,
+    panel: f32,
+    no_map: bool,
     layout: layout::Layout,
     tools: tools::Tools,
     java: Option<tools::Java>,
@@ -255,12 +268,22 @@ impl App {
                         !cancel.is_cancelled()
                     })
                     .map_err(|e| e.to_string())?;
+                    let library = if let Some(dir) = &dir {
+                        session::read(&extra::Library::path(dir, &index))
+                            .map_err(|e| e.to_string())?
+                    } else {
+                        extra::Library::default()
+                    };
                     let edits = if let Some(dir) = dir {
                         session::read(&edit::changes(&dir, &index)).map_err(|e| e.to_string())?
                     } else {
                         Edits::default()
                     };
-                    Ok((Arc::new(index), Arc::new(edits)))
+                    Ok(Arc::new(Snapshot {
+                        index: Arc::new(index),
+                        edits: Arc::new(edits),
+                        library,
+                    }))
                 })
                 .await
                 .map_err(|e| e.to_string())?
@@ -293,6 +316,7 @@ impl App {
             e.confirm = false
         }
         match event {
+            Event::Extra(a) => return self.extra_event(a),
             Event::Browse(a) => return self.browse(a),
             Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
             Event::Edit(action) if let Some(content) = &mut e.editor => {
@@ -340,7 +364,10 @@ impl App {
                 }
                 match result {
                     Err(err) => e.error = Some(err),
-                    Ok((index, edits)) => {
+                    Ok(snapshot) => {
+                        let index = snapshot.index.clone();
+                        let edits = snapshot.edits.clone();
+                        e.library = snapshot.library.clone();
                         if let Some((digest, dex)) = e.scan_target.take() {
                             if digest != index.digest
                                 || dex.as_ref().is_some_and(|d| !index.dex_names.contains(d))
@@ -457,6 +484,8 @@ impl App {
             Event::Loaded(epoch, id, result) if epoch == e.epoch && e.selected == Some(id) => {
                 match result {
                     Ok(code) => {
+                        e.library.opened(id);
+                        e.library_dirty = true;
                         e.original = Some(code.clone());
                         e.source = if let Some(text) = e.edits.get(&id) {
                             match Source::new(text.clone()) {
@@ -472,6 +501,8 @@ impl App {
                         if let Some(r) = &e.resume {
                             e.layout.formatted = r.formatted;
                             e.layout.hide = r.hide;
+                            e.panel = r.panel;
+                            e.no_map = r.no_map;
                             e.browser.zoom = r.zoom.clamp(-3, 12);
                             e.browser.split = r.split && !r.java && r.editing.is_none();
                         }
@@ -704,7 +735,7 @@ impl App {
                 )))
         ]
         .spacing(10)
-        .width(iced::Length::FillPortion(3));
+        .width(e.side_width());
         let left = self.code_results().unwrap_or_else(|| {
             if e.browser.tab == browser::Tab::Classes {
                 left.into()
@@ -714,13 +745,9 @@ impl App {
         });
         let mut right = column![].spacing(10).width(iced::Length::FillPortion(7));
         if let Some(n) = e.selected {
-            let c = &index.classes[n];
             right = right.push(
                 row![
-                    text(format!("{} • {}", index.dex_names[c.dex], c.name))
-                        .size(14)
-                        .font(MEDIUM)
-                        .width(Fill),
+                    self.breadcrumb(n),
                     button(if e.java.is_some() {
                         "← Smali"
                     } else {
@@ -744,6 +771,12 @@ impl App {
                 .align_y(iced::Center)
                 .spacing(8),
             );
+        }
+        if let Some(id) = e.selected
+            && e.source.is_some()
+            && e.editor.is_none()
+        {
+            right = right.push(self.extra_bar(id))
         }
         let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
         let idle = self.running.is_none();
@@ -858,7 +891,12 @@ impl App {
         column![
             self.code_toolbar(),
             self.browse_bar(),
-            row![left, right].spacing(16).height(Fill),
+            row![
+                left,
+                Element::new(strip::Strip::Divider(e.panel_width())),
+                right
+            ]
+            .height(Fill),
             row![
                 column![
                     text(format!(
@@ -945,11 +983,34 @@ impl Explorer {
             }
             lines = lines.push(
                 row![
-                    text((i + 1).to_string())
-                        .size(GUTTER_SIZE + zoom)
-                        .font(design::CODE)
-                        .style(design::muted)
-                        .width(55),
+                    if second {
+                        Element::from(
+                            text((i + 1).to_string())
+                                .size(GUTTER_SIZE + zoom)
+                                .font(design::CODE)
+                                .style(design::muted)
+                                .width(55),
+                        )
+                    } else {
+                        let id = e.selected.unwrap();
+                        let n = e.smali_row(i);
+                        let marked = e.library.marks.contains(&(id, n));
+                        let number = text(format!("{}{}", if marked { "★ " } else { "" }, i + 1))
+                            .size(GUTTER_SIZE + zoom)
+                            .font(design::CODE)
+                            .wrapping(iced::widget::text::Wrapping::None);
+                        Element::from(
+                            button(if marked {
+                                number.color(theme.palette().primary)
+                            } else {
+                                number.style(design::muted)
+                            })
+                            .width(66)
+                            .padding(0)
+                            .style(button::text)
+                            .on_press(extra::msg(extra::Action::Mark(id, n))),
+                        )
+                    },
                     arrow,
                     iced::widget::mouse_area(bar)
                         .on_press(if second {
@@ -981,7 +1042,14 @@ impl Explorer {
         .style(design::panel)
         .padding(12))
         .into();
-        e.zoom_area(pane)
+        if !second && !e.no_map {
+            row![e.zoom_area(pane), Element::new(strip::Strip::Map(e))]
+                .spacing(4)
+                .height(Fill)
+                .into()
+        } else {
+            e.zoom_area(pane)
+        }
     }
 }
 

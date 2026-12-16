@@ -290,3 +290,11 @@ ExpandMethods|Expand all|Развернуть всё|Розгорнути все
 CodePackages|Packages|Пакеты|Пакети|Paquetes|软件包|Pakete|Paquets|Pacotes|الحزم
 CodeOutline|Outline|Структура|Структура|Estructura|结构|Struktur|Structure|Estrutura|البنية
 CodeSplit|Split view|Рядом|Поруч|Vista dividida|分屏|Geteilte Ansicht|Vue fractionnée|Tela dividida|عرض منقسم
+CodeMarks|Bookmarks|Закладки|Закладки|Marcadores|书签|Lesezeichen|Signets|Favoritos|الإشارات
+CodeRecent|Recent|Недавние|Нещодавні|Recientes|最近|Zuletzt|Récents|Recentes|الأخيرة
+MarkCode|Bookmark|В закладки|У закладки|Marcar|添加书签|Merken|Ajouter un signet|Marcar|إضافة إشارة
+UnmarkCode|Remove bookmark|Убрать закладку|Зняти закладку|Quitar marca|移除书签|Entfernen|Retirer le signet|Remover marca|حذف الإشارة
+CopyMethod|Copy method|Копировать метод|Копіювати метод|Copiar método|复制方法|Methode kopieren|Copier la méthode|Copiar método|نسخ الطريقة
+ExportJava|Export Java|Экспорт Java|Експорт Java|Exportar Java|导出 Java|Java exportieren|Exporter Java|Exportar Java|تصدير Java
+CodeMap|Minimap|Миникарта|Мінікарта|Minimapa|缩略图|Minikarte|Minicarte|Minimapa|خريطة مصغرة
+NoMarks|Click a line number to bookmark it.|Нажмите номер строки, чтобы добавить закладку.|Натисніть номер рядка для закладки.|Pulsa el número de línea para marcarla.|点击行号添加书签。|Zeilennummer anklicken, um sie zu markieren.|Cliquez sur un numéro de ligne pour le marquer.|Clique no número da linha para marcar.|انقر على رقم السطر لإضافة إشارة.

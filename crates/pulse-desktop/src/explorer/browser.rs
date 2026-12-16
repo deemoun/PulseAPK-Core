@@ -10,6 +10,8 @@ pub(crate) enum Tab {
     Classes,
     Packages,
     Outline,
+    Marks,
+    Recent,
 }
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
@@ -191,18 +193,7 @@ impl Explorer {
     }
     fn place(&self) -> Option<Place> {
         self.source.as_ref()?;
-        let top = (self.code.offset.y / self.height()) as usize;
-        let row = self
-            .editor
-            .as_ref()
-            .map(|c| c.cursor().position.line)
-            .or_else(|| {
-                self.matches.get(self.hit).copied().filter(|&n| {
-                    let pos = self.layout.position(n);
-                    pos >= top && pos <= top + (self.code.height.max(210.) / self.height()) as usize
-                })
-            })
-            .unwrap_or_else(|| self.layout.original(top));
+        let row = self.active_row();
         Some(Place {
             id: self.selected?,
             line: self.smali_row(row),
@@ -364,6 +355,8 @@ impl App {
             (Tab::Classes, "CodeClass"),
             (Tab::Packages, "CodePackages"),
             (Tab::Outline, "CodeOutline"),
+            (Tab::Marks, "CodeMarks"),
+            (Tab::Recent, "CodeRecent"),
         ] {
             let btn = button(text(self.tr(key)).size(13)).on_press(msg(Action::Tab(tab)));
             bar = bar.push(if tab == b.tab && e.tools.report.is_none() {
@@ -405,12 +398,16 @@ impl App {
                     .style(design::secondary)
                     .on_press(msg(Action::Zoom(1))),
             )
+            .wrap()
             .into()
     }
     pub(super) fn side_view(&self) -> Element<'_, Msg> {
         let e = &self.explorer;
         let b = &e.browser;
         let index = e.index.as_ref().unwrap();
+        if matches!(b.tab, Tab::Marks | Tab::Recent) {
+            return self.library_view(b.tab == Tab::Marks);
+        }
         let outline = b.tab == Tab::Outline;
         let total = if outline {
             b.outline.len()
@@ -477,7 +474,7 @@ impl App {
             ]);
         }
         list = list.push(space().height((total - range.end) as f32 * HEIGHT));
-        let mut side = column![].spacing(6).width(iced::Length::FillPortion(3));
+        let mut side = column![].spacing(6).width(e.side_width());
         if outline && e.dirty {
             return side
                 .push(text(self.tr("UnsavedSmali")).size(13))

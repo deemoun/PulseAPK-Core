@@ -75,6 +75,10 @@ Use **Packages** to browse the package tree or **Outline** to jump to fields, co
 
 Use **Alt+← / Alt+→** to go back or forward. Hold **Ctrl** (or **⌘** on macOS) and scroll over the code to zoom. The same modifier works with **+**, **−** and **0** (reset).
 
+Click a line number to toggle a bookmark. **Bookmarks** and **Recent** are stored separately for each APK. The path above the code follows the active class and method. **Copy method** includes the full method even when folded. **Export Java** saves the current class as read-only Java-like pseudocode in a .java file. It may contain Smali comments and is intended for review.
+
+Drag the vertical divider to resize the class panel. Click or drag on the minimap to move through the file. In split view the minimap tracks the Smali pane.
+
 Choose **Compact** to see the original spacing or **Formatted** to add space between instructions. Use **Hide .line** to hide Smali debug line directives. Click the arrow beside a method to collapse its body or use **Fold all**. Search opens the matching method. The editor always shows the complete Smali source. These display options leave the APK unchanged.
 
 - Use the top search box for a case-sensitive search across all DEX files. Choose all Smali lines, classes, methods or string literals. The lower search box filters the open class. Results show up to 10,000 matches in pages of 50.
