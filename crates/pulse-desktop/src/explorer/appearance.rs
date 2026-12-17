@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub(super) struct Prefs {
     pub spacing: u8,
+    pub fade: u8,
     pub full: bool,
     pub collapse: bool,
     pub mono: bool,
@@ -27,6 +28,7 @@ impl Prefs {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Action {
     Panel,
+    Fade(u8),
     Font,
     Spacing,
     Colors,
@@ -40,6 +42,7 @@ impl App {
         let p = &mut e.prefs;
         match a {
             Action::Panel => e.appearance = !e.appearance,
+            Action::Fade(v) => p.fade = v.min(70),
             Action::Font => p.alternate = !p.alternate,
             Action::Colors => p.mono = !p.mono,
             Action::Spacing => {
@@ -97,6 +100,21 @@ impl App {
                 Action::Font,
                 p.alternate,
             ));
+            r = r
+                .push(
+                    text(format!(
+                        "{} {}%",
+                        self.tr("CodeOpacity"),
+                        100 - p.fade.min(70)
+                    ))
+                    .size(12),
+                )
+                .push(
+                    iced::widget::slider(30..=100, 100 - p.fade.min(70), |v| {
+                        Msg::Explorer(Event::Appearance(Action::Fade(100 - v)))
+                    })
+                    .width(94),
+                );
             for (label, d) in [
                 ("−".into(), -1),
                 (

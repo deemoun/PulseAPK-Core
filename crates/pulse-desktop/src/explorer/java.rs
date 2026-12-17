@@ -1,7 +1,23 @@
 use super::*;
 use pulse_dex::{JavaStyle, JavaView};
 
+// Keep the report positions with their view so scrolling never scans all methods.
+pub(super) fn issues(view: &JavaView) -> Vec<usize> {
+    view.method_reports()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| (m.unsupported > 0 || m.jumps > 0).then_some(i))
+        .collect()
+}
 impl Explorer {
+    pub(super) fn issue_indices(&self) -> &[usize] {
+        self.java
+            .as_ref()
+            .map(|j| j.issues.as_slice())
+            .or_else(|| self.browser.other.as_ref().map(|j| j.issues.as_slice()))
+            .unwrap_or_default()
+    }
+
     pub(super) fn java_map(&self) -> Option<&JavaView> {
         self.java
             .as_ref()
@@ -37,6 +53,7 @@ impl Explorer {
         }
         let at = browser::mapped_line(&next.map, next.src.rows.len(), anchor);
         self.java = Some(tools::Java {
+            issues: next.issues,
             map: next.map,
             source: next.src,
             anchor: (at, anchor),

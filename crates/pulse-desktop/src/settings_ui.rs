@@ -37,7 +37,15 @@ impl App {
     pub(super) fn settings_view<'a>(&'a self) -> Column<'a, Msg> {
         let idle = self.running.is_none();
         let s = &self.settings;
-        let themes = [self.tr("ThemeModeDark"), self.tr("ThemeModeLight")];
+        let themes = [
+            self.tr("ThemeModeDark"),
+            self.tr("ThemeModeLight"),
+            "Dracula",
+            "Nord",
+            "GitHub Dark",
+            "One Dark",
+            "JetBrains Darcula",
+        ];
         let section = |key, fields: Column<'a, Msg>| {
             container(column![text(self.tr(key)).font(BOLD).size(18), fields].spacing(14))
                 .width(Fill)
@@ -61,8 +69,15 @@ impl App {
                 text(self.tr("ThemeLabel")).size(14),
                 pick_list(
                     themes,
-                    Some(themes[usize::from(s.theme_mode == "light_mode")]),
-                    move |v| Msg::Light(v == themes[1])
+                    Some(
+                        themes[design::THEMES
+                            .iter()
+                            .position(|m| *m == s.theme_mode)
+                            .unwrap_or(0)]
+                    ),
+                    move |v| Msg::SetTheme(
+                        design::THEMES[themes.iter().position(|label| *label == v).unwrap_or(0)]
+                    )
                 )
                 .width(Fill)
                 .padding(9)

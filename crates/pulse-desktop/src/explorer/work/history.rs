@@ -148,7 +148,31 @@ impl Explorer {
         }
         editor.perform(action);
     }
-    pub(super) fn travel(&mut self, redo: bool) {
+    pub(in crate::explorer) fn replace_lines(
+        &mut self,
+        first: usize,
+        stop: text_editor::Position,
+        replacement: String,
+    ) {
+        let editor = self.editor.as_mut().unwrap();
+        self.work
+            .history
+            .record(self.selected.unwrap_or_default(), editor, false);
+        self.work.reset_match();
+        self.review.invalidate(true);
+        self.dirty = true;
+        editor.move_to(text_editor::Cursor {
+            position: stop,
+            selection: Some(text_editor::Position {
+                line: first,
+                column: 0,
+            }),
+        });
+        editor.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
+            Arc::new(replacement),
+        )));
+    }
+    pub(in crate::explorer) fn travel(&mut self, redo: bool) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -174,7 +198,35 @@ impl Explorer {
 pub(in crate::explorer) fn binding(
     key: text_editor::KeyPress,
 ) -> Option<text_editor::Binding<Msg>> {
-    use iced::keyboard::Key;
+    use iced::keyboard::{Key, key::Named};
+    if matches!(key.status, text_editor::Status::Focused { .. }) {
+        use crate::explorer::lines::{self, Command::*};
+        if key.modifiers.control()
+            && matches!(
+                key.key.as_ref(),
+                Key::Named(Named::Space) | Key::Character(" ")
+            )
+        {
+            return Some(text_editor::Binding::Custom(Msg::Explorer(
+                Event::Complete(None),
+            )));
+        }
+        let cmd = match key.key.as_ref() {
+            Key::Named(Named::Enter) if key.modifiers.is_empty() => Some(Newline),
+            Key::Named(Named::ArrowUp) if key.modifiers.alt() && !key.modifiers.command() => {
+                Some(Up)
+            }
+            Key::Named(Named::ArrowDown) if key.modifiers.alt() && !key.modifiers.command() => {
+                Some(Down)
+            }
+            Key::Character("/") if key.modifiers.command() => Some(Comment),
+            Key::Character("d" | "D") if key.modifiers.command() => Some(Duplicate),
+            _ => None,
+        };
+        if let Some(cmd) = cmd {
+            return Some(text_editor::Binding::Custom(lines::msg(cmd)));
+        }
+    }
     if matches!(key.status, text_editor::Status::Focused { .. })
         && key.modifiers.command()
         && !key.modifiers.alt()

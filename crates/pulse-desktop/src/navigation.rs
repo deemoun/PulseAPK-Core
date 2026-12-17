@@ -121,6 +121,9 @@ impl App {
                 ));
             }
             Action::Find if self.page == Explore => {
+                let _ = self.browse(explorer::browser::Action::Tab(
+                    explorer::browser::Tab::Classes,
+                ));
                 return iced::widget::operation::focus("classes-filter");
             }
             Action::Next if self.page == Explore => Msg::Explorer(explorer::Event::Next(false)),

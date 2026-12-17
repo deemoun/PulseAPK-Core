@@ -77,6 +77,10 @@ def linux(binary, work, version, machine):
     (app / "pulseapk.desktop").write_text(
         "[Desktop Entry]\nName=PulseAPK\nType=Application\n"
         "Exec=AppRun\nIcon=pulseapk\nStartupWMClass=pulseapk\nTerminal=false\nCategories=Development;\n"
+        "Actions=Explore;Analyse;Settings;\n"
+        "\n[Desktop Action Explore]\nName=Explore Code\nName[ru]=Просмотр кода\nExec=AppRun --explore-code\n"
+        "\n[Desktop Action Analyse]\nName=APK Analyser\nName[ru]=Анализатор APK\nExec=AppRun --apk-analyser\n"
+        "\n[Desktop Action Settings]\nName=Settings\nName[ru]=Настройки\nExec=AppRun --settings\n"
     )
     arch = "x86_64" if machine == "x86_64" else "aarch64"
     suffix = "x64" if arch == "x86_64" else "arm64"

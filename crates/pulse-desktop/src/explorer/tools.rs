@@ -226,6 +226,11 @@ fn run(
             } else if let Some(loc) = nav.definition(&key) {
                 add(loc)
             }
+            if refs {
+                report
+                    .entries
+                    .sort_by(|a, b| (&a.dex, &a.class, a.line).cmp(&(&b.dex, &b.class, b.line)));
+            }
             report.title = key;
             report.navigation = Some(nav);
         }
@@ -378,7 +383,7 @@ fn java_symbols(
     }
     found.into_iter().collect()
 }
-fn line_symbol(owner: &str, line: &str) -> Option<String> {
+pub(super) fn line_symbol(owner: &str, line: &str) -> Option<String> {
     // Prefer a member over its declaring type. Offsets are UTF-8 byte positions.
     let offset = line.find("->").map(|i| i + 2).or_else(|| {
         if line.trim_start().starts_with(".method ") || line.trim_start().starts_with(".field ") {
@@ -392,6 +397,21 @@ fn line_symbol(owner: &str, line: &str) -> Option<String> {
 }
 
 impl Explorer {
+    pub(super) fn job_status(&self, reading: &str) -> Option<String> {
+        if let Some(a) = &self.tools.active {
+            let p = a.progress.lock().unwrap();
+            if let Some(p) = p.as_ref().filter(|p| p.total > 0) {
+                return Some(format!(
+                    "{}  {}/{}",
+                    short(&p.item, 24),
+                    p.completed,
+                    p.total
+                ));
+            }
+            return Some(reading.to_owned());
+        }
+        self.renderer.pending.is_some().then(|| reading.to_owned())
+    }
     pub(crate) fn working(&self) -> bool {
         self.indexing || self.tools.active.is_some()
     }
@@ -493,7 +513,7 @@ impl App {
     pub(super) fn tools_event(&mut self, a: Action) -> Task<Msg> {
         use Action::*;
         let changed = self.tr("DexChanged");
-        let stale = self.tr("LineChanged");
+
         let export_label = self.tr("JavaAll");
         if (matches!(a, ExportFolder(..)) || matches!(a, Search) && self.explorer.tools.java_scope)
             && !self.save_editor()
@@ -528,6 +548,7 @@ impl App {
                                 && !e.dirty
                                 && self.running.is_none()
                                 && self.page == Explore;
+                            e.dock.hidden = false;
                             t.report = Some(report);
                             if jump {
                                 return self.tools_event(Open(0));
@@ -746,30 +767,7 @@ impl App {
                 let java = t.report.as_ref().and_then(|r| r.java);
                 let keep =
                     e.java.is_some() && t.report.as_ref().is_some_and(|r| r.navigation.is_some());
-                if !self.save_editor() {
-                    return Task::none();
-                }
-                let e = &mut self.explorer;
-                e.remember();
-                e.tools.message = None;
-                if e.java.take().is_some() {
-                    e.relayout(true)
-                }
-                e.tools.java_target = java;
-                e.tools.keep_java = keep;
-                if let Some((style, full)) = java {
-                    e.java_style = style;
-                    e.prefs.full = full;
-                    e.browser.split = false;
-                    e.browser.other = None;
-                }
-                e.prefer_java = java.is_some() || keep;
-                e.editor = None;
-                e.tools.target = Some((id, line, detail));
-                if e.selected == Some(id) && e.source.is_some() {
-                    return e.land(id, stale);
-                }
-                return self.explorer_event(Event::Select(id));
+                return self.open_location(id, line, detail, java, keep);
             }
             _ => (),
         }
@@ -778,6 +776,40 @@ impl App {
 }
 
 impl App {
+    pub(super) fn open_location(
+        &mut self,
+        id: usize,
+        line: usize,
+        detail: String,
+        java: Option<(pulse_dex::JavaStyle, bool)>,
+        keep: bool,
+    ) -> Task<Msg> {
+        let stale = self.tr("LineChanged");
+        if !self.save_editor() {
+            return Task::none();
+        }
+        let e = &mut self.explorer;
+        e.remember();
+        e.tools.message = None;
+        if e.java.take().is_some() {
+            e.relayout(true)
+        }
+        e.tools.java_target = java;
+        e.tools.keep_java = keep;
+        if let Some((style, full)) = java {
+            e.java_style = style;
+            e.prefs.full = full;
+            e.browser.split = false;
+            e.browser.other = None;
+        }
+        e.prefer_java = java.is_some() || keep;
+        e.editor = None;
+        e.tools.target = Some((id, line, detail));
+        if e.selected == Some(id) && e.source.is_some() {
+            return e.land(id, stale);
+        }
+        self.explorer_event(Event::Select(id))
+    }
     pub(super) fn candidates(&self) -> Element<'_, Msg> {
         let mut options = column![].spacing(3);
         for key in &self.explorer.tools.choices {
@@ -846,6 +878,7 @@ impl App {
                     &t.query
                 )
                 .style(design::input)
+                .id("global-search")
                 .on_input(|q| msg(Action::Query(q)))
                 .on_submit(msg(Action::Search))
             ]
@@ -939,6 +972,22 @@ impl App {
             list = list.push(text(self.tr("CodeLimit")).size(12));
         }
         for (i, entry) in r.entries.iter().enumerate().take(end).skip(from) {
+            if r.navigation.is_some()
+                && (i == from
+                    || r.entries[i - 1].class != entry.class
+                    || r.entries[i - 1].dex != entry.dex)
+            {
+                list = list.push(
+                    container(
+                        text(format!("{} · {}", entry.dex, short(&entry.class, 58)))
+                            .size(12)
+                            .font(MEDIUM),
+                    )
+                    .style(design::toolbar)
+                    .padding(5)
+                    .width(Fill),
+                )
+            }
             let loc = if entry.line > 0 {
                 format!(" · L{}", entry.line)
             } else {
@@ -984,6 +1033,7 @@ impl App {
 }
 
 pub(super) struct Java {
+    pub(super) issues: Vec<usize>,
     pub(super) map: pulse_dex::JavaView,
     pub(super) source: Source,
     pub(super) anchor: (usize, usize),
@@ -1055,6 +1105,7 @@ impl Explorer {
             };
             let target = browser::mapped_line(&map, source.rows.len(), at);
             self.java = Some(Java {
+                issues: java::issues(&map),
                 map,
                 source,
                 anchor: (target, at),
@@ -1571,6 +1622,39 @@ mod tests {
         let smali=Source::new(".method public foo()V\n invoke-static {}, Ldemo/Z;->run()V\n invoke-static {v0}, Ldemo/Z;->run(I)V\n return-void\n.end method".into()).unwrap();
         let keys = java_symbols(&smali, 3, "Ldemo/A;", "run", true, &idx);
         assert_eq!(keys, ["Ldemo/Z;->run()V", "Ldemo/Z;->run(I)V"]);
+    }
+    #[tokio::test]
+    async fn quick_open_uses_current_tab_and_checks_smali() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apk = tmp.path().join("quick.apk");
+        fixture(&apk, "demo");
+        let mut app = open(&apk).await;
+        let t = app.update(Msg::Explorer(Event::Select(0)));
+        finish(&mut app, t).await;
+        assert_eq!(app.explorer.class_ids("ldemo/a;"), vec![0]);
+        assert_eq!(app.explorer.class_ids("demo/z"), vec![1]);
+        assert_eq!(
+            line_symbol("Ldemo/A;", "invoke-static {}, Ldemo/Z;->run()V").as_deref(),
+            Some("Ldemo/Z;->run()V")
+        );
+        let before = app.explorer.work.tabs.len();
+        let name = app.explorer.tab_name(1).to_owned();
+        let _ = app.update(palette::open(palette::Mode::Quick));
+        let _ = app.update(Msg::Palette(palette::Action::Query(name)));
+        let t = app.update(Msg::Palette(palette::Action::Accept));
+        finish(&mut app, t).await;
+        assert_eq!(app.explorer.selected, Some(1));
+        assert_eq!(app.explorer.work.tabs.len(), before);
+        let t = app.update(review::msg(review::Action::Problems));
+        finish(&mut app, t).await;
+        assert!(app.explorer.problems);
+        assert!(app.explorer.review.error_line().is_none());
+        let _ = app.view();
+        let _ = app.update(review::msg(review::Action::Problems));
+        assert!(!app.explorer.problems);
+        let _ = app.update(studio::msg(studio::Action::Show));
+        assert!(app.explorer.dock_animating());
+        assert!(app.explorer.dock_hidden());
     }
     #[tokio::test]
     async fn background_split_and_appearance() {

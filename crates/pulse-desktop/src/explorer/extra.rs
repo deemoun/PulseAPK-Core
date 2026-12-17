@@ -221,6 +221,14 @@ impl App {
                 {
                     e.library_dirty = true;
                     e.tools.message = Some(error.to_string())
+                } else {
+                    self.toast = Some(crate::feedback::Toast::new(
+                        if e.library.marks.contains(&(id, line)) {
+                            "BookmarkAdded"
+                        } else {
+                            "BookmarkRemoved"
+                        },
+                    ));
                 }
             }
             Go(id, line) => {

@@ -354,20 +354,88 @@ to stop there. Both modes are limited to the Pulse debug fixture.
 ## Shared APK and Smali explorer
 
 Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
-Decompile, Explore Smali Code, Patch APK, Sign APK, APK Analyser and Device Tools share that
+Decompile, Explore Code, Patch APK, Sign APK, APK Analyser and Device Tools share that
 file. To sign a new build, choose **Use last build**. Build APK and APK
 Analyser share a decoded folder. Open an existing folder or choose
 **Decompile selected APK** and pick a destination.
 
-[Explore Smali Code](images/desktop/explore.png) indexes the classes across
+[Explore Code](images/desktop/explore.png) indexes the classes across
 DEX files and displays one class at a time without decompiling the entire APK.
 Filter by class name, package path or descriptor, then click a result or
 press Enter for the first match. Find text in the code or copy the class.
 
+### Explore Code workspace in 3.2
+
+- Press Ctrl+Shift+P (⌘⇧P) for commands or Ctrl+P (⌘P) for **Quick open**.
+  Search by class name, partial name or DEX descriptor. Enter opens the
+  class in the current tab. Use **+** to open a separate tab.
+- **Packages** expands the package tree. Icons distinguish classes and
+  interfaces. **Outline** lists methods and fields in the selected class.
+- In Java and Smali views, click an identifier to highlight matching tokens.
+  Ctrl/⌘-click follows a definition when it can be resolved. Hover over a
+  mapped line to see the DEX signature. Use Alt+Left/Right or the mouse
+  back/forward buttons to revisit locations. Ctrl/⌘+wheel adjusts the font.
+  Each pane keeps the class and method at the top of its viewport in view.
+- Open **Problems** in the status bar to check the current Smali class.
+  Click a parser error with a line number to edit it. Java and split views
+  also list methods with explicit jumps or retained Smali. These entries
+  describe the pseudocode and do not imply a build failure.
+- The welcome screen accepts APK drops and lists recent files. In Settings
+  choose Dark, Light, Dracula, Nord, GitHub Dark, One Dark or JetBrains Darcula and save.
+- Drag the sidebar divider to change its width. Collapse it to use the icon
+  bar. Editor appearance controls adjust the font and background opacity.
+- In the Smali editor use **Ctrl+Space** or **Complete Smali** for opcode,
+  register and current-class method suggestions. A single match completes
+  immediately. Click a suggestion when several match.
+- The gutter folds methods, annotations, switch and array payloads and
+  nested Java blocks. Find references groups locations by DEX and class.
+
+#### Explore files inside one APK
+
+Choose **Explore Code → APK files**. Open folders, click files or drag a
+file by its dotted grip onto a tab or the plus sign. Drag tab grips to
+reorder. Return to **Explore Code** to continue editing the same APK.
+
+- Open AndroidManifest.xml for a grouped component and permission list.
+  Use **XML** to see the decoded document. Other Android XML files open
+  directly in the syntax-highlighted viewer.
+- Open resources.arsc and filter by name, value or qualifier (for example
+  `[ru`). PNG, JPEG, WebP and GIF entries display a still preview.
+- **Hex** shows offsets, bytes and printable ASCII. Entries over 64 MiB
+  show a 1 MiB hex preview. Decoded text is paginated and each displayed
+  line is limited to 4096 characters.
+- The search field uses a case-sensitive literal query against the on-disk
+  APK. Results interleave filenames, resource strings, XML and text assets,
+  and Smali. Click a match to open its file or class. The search caps each
+  group at 1250 hits and reads up to 192 MiB of non-code entries. Partial
+  results are flagged. Select Cancel to stop an active search.
+- These file previews are read-only. Switching to another APK resets the
+  archive tabs and search. No files are extracted into a project folder.
+
+- Click the magnifying glass for APK-wide search, symbol lookup and APK Diff.
+  The search field above the code still searches the current class.
+- Drag the dotted handle at the top of the class panel toward the other
+  side of the editor, or click the arrows. Drag the divider to resize.
+  Unpin the panel to hide it after picking a class. Reopen it from the
+  toolbar with the side panel icon. These preferences follow the APK session.
+- The sliders beside the class path open **Code tools** for appearance,
+  formatting, folding, bookmarks and export. Right-click a symbol for
+  definition and reference lookup. Right-click in the editor for line edits.
+- On Windows and macOS the app uses native menus. Linux keeps the in-window
+  menu. Desktop environments that integrate AppImage launcher actions can
+  open Explore Code, APK Analyser or Settings directly.
+
+| Smali editor | Windows and Linux | macOS |
+| --- | --- | --- |
+| Duplicate line or selection | Ctrl+D | ⌘D |
+| Toggle line comments | Ctrl+/ | ⌘/ |
+| Move lines up or down | Alt+↑ / Alt+↓ | ⌥↑ / ⌥↓ |
+| Continue indentation | Enter | Return |
+
 ### Editing and signing
 
 1. Choose **Edit** for an existing class in a supported root `classes*.dex`.
-   The [editor](images/rust-smali-editor.png) opens at the current search
+   The [editor](images/desktop/editor.png) opens at the current search
    match or visible line. Keep the class descriptor unchanged.
 2. Choose **Save** or press Command+S or Ctrl+S. A dot marks modified classes.
    Returning to **View**, selecting another class or APK, reloading, building
@@ -411,7 +479,7 @@ or Ctrl on Windows and Linux with the following keys.
 | O | Open APK |
 | Shift+O | Open a decoded folder in Build APK |
 | Grave accent | Toggle the console |
-| 1–9 | Select a tab in sidebar order (2 opens Explore Smali Code) |
+| 1–9 | Select a tab in sidebar order (2 opens Explore Code) |
 | , | Open Settings |
 | Enter | Run the current tab's main action when available |
 | S | Save the edited class |
@@ -524,14 +592,14 @@ counts a matching line once even if several patterns match. Priority comes
 from the rule set. A match can be legitimate and requires review. Counts
 exclude blank lines and full-line comments. Reports omit matched literals
 and code locations for these categories. Click a category row to expand its explanation and counts by DEX.
-For a direct APK scan, choose **Explore Smali Code** next to a DEX to
+For a direct APK scan, choose **Explore Code** next to a DEX to
 browse its classes. Clear the class filter to browse the entire APK again.
 The link checks the APK fingerprint and opens the DEX class list without
 selecting a particular match. Scanning takes a temporary copy of the APK.
 Folder scans and imported reports have no verified APK link.
 
 SQL and web categories also show up to 10,000 session-only Smali file and
-line references per category. For direct APK scans, use **Explore Smali Code**
+line references per category. For direct APK scans, use **Explore Code**
 beside a reference to open the class, scroll to the matching line and
 highlight it. The link checks both the APK and class contents. Saved edits
 that change the class invalidate the line reference. Copy a reference to locate it in a matching

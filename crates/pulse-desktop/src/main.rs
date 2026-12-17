@@ -7,6 +7,8 @@ mod explorer;
 mod feedback;
 mod fixture;
 mod menubar;
+#[cfg(any(windows, target_os = "macos"))]
+mod native;
 mod navigation;
 mod overview_ui;
 mod palette;
@@ -107,7 +109,7 @@ fn main() -> iced::Result {
         App::view,
     )
     .title(|app: &App| app.tr("AppTitle").to_owned())
-    .theme(|app: &App| design::theme(app.settings.theme_mode == "light_mode"))
+    .theme(|app: &App| design::selected(&app.settings.theme_mode))
     .default_font(design::UI)
     .subscription(App::subscription)
     .exit_on_close_request(false)
@@ -130,6 +132,12 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    #[cfg(any(windows, target_os = "macos"))]
+    NativeInit(iced::window::Id),
+    #[cfg(any(windows, target_os = "macos"))]
+    NativeCommand(String),
+    #[cfg(any(windows, target_os = "macos"))]
+    NativeReady(bool),
     CopyNotice(String),
     WindowWidth(f32),
     Notice(&'static str),
@@ -140,6 +148,7 @@ enum Msg {
     Blocked,
 
     Menu(Option<usize>),
+    Archive(explorer::archive::Action),
     Palette(palette::Action),
     MenuKey(iced::keyboard::key::Named),
     ToggleConsole,
@@ -148,6 +157,7 @@ enum Msg {
     Close,
     Checkpoint,
     Rail,
+    RailWidth(f32),
     Overview,
     OverviewReady(u64, Result<Arc<overview_ui::Info>, String>),
     CopyInfo(String),
@@ -215,7 +225,7 @@ enum Msg {
     Edit(Field, String),
     Browse(Field),
     Devices(bool),
-    Light(bool),
+    SetTheme(&'static str),
     Save,
     Install(Download),
     Installed(Download, Result<PathBuf, String>),
@@ -236,6 +246,7 @@ struct App {
     compact: bool,
     wide_override: bool,
     rail: bool,
+    rail_width: f32,
     overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
     palette: Option<palette::Panel>,
@@ -270,6 +281,8 @@ struct App {
     status: String,
     console: String,
     menu: Option<usize>,
+    #[cfg(any(windows, target_os = "macos"))]
+    native: native::State,
     menu_cursor: Option<usize>,
     console_open: Option<bool>,
     console_filter: String,
@@ -302,6 +315,7 @@ impl App {
             compact: false,
             wide_override: false,
             rail: false,
+            rail_width: 306.,
             overview: Default::default(),
             prompt: None,
             last_session: vec![],
@@ -341,6 +355,8 @@ impl App {
             folder: String::new(),
             console: String::new(),
             menu: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            native: Default::default(),
             menu_cursor: None,
             console_open: None,
             console_filter: String::new(),
@@ -401,6 +417,11 @@ impl App {
             Subscription::none()
         };
         Subscription::batch([
+            if self.explorer.dock_animating() {
+                iced::window::frames().map(|_| Msg::Tick)
+            } else {
+                Subscription::none()
+            },
             events,
             iced::event::listen_with(|ev, _, _| match ev {
                 iced::Event::Window(iced::window::Event::Resized(size)) => {
@@ -408,6 +429,10 @@ impl App {
                 }
                 _ => None,
             }),
+            #[cfg(any(windows, target_os = "macos"))]
+            iced::window::open_events().map(Msg::NativeInit),
+            #[cfg(any(windows, target_os = "macos"))]
+            Subscription::run(native::events),
             menu_keys,
             if self.toast.is_some() {
                 iced::time::every(Duration::from_millis(300)).map(|_| Msg::Expire)
@@ -417,6 +442,19 @@ impl App {
             if self.page == Explore && self.explorer.check_due() && self.running.is_none() {
                 iced::time::every(Duration::from_millis(250))
                     .map(|_| explorer::review::msg(explorer::review::Action::Tick))
+            } else {
+                Subscription::none()
+            },
+            if self.explorer.archive_dragging() {
+                iced::event::listen_with(|event, _, _| match event {
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    ))
+                    | iced::Event::Window(iced::window::Event::Unfocused) => {
+                        Some(Msg::Archive(explorer::archive::Action::End))
+                    }
+                    _ => None,
+                })
             } else {
                 Subscription::none()
             },
@@ -435,6 +473,7 @@ impl App {
             },
             if self.page == Explore
                 && !self.overview.visible
+                && !self.explorer.in_archive()
                 && self.menu.is_none()
                 && !self.show_prompt()
                 && !self.work_prompt()
@@ -482,6 +521,31 @@ impl App {
     }
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
+        let hidden = self.explorer.dock_hidden();
+        let task = self.handle(msg);
+        self.explorer.animate_dock(hidden);
+        #[cfg(any(windows, target_os = "macos"))]
+        let task = Task::batch([task, self.sync_native()]);
+        task
+    }
+    fn handle(&mut self, msg: Msg) -> Task<Msg> {
+        #[cfg(any(windows, target_os = "macos"))]
+        match &msg {
+            Msg::NativeInit(id) => {
+                self.native.window = Some(*id);
+                return Task::none();
+            }
+            Msg::NativeReady(ok) => {
+                self.native.ready = *ok;
+                return Task::none();
+            }
+            Msg::NativeCommand(k) => {
+                return self
+                    .native_command(k)
+                    .map_or_else(Task::none, |m| self.handle(m));
+            }
+            _ => {}
+        }
         if !matches!(
             &msg,
             Msg::Tick
@@ -507,6 +571,8 @@ impl App {
             self.menu = None;
         }
         match msg {
+            #[cfg(any(windows, target_os = "macos"))]
+            Msg::NativeInit(_) | Msg::NativeCommand(_) | Msg::NativeReady(_) => unreachable!(),
             Msg::Palette(a) => return self.palette_event(a),
             Msg::CopyNotice(label) => {
                 self.toast = Some(feedback::Toast::copied(label));
@@ -721,6 +787,7 @@ impl App {
                     Err(e) => self.status = self.tr_error(&e),
                 }
             }
+            Msg::Archive(a) => return self.archive_event(a),
             Msg::Explorer(event) => return self.dispatch_explorer(event),
             _ if self.running.is_some() => (),
             Msg::Shortcut(action) => return self.shortcut(action),
@@ -821,6 +888,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Msg::RailWidth(w) => self.rail_width = w.clamp(270., 430.),
             Msg::Rail if self.compact => self.wide_override = !self.wide_override,
             Msg::Rail => self.rail = !self.rail,
             Msg::Overview => return self.overview_task(),
@@ -1034,9 +1102,7 @@ impl App {
                     self.reset_device();
                 }
             }
-            Msg::Light(on) => {
-                self.settings.theme_mode = if on { "light_mode" } else { "dark_mode" }.into()
-            }
+            Msg::SetTheme(mode) => self.settings.theme_mode = mode.into(),
             Msg::Save => {
                 self.status =
                     match profile::root().and_then(|root| profile::save(&root, &self.settings)) {
@@ -1547,7 +1613,7 @@ impl App {
             return self.small_rail(height);
         }
         let idle = self.running.is_none();
-        let theme = design::theme(self.settings.theme_mode == "light_mode");
+        let theme = design::selected(&self.settings.theme_mode);
         let accent = theme.palette().primary;
         // Height here excludes the menu. Allow for the APK overview and all nine tools.
         let (gap, pad): (u16, u16) = if height >= 830. {
@@ -1605,7 +1671,7 @@ impl App {
                             move |t: &Theme| container::Style::default().background(if active {
                                 design::highlight(t)
                             } else {
-                                accent
+                                iced::Color::TRANSPARENT
                             })
                         ),
                         icon(glyph).style(move |t: &Theme, _| iced::widget::svg::Style {
@@ -1658,7 +1724,7 @@ impl App {
     }
     fn view(&self) -> Element<'_, Msg> {
         let idle = self.running.is_none();
-        let theme = design::theme(self.settings.theme_mode == "light_mode");
+        let theme = design::selected(&self.settings.theme_mode);
         let accent = theme.palette().primary;
         if self.page == Explore
             && self.explorer.fullscreen()
@@ -2022,7 +2088,11 @@ impl App {
             ))
         }
         let sidebar = iced::widget::responsive(|size| self.sidebar(size.height))
-            .width(if self.narrow_rail() { 72 } else { 306 })
+            .width(if self.narrow_rail() {
+                72.
+            } else {
+                self.rail_width
+            })
             .height(Fill);
         let main: Element<Msg> = if self.overview.visible {
             self.overview_view()
@@ -2039,9 +2109,9 @@ impl App {
                 .into()
         };
         let body = if self.lang() == 8 {
-            row![main, sidebar]
+            row![main, self.rail_grip(), sidebar]
         } else {
-            row![sidebar, main]
+            row![sidebar, self.rail_grip(), main]
         };
         self.with_startup_dialog(self.with_menubar(body.height(Fill).into()))
     }

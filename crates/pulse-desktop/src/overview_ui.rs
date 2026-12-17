@@ -205,7 +205,21 @@ impl App {
             )
         ]
         .align_x(iced::Center)
-        .spacing(if height < 590. { 4 } else { 10 });
+        .spacing(if height < 660. { 4 } else { 10 });
+        if self.page == Explore && !self.apk.is_empty() && !self.overview.visible {
+            use explorer::archive::Action;
+            items = items
+                .push(design::tool(
+                    design::BUILD,
+                    self.tr("ArchiveFiles"),
+                    Some(Msg::Archive(Action::Show)),
+                ))
+                .push(design::tool(
+                    design::DECODE,
+                    self.tr("ExploreSmali"),
+                    Some(Msg::Archive(Action::Code)),
+                ));
+        }
         for (page, key, glyph) in navigation::PAGES {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
@@ -222,7 +236,7 @@ impl App {
                     }),
                 )
                 .style(move |t, status| design::nav(t, status, active))
-                .padding(if height < 590. { 6 } else { 10 })
+                .padding(if height < 660. { 6 } else { 10 })
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
                 container(text(self.tr(key)).size(14))
                     .padding(7)

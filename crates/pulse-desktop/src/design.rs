@@ -10,19 +10,62 @@ pub const MEDIUM: Font = Font {
     ..UI
 };
 
+pub const THEMES: [&str; 7] = [
+    "dark_mode",
+    "light_mode",
+    "dracula",
+    "nord",
+    "github_dark",
+    "one_dark",
+    "darcula",
+];
+pub fn selected(mode: &str) -> Theme {
+    match mode {
+        "dracula" => Theme::Dracula,
+        "nord" => Theme::Nord,
+        "github_dark" => Theme::custom(
+            "GitHub Dark",
+            Palette {
+                background: color!(0x0d1117),
+                text: color!(0xe6edf3),
+                primary: color!(0x58a6ff),
+                ..Palette::DARK
+            },
+        ),
+        "darcula" => Theme::custom(
+            "Darcula",
+            Palette {
+                background: color!(0x2b2b2b),
+                text: color!(0xa9b7c6),
+                primary: color!(0x6fa7da),
+                ..Palette::DARK
+            },
+        ),
+        "one_dark" => Theme::custom(
+            "One Dark",
+            Palette {
+                background: color!(0x282c34),
+                text: color!(0xabb2bf),
+                primary: color!(0xc678dd),
+                ..Palette::DARK
+            },
+        ),
+        _ => theme(mode == "light_mode"),
+    }
+}
 pub fn theme(light: bool) -> Theme {
     let palette = if light {
         Palette {
-            background: color!(0xf7faff),
+            background: color!(0xf8f9fb),
             text: color!(0x202329),
-            primary: color!(0x007c91),
+            primary: color!(0x225fb8),
             ..Palette::LIGHT
         }
     } else {
         Palette {
-            background: color!(0x05070d),
-            text: color!(0xf4f7ff),
-            primary: color!(0x00d9ff),
+            background: color!(0x191c22),
+            text: color!(0xe3e7ee),
+            primary: color!(0x83b7ff),
             ..Palette::DARK
         }
     };
@@ -36,17 +79,24 @@ fn surface(t: &Theme, light: Color, dark: Color) -> Color {
         light
     }
 }
+fn themed_surface(t: &Theme, light: Color, dark: Color) -> Color {
+    if t.extended_palette().is_dark && t.palette().background != color!(0x191c22) {
+        t.extended_palette().background.weak.color
+    } else {
+        surface(t, light, dark)
+    }
+}
 pub fn panel(t: &Theme) -> container::Style {
     container::Style::default()
-        .background(surface(t, Color::WHITE, color!(0x0c101a)))
+        .background(themed_surface(t, Color::WHITE, color!(0x20232b)))
         .border(Border::default().rounded(9).width(1).color(surface(
             t,
-            color!(0xb8d8e6),
-            color!(0x1c2a40),
+            color!(0xd4dae3),
+            color!(0x343945),
         )))
 }
 pub fn rail(t: &Theme) -> container::Style {
-    container::Style::default().background(surface(t, color!(0xeef4ff), color!(0x080b12)))
+    container::Style::default().background(themed_surface(t, color!(0xeff1f5), color!(0x22262f)))
 }
 pub fn console(t: &Theme) -> container::Style {
     panel(t)
@@ -54,40 +104,24 @@ pub fn console(t: &Theme) -> container::Style {
         .color(surface(t, color!(0x006e3a), color!(0x39ff88)))
 }
 pub fn highlight(t: &Theme) -> Color {
-    surface(t, color!(0xb0007c), color!(0xb292ff))
+    surface(t, color!(0x265eb6), t.palette().primary)
 }
 
 pub fn nav(t: &Theme, status: button::Status, active: bool) -> button::Style {
     let mut style = button::text(t, status);
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (bg, edge, label) = if active {
-        (
-            surface(t, color!(0xffc1ef), color!(0x20104a)),
-            surface(t, color!(0xb0007c), color!(0x7a2cff)),
-            surface(t, color!(0x6f004f), color!(0xf4f7ff)),
-        )
+    let palette = t.palette();
+    style.background = if active {
+        Some(palette.primary.scale_alpha(0.16).into())
     } else if hovered {
-        (
-            surface(t, color!(0xfce0f6), color!(0x111827)),
-            highlight(t),
-            highlight(t),
-        )
+        Some(palette.text.scale_alpha(0.07).into())
     } else {
-        (
-            surface(t, color!(0xddf8ff), color!(0x0a2636)),
-            t.palette().primary,
-            surface(t, color!(0x005e70), t.palette().primary),
-        )
+        None
     };
-    style.background = Some(bg.into());
-    style.text_color = label;
-    style.border = Border::default()
-        .rounded(if active { 4 } else { 10 })
-        .width(1)
-        .color(edge);
+    style.text_color = if active { highlight(t) } else { palette.text };
+    style.border = Border::default().rounded(6);
     style
 }
-
 pub fn support(t: &Theme, status: button::Status) -> button::Style {
     let mut style = nav(t, status, false);
     style.text_color = highlight(t);
@@ -146,7 +180,7 @@ pub fn secondary(t: &Theme, status: button::Status) -> button::Style {
             t.palette().text,
         ),
         button::Status::Active => (
-            surface(t, color!(0xe1e8ed), color!(0x34373c)),
+            surface(t, color!(0xe9edf4), color!(0x303641)),
             t.palette().text,
         ),
         button::Status::Disabled => (
@@ -160,7 +194,7 @@ pub fn secondary(t: &Theme, status: button::Status) -> button::Style {
         Border::default()
             .rounded(6)
             .width(1)
-            .color(surface(t, color!(0xc9d3da), color!(0x494d52)));
+            .color(surface(t, color!(0xd2d8e1), color!(0x454e5b)));
     style
 }
 
@@ -232,11 +266,11 @@ pub fn code_tab(
     let accent = t.palette().primary;
     let mut style = container::Style::default()
         .background(if active {
-            surface(t, Color::WHITE, color!(0x1c2535))
+            surface(t, Color::WHITE, color!(0x323c4e))
         } else if hover || target {
             surface(t, color!(0xe9f0fa), color!(0x151d2b))
         } else {
-            surface(t, color!(0xf2f5fa), color!(0x0b101a))
+            surface(t, color!(0xf2f5fa), color!(0x22262f))
         })
         .border(
             Border::default()
@@ -269,4 +303,40 @@ pub fn code_tab(
         });
     }
     style
+}
+
+pub const PIN: &str = "M7 3h10l-2 8 4 4H5l4-4zM12 15v6";
+pub const UNPIN: &str = "M3 3l18 18M10 3h7l-2 7M8 8l1 3-4 4h10M12 15v6";
+pub const SWAP: &str = "M4 7h16l-4-4M20 17H4l4 4";
+pub const SEARCH: &str = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6";
+pub const OPTIONS: &str = "M3 7h4M11 7h10M7 5h4v4H7zM3 17h10M17 17h4M13 15h4v4h-4z";
+pub fn toolbar(t: &Theme) -> container::Style {
+    container::Style::default()
+        .background(surface(t, color!(0xeff2f6), color!(0x252931)))
+        .border(Border::default().rounded(5))
+}
+pub fn segment(t: &Theme, status: button::Status) -> button::Style {
+    let mut style = secondary(t, status);
+    style.background = Some(surface(t, color!(0xdceaff), color!(0x324969)).into());
+    style.text_color = surface(t, color!(0x124c99), color!(0xe1edff));
+    style.border = Border::default()
+        .rounded(5)
+        .width(1)
+        .color(t.palette().primary.scale_alpha(0.5));
+    style
+}
+
+#[test]
+fn themes_have_distinct_backgrounds_and_safe_fallback() {
+    for (i, name) in THEMES.iter().enumerate() {
+        let t = selected(name);
+        assert_eq!(t.extended_palette().is_dark, i != 1);
+        for old in &THEMES[..i] {
+            assert_ne!(t.palette().background, selected(old).palette().background);
+        }
+    }
+    assert_eq!(
+        selected("unknown").palette().background,
+        theme(false).palette().background
+    );
 }

@@ -13,16 +13,25 @@ use iced::{
 #[derive(Default)]
 pub(super) struct Drag(Option<f32>);
 pub(super) enum Strip<'a> {
-    Divider(f32),
+    EditorMenu,
+    Rail(f32, bool),
+    Divider(f32, bool),
+    Handle(bool),
     Split(f32, f32),
     Map(&'a Explorer),
 }
 impl Widget<Msg, Theme, Renderer> for Strip<'_> {
     fn size(&self) -> Size<Length> {
+        if matches!(self, Self::EditorMenu) {
+            return Size::new(Length::Fill, Length::Fill);
+        }
+        if matches!(self, Self::Handle(_)) {
+            return Size::new(Length::Fill, Length::Fixed(28.));
+        }
         Size::new(
             Length::Fixed(match self {
-                Self::Divider(_) | Self::Split(..) => 12.,
-                Self::Map(_) => 58.,
+                Self::Rail(..) | Self::Divider(..) | Self::Handle(_) | Self::Split(..) => 12.,
+                Self::EditorMenu | Self::Map(_) => 58.,
             }),
             Length::Fill,
         )
@@ -49,17 +58,49 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         _: &Rectangle,
     ) {
         let bounds = layout.bounds();
+        if matches!(self, Self::EditorMenu) {
+            if matches!(
+                event,
+                iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
+            ) && cursor.is_over(bounds)
+                && let Some(p) = cursor.position()
+            {
+                shell.publish(super::selection::msg(super::selection::Action::EditorMenu(
+                    p,
+                )));
+                shell.capture_event();
+            }
+            return;
+        }
         let drag = &mut tree.state.downcast_mut::<Drag>().0;
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if cursor.is_over(bounds) =>
             {
                 *drag = Some(match self {
-                    Self::Divider(w) | Self::Split(w, _) => cursor.position().unwrap().x - *w,
-                    Self::Map(_) => 0.,
+                    Self::Rail(w, true) | Self::Divider(w, true) => {
+                        cursor.position().unwrap().x + *w
+                    }
+                    Self::Rail(w, false) | Self::Divider(w, false) | Self::Split(w, _) => {
+                        cursor.position().unwrap().x - *w
+                    }
+                    Self::Handle(_) => cursor.position().unwrap().x,
+                    Self::EditorMenu | Self::Map(_) => 0.,
                 });
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if drag.is_some() => (),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if matches!(self, Self::Handle(_)) =>
+            {
+                if let (Self::Handle(right), Some(origin), Some(end)) =
+                    (self, drag.take(), cursor.position())
+                    && (end.x - origin) * if *right { -1. } else { 1. } > 72.
+                {
+                    shell.publish(super::studio::msg(super::studio::Action::Move));
+                    shell.capture_event()
+                }
+                return;
+            }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | iced::Event::Window(iced::window::Event::Unfocused) => {
                 *drag = None;
@@ -72,7 +113,20 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 Self::Split(_, width) => {
                     Action::Ratio((point.x - drag.unwrap_or_default()) / width.max(1.))
                 }
-                Self::Divider(_) => Action::Width(point.x - drag.unwrap_or_default()),
+                Self::EditorMenu | Self::Handle(_) => {
+                    shell.capture_event();
+                    return;
+                }
+                Self::Rail(_, right) => {
+                    shell.publish(Msg::RailWidth(
+                        (point.x - drag.unwrap_or_default()) * if *right { -1. } else { 1. },
+                    ));
+                    shell.capture_event();
+                    return;
+                }
+                Self::Divider(_, right) => Action::Width(
+                    (point.x - drag.unwrap_or_default()) * if *right { -1. } else { 1. },
+                ),
                 Self::Map(_) => {
                     Action::Map(((point.y - bounds.y) / bounds.height.max(1.)).clamp(0., 1.))
                 }
@@ -91,7 +145,11 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
     ) -> mouse::Interaction {
         if cursor.is_over(layout.bounds()) || tree.state.downcast_ref::<Drag>().0.is_some() {
             match self {
-                Self::Divider(_) | Self::Split(..) => mouse::Interaction::ResizingHorizontally,
+                Self::Handle(_) => mouse::Interaction::Grab,
+                Self::Rail(..) | Self::Divider(..) | Self::Split(..) => {
+                    mouse::Interaction::ResizingHorizontally
+                }
+                Self::EditorMenu => mouse::Interaction::None,
                 Self::Map(_) => mouse::Interaction::Pointer,
             }
         } else {
@@ -108,6 +166,9 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         cursor: mouse::Cursor,
         _: &Rectangle,
     ) {
+        if matches!(self, Self::EditorMenu) {
+            return;
+        }
         let b = layout.bounds();
         let palette = t.palette();
         let mut rect = |x: f32, y: f32, w: f32, h: f32, c: Color| {
@@ -128,6 +189,20 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 )
             }
         };
+        if matches!(self, Self::Handle(_)) {
+            let dragging = tree.state.downcast_ref::<Drag>().0.is_some();
+            let color = if dragging || cursor.is_over(b) {
+                palette.primary
+            } else {
+                palette.text.scale_alpha(0.45)
+            };
+            for i in 0..(b.width / 6.) as usize {
+                for y in [10., 15.] {
+                    rect(i as f32 * 6. + 3., y, 2., 2., color)
+                }
+            }
+            return;
+        }
         let Self::Map(e) = self else {
             let active = cursor.is_over(b) || tree.state.downcast_ref::<Drag>().0.is_some();
             rect(

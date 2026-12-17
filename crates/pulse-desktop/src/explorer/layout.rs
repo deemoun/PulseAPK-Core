@@ -12,6 +12,7 @@ pub(super) struct Layout {
     pub formatted: bool,
     pub collapse: bool,
     pub hide: bool,
+    pub blocks: BTreeMap<usize, usize>,
     pub methods: BTreeMap<usize, usize>,
     pub folded: BTreeSet<usize>,
     // Source index and whether this row is display-only space before that line.
@@ -22,12 +23,43 @@ fn directive(s: &str) -> bool {
 }
 impl Layout {
     pub(super) fn index(&mut self, src: &Source, java: bool) {
+        self.blocks.clear();
+        let mut nested = vec![];
         self.methods.clear();
         self.folded.clear();
         let mut start = None;
         for i in 0..src.rows.len() {
             let line = src.line(i);
             let s = line.trim();
+            if java {
+                if (s.starts_with('}') || s == "};")
+                    && let Some(first) = nested.pop()
+                    && i > first + 1
+                {
+                    self.blocks.insert(first, i);
+                }
+                if s.ends_with('{') && !s.starts_with("//") {
+                    nested.push(i)
+                }
+            } else {
+                let mut parts = s.split_whitespace();
+                match parts.next() {
+                    Some(".annotation" | ".array-data" | ".packed-switch" | ".sparse-switch") => {
+                        nested.push(i)
+                    }
+                    Some(".end")
+                        if matches!(
+                            parts.next(),
+                            Some("annotation" | "array-data" | "packed-switch" | "sparse-switch")
+                        ) =>
+                    {
+                        if let Some(first) = nested.pop() {
+                            self.blocks.insert(first, i);
+                        }
+                    }
+                    _ => (),
+                }
+            }
             // PulseDEX emits Java member declarations at indentation depth one.
             // PulseDEX emits bodyless declarations and static initializers as well.
             let member = java
@@ -54,6 +86,7 @@ impl Layout {
                 self.methods.insert(n, i);
             }
         }
+        self.blocks.extend(&self.methods);
     }
     pub(super) fn build(&mut self, src: &Source, java: bool) {
         self.rows.clear();
@@ -98,7 +131,7 @@ impl Layout {
             self.rows.push((i, false));
             prev = s;
             i = if self.folded.contains(&i) {
-                self.methods[&i] + 1
+                self.blocks[&i] + 1
             } else {
                 i + 1
             };
@@ -133,11 +166,11 @@ impl Explorer {
     }
     pub(super) fn reveal(&mut self, line: usize) {
         let mut changed = false;
-        if let Some((&start, &end)) = self.layout.methods.range(..line).next_back()
-            && line <= end
-        {
-            changed = self.layout.folded.remove(&start);
-        }
+        let before = self.layout.folded.len();
+        self.layout.folded.retain(|start| {
+            *start >= line || self.layout.blocks.get(start).is_some_and(|end| *end < line)
+        });
+        changed |= before != self.layout.folded.len();
         if self.prefs.collapse
             && self.java.as_ref().is_some_and(|j| {
                 line < j.source.rows.len() && j.source.line(line).starts_with("import ")
@@ -168,14 +201,14 @@ impl Explorer {
         match c {
             Change::Format(v) => l.formatted = v,
             Change::Hide(v) => l.hide = v,
-            Change::Fold(i) if l.methods.get(&i).is_some_and(|end| *end > i) => {
+            Change::Fold(i) if l.blocks.get(&i).is_some_and(|end| *end > i) => {
                 if !l.folded.remove(&i) {
                     l.folded.insert(i);
                 }
             }
             Change::All(true) => {
                 l.folded = l
-                    .methods
+                    .blocks
                     .iter()
                     .filter_map(|(&i, &end)| (i < end).then_some(i))
                     .collect()
@@ -194,9 +227,8 @@ impl Explorer {
             .layout
             .folded
             .range(..first)
-            .next_back()
             .copied()
-            .filter(|n| self.layout.methods[n] >= first)
+            .find(|n| self.layout.blocks[n] >= first)
             .unwrap_or(first);
         self.code.offset.y = self.layout.position(anchor) as f32 * self.height();
         operation::scroll_to(SOURCE, self.code.offset)
@@ -231,17 +263,16 @@ impl App {
             );
         }
         let fold = l
-            .methods
+            .blocks
             .iter()
             .any(|(s, end)| s < end && !l.folded.contains(s));
-        bar.push(space().width(Fill))
-            .push(
-                button(text(self.tr(if fold { "FoldMethods" } else { "ExpandMethods" })).size(13))
-                    .style(design::secondary)
-                    .on_press_maybe((!l.methods.is_empty()).then_some(msg(Change::All(fold)))),
-            )
-            .wrap()
-            .into()
+        bar.push(
+            button(text(self.tr(if fold { "FoldMethods" } else { "ExpandMethods" })).size(13))
+                .style(design::secondary)
+                .on_press_maybe((!l.blocks.is_empty()).then_some(msg(Change::All(fold)))),
+        )
+        .wrap()
+        .into()
     }
 }
 #[cfg(test)]
@@ -267,6 +298,15 @@ mod tests {
         assert_eq!(e.layout.original(e.layout.position(2)), 2);
         assert!(e.layout.folded.is_empty());
         assert_eq!(e.source.unwrap().text.as_bytes(), raw.as_bytes());
+    }
+    #[test]
+    fn nested_folding_reveals_selected_member() {
+        let mut e=Explorer{source:Some(Arc::new(Source::new(".method public run()V\n.annotation runtime Ldemo/A;\nvalue = 4\n.end annotation\nreturn-void\n.end method".into()).unwrap())),..Default::default()};
+        e.relayout(true);
+        let _ = e.layout_event(Change::All(true));
+        assert_eq!(e.layout.folded.len(), 2);
+        e.reveal(2);
+        assert!(e.layout.folded.is_empty());
     }
     #[test]
     fn java_folds_outer_method_only() {

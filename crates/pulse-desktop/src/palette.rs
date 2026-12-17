@@ -7,6 +7,7 @@ pub(super) enum Mode {
     Shortcuts,
     Recent,
     Classes,
+    Quick,
     Edited,
     Tab(usize),
 }
@@ -126,7 +127,7 @@ impl App {
                     }
                 }
             }
-            Mode::Classes | Mode::Edited => {
+            Mode::Quick | Mode::Classes | Mode::Edited => {
                 return p
                     .classes
                     .iter()
@@ -137,6 +138,8 @@ impl App {
                             self.explorer.tab_name(id).to_owned(),
                             if p.mode == Mode::Edited {
                                 explorer::review::msg(explorer::review::Action::Open(id))
+                            } else if p.mode == Mode::Quick {
+                                Msg::Explorer(explorer::Event::Select(id))
                             } else {
                                 work(W::Separate(id))
                             },
@@ -172,7 +175,7 @@ impl App {
                 start: 0,
                 classes: if mode == Mode::Edited {
                     self.explorer.edited_ids("")
-                } else if mode == Mode::Classes {
+                } else if matches!(mode, Mode::Classes | Mode::Quick) {
                     self.explorer.class_ids("")
                 } else {
                     vec![]
@@ -193,7 +196,7 @@ impl App {
                 if p.mode == Mode::Edited {
                     p.classes = self.explorer.edited_ids(&s.trim().to_lowercase());
                     p.start = 0;
-                } else if p.mode == Mode::Classes {
+                } else if matches!(p.mode, Mode::Classes | Mode::Quick) {
                     p.classes = self.explorer.class_ids(&s.trim().to_lowercase());
                     p.start = 0;
                 }
@@ -241,6 +244,7 @@ impl App {
         let title = match p.mode {
             Mode::Shortcuts => self.tr("Shortcuts"),
             Mode::Edited => self.tr("EditedClasses"),
+            Mode::Quick => self.tr("QuickOpen"),
             Mode::Classes => self.tr("NewClassTab"),
             Mode::Commands => self.tr("CommandPalette"),
             Mode::Recent => self.tr("RecentApks"),

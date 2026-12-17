@@ -52,6 +52,7 @@ impl Options {
 pub(crate) struct Pos(pub usize, pub usize);
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
+    EditorMenu(Point),
     Press(bool, Pos, usize, Point, bool),
     Move(bool, Pos),
     Blur,
@@ -132,6 +133,11 @@ impl App {
             e.selection.menu = None;
         }
         match a {
+            EditorMenu(point) => {
+                if e.editor.is_some() {
+                    e.selection.menu = Some(point)
+                }
+            }
             Press(second, pos, at, point, right) => {
                 let Pos(i, x) = pos;
                 let Some(src) = e.pane_source(second).filter(|s| i < s.rows.len()) else {
@@ -251,39 +257,131 @@ impl App {
             let mut list = iced::widget::column![].spacing(2);
             let method = e.current_method().is_some();
             let symbol = !e.tools.symbol.is_empty();
-            for (label, action, enabled) in [
-                (
-                    self.tr("Copy").to_owned(),
-                    msg(Action::Copy),
-                    e.has_selection(),
-                ),
-                (self.tr("FindCode").to_owned(), msg(Action::Find), true),
-                (
-                    format!("{} Smali", self.tr("CopyAs")),
-                    extra::msg(extra::Action::CopyMethod(false)),
-                    method,
-                ),
-                (
-                    format!("{} Java", self.tr("CopyAs")),
-                    extra::msg(extra::Action::CopyMethod(true)),
-                    method,
-                ),
-                (
-                    self.tr("CopySignature").to_owned(),
-                    review::msg(review::Action::CopySignature),
-                    method,
-                ),
-                (
-                    self.tr("CodeDef").to_owned(),
-                    Msg::Explorer(Event::Tools(tools::Action::Lookup(false))),
-                    symbol,
-                ),
-                (
-                    self.tr("CodeRefs").to_owned(),
-                    Msg::Explorer(Event::Tools(tools::Action::Lookup(true))),
-                    symbol,
-                ),
-            ] {
+            let commands = if e.editor.is_some() {
+                use lines::Command::*;
+                vec![
+                    (
+                        self.tr("UndoEdit").to_owned(),
+                        work::msg(work::Action::Travel(false)),
+                        true,
+                    ),
+                    (
+                        self.tr("RedoEdit").to_owned(),
+                        work::msg(work::Action::Travel(true)),
+                        true,
+                    ),
+                    (
+                        self.tr("DuplicateLines").to_owned(),
+                        lines::msg(Duplicate),
+                        true,
+                    ),
+                    (
+                        self.tr("CommentLines").to_owned(),
+                        lines::msg(Comment),
+                        true,
+                    ),
+                    (
+                        format!("{}    Alt+↑", self.tr("MoveUpLines")),
+                        lines::msg(Up),
+                        true,
+                    ),
+                    (
+                        format!("{}    Alt+↓", self.tr("MoveDownLines")),
+                        lines::msg(Down),
+                        true,
+                    ),
+                    (
+                        self.tr("ReplaceText").to_owned(),
+                        work::msg(work::Action::Replace),
+                        true,
+                    ),
+                    (
+                        self.tr("GoLine").to_owned(),
+                        work::msg(work::Action::Go),
+                        true,
+                    ),
+                    (
+                        self.tr("CheckSmali").to_owned(),
+                        review::msg(review::Action::Check),
+                        true,
+                    ),
+                    (
+                        self.tr("LocalDiff").to_owned(),
+                        review::msg(review::Action::Diff),
+                        true,
+                    ),
+                ]
+            } else {
+                vec![
+                    (
+                        self.tr("CodeOptions").to_owned(),
+                        studio::msg(studio::Action::Options),
+                        true,
+                    ),
+                    (
+                        self.tr("ExportJava").to_owned(),
+                        extra::msg(extra::Action::Export),
+                        true,
+                    ),
+                    (
+                        self.tr("CodeSplit").to_owned(),
+                        browser::msg(browser::Action::Split),
+                        true,
+                    ),
+                    (
+                        self.tr("Copy").to_owned(),
+                        msg(Action::Copy),
+                        e.has_selection(),
+                    ),
+                    (self.tr("FindCode").to_owned(), msg(Action::Find), true),
+                    (
+                        format!("{} Smali", self.tr("CopyAs")),
+                        extra::msg(extra::Action::CopyMethod(false)),
+                        method,
+                    ),
+                    (
+                        format!("{} Java", self.tr("CopyAs")),
+                        extra::msg(extra::Action::CopyMethod(true)),
+                        method,
+                    ),
+                    (
+                        self.tr("CopySignature").to_owned(),
+                        review::msg(review::Action::CopySignature),
+                        method,
+                    ),
+                    (
+                        self.tr("CodeDef").to_owned(),
+                        Msg::Explorer(Event::Tools(tools::Action::Lookup(false))),
+                        symbol,
+                    ),
+                    (
+                        self.tr("CodeRefs").to_owned(),
+                        Msg::Explorer(Event::Tools(tools::Action::Lookup(true))),
+                        symbol,
+                    ),
+                ]
+            };
+            for (label, action, enabled) in commands {
+                let modifier = if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl+"
+                };
+                let label = if let Some((_, key)) = [
+                    ("Copy", "C"),
+                    ("DuplicateLines", "D"),
+                    ("CommentLines", "/"),
+                    ("ReplaceText", "H"),
+                    ("GoLine", "G"),
+                    ("CodeDef", "Click"),
+                ]
+                .iter()
+                .find(|(name, _)| self.tr(name) == label)
+                {
+                    format!("{label}     {modifier}{key}")
+                } else {
+                    label
+                };
                 list = list.push(
                     button(text(label).size(13))
                         .width(Fill)
@@ -292,9 +390,17 @@ impl App {
                         .on_press_maybe(enabled.then_some(action)),
                 );
             }
-            let menu = opaque(container(list).width(276).padding(5).style(design::panel));
+            let menu = opaque(
+                container(
+                    scrollable(list)
+                        .height(iced::Length::Fixed(350f32.min((size.height - 10.).max(1.)))),
+                )
+                .width(276)
+                .padding(5)
+                .style(design::panel),
+            );
             let pad = iced::Padding::default()
-                .top(point.y.clamp(0., (size.height - 258.).max(0.)))
+                .top(point.y.clamp(0., (size.height - 360.).max(0.)))
                 .left(point.x.clamp(0., (size.width - 280.).max(0.)));
             stack![
                 opaque(

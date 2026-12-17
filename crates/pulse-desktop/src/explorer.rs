@@ -1,16 +1,19 @@
 use super::*;
 mod appearance;
+pub(crate) mod archive;
 pub(crate) mod browser;
 mod edit;
 mod extra;
 mod java;
 mod layout;
+pub(crate) mod lines;
 mod recovery;
 mod render;
 pub(crate) mod review;
 pub(crate) mod selection;
 mod session;
 mod strip;
+pub(crate) mod studio;
 mod syntax;
 mod tools;
 pub(crate) mod work;
@@ -39,6 +42,7 @@ pub(super) struct Source {
     text: String,
     rows: Vec<Range<usize>>,
     width: f32,
+    tokens: syntax::Tokens,
 }
 impl Source {
     fn new(text: String) -> Result<Self, String> {
@@ -58,6 +62,7 @@ impl Source {
             text,
             rows,
             width: width as f32 * CELL_WIDTH + 96.,
+            tokens: Default::default(),
         })
     }
     fn line(&self, i: usize) -> &str {
@@ -73,6 +78,8 @@ pub(super) struct Snapshot {
 }
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    Lines(lines::Command),
+    Studio(studio::Action),
     Rendered(
         u64,
         u64,
@@ -94,6 +101,7 @@ pub(super) enum Event {
     Toggle,
     Save,
     Restore,
+    Complete(Option<String>),
     Edit(text_editor::Action),
     Build(bool),
     Select(usize),
@@ -119,6 +127,14 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    archive: archive::State,
+    suggestions: Vec<String>,
+    dock: studio::Dock,
+    motion: Option<(std::time::Instant, f32)>,
+    problems: bool,
+    issue_page: usize,
+    global: bool,
+    options_open: bool,
     renderer: render::Renderer,
     prefs: appearance::Prefs,
     appearance: bool,
@@ -409,12 +425,21 @@ impl App {
             e.confirm = false
         }
         match event {
+            Event::Studio(a) => return e.studio(a),
             Event::Appearance(a) => return self.appearance_event(a),
             Event::Work(a) => return self.work_event(a),
             Event::Extra(a) => return self.extra_event(a),
             Event::Browse(a) => return self.browse(a),
             Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
-            Event::Edit(action) => e.editor_action(action),
+            Event::Lines(cmd) => e.edit_lines(cmd),
+            Event::Complete(chosen) => {
+                e.complete(chosen);
+                return operation::focus("smali-editor");
+            }
+            Event::Edit(action) => {
+                e.suggestions.clear();
+                e.editor_action(action)
+            }
             Event::SwitchView if e.source.is_some() => {
                 e.browser.split = false;
                 return e.switch_view();
@@ -567,8 +592,12 @@ impl App {
                 }
                 e.review.invalidate(false);
                 e.token_column = None;
+                e.suggestions.clear();
                 e.occurrence.clear();
                 e.renderer.pending = None;
+                if e.dock.auto_hide {
+                    e.dock.hidden = true
+                }
                 e.open_tab(id);
                 let scroll = e.tab_scroll(id);
                 e.browser.other = None;
@@ -631,6 +660,7 @@ impl App {
                         };
                         e.refresh_markers();
                         if let Some(r) = &e.resume {
+                            e.dock = r.dock;
                             e.prefs = r.prefs;
                             e.layout.formatted = r.formatted;
                             e.java_style = if r.conservative {
@@ -695,7 +725,7 @@ impl App {
                                 e.layout.folded = r
                                     .folded
                                     .into_iter()
-                                    .filter(|i| e.layout.methods.contains_key(i))
+                                    .filter(|i| e.layout.blocks.contains_key(i))
                                     .collect();
                                 e.relayout(false);
                             }
@@ -784,15 +814,24 @@ impl App {
         Task::none()
     }
 
+    pub(crate) fn rail_grip(&self) -> Element<'_, Msg> {
+        if self.narrow_rail() {
+            return space().width(0).into();
+        }
+        Element::new(strip::Strip::Rail(self.rail_width, self.lang() == 8))
+    }
     pub(super) fn explorer_view(&self) -> Element<'_, Msg> {
         let e = &self.explorer;
         let action = Msg::Explorer;
+        if e.archive.open {
+            return self.archive_view();
+        }
         let error = || text(e.error.as_deref().unwrap_or(self.tr("Reading"))).size(14);
         let Some(index) = &e.index else {
             if self.apk.is_empty() {
                 return text(self.tr("DropApk")).into();
             }
-            let mut body = column![error()].spacing(12);
+            let mut body = column![error(), self.archive_button()].spacing(12);
             if e.indexing {
                 let (done, total) = *e.index_progress.lock().unwrap();
                 body = body.push(
@@ -813,7 +852,7 @@ impl App {
             return body.into();
         };
         if index.classes.is_empty() {
-            return text(self.tr("NoDex")).into();
+            return column![self.archive_button(), text(self.tr("NoDex"))].into();
         }
         let range = if e.browser.tab == browser::Tab::Classes && e.tools.report.is_none() {
             e.files.visible(e.filtered.len(), CLASS_HEIGHT)
@@ -831,21 +870,28 @@ impl App {
             let label = format!("{}  ·  {}", index.dex_names[class.dex], pkg);
             let active = e.selected == Some(id);
             let entry = button(
-                column![
-                    text(if e.edits.contains_key(&id) || active && e.dirty {
-                        format!("● {}", short(name, 22))
-                    } else {
-                        short(name, 25)
-                    })
-                    .size(14)
-                    .font(MEDIUM)
-                    .wrapping(iced::widget::text::Wrapping::None),
-                    text(short(&label, 37))
-                        .size(11)
-                        .style(design::muted)
-                        .wrapping(iced::widget::text::Wrapping::None)
+                row![
+                    design::icon(browser::class_icon(class.is_interface))
+                        .width(17)
+                        .height(17),
+                    column![
+                        text(if e.edits.contains_key(&id) || active && e.dirty {
+                            format!("● {}", short(name, 22))
+                        } else {
+                            short(name, 25)
+                        })
+                        .size(14)
+                        .font(MEDIUM)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                        text(short(&label, 37))
+                            .size(11)
+                            .style(design::muted)
+                            .wrapping(iced::widget::text::Wrapping::None)
+                    ]
+                    .spacing(3)
                 ]
-                .spacing(3),
+                .spacing(7)
+                .align_y(iced::Center),
             )
             .height(CLASS_HEIGHT)
             .width(Fill)
@@ -938,6 +984,11 @@ impl App {
             right = right.push(
                 row![
                     self.breadcrumb(n),
+                    design::tool(
+                        design::OPTIONS,
+                        self.tr("CodeOptions"),
+                        Some(studio::msg(studio::Action::Options))
+                    ),
                     container(row![segment("Smali", false), segment("Java", true)].spacing(2))
                         .padding(3)
                         .style(design::panel),
@@ -963,13 +1014,16 @@ impl App {
         if let Some(id) = e.selected
             && e.source.is_some()
             && e.editor.is_none()
+            && e.options_open
         {
-            right = right.push(self.extra_bar(id))
+            right = right.push(self.extra_bar(id));
         }
         let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
         let idle = self.running.is_none();
         if e.source.is_some() {
-            right = right.push(self.appearance_bar());
+            if e.options_open || e.renderer.pending.is_some() {
+                right = right.push(self.appearance_bar());
+            }
             if !e.tools.choices.is_empty() {
                 right = right.push(self.candidates())
             }
@@ -1003,32 +1057,64 @@ impl App {
         if let Some(d) = &e.review.diff {
             right = right.push(d.view(self, e.review.page));
         } else if let Some(content) = &e.editor {
+            let mut choices = row![
+                button(text(format!("{}  Ctrl+Space", self.tr("SmaliComplete"))).size(12))
+                    .style(design::secondary)
+                    .on_press(action(Event::Complete(None)))
+            ]
+            .spacing(5);
+            for choice in &e.suggestions {
+                choices = choices.push(
+                    button(text(short(choice, 36)).font(design::CODE).size(12))
+                        .style(design::secondary)
+                        .on_press(action(Event::Complete(Some(choice.clone())))),
+                );
+            }
+            right = right.push(choices.wrap());
             right = right.push(
                 e.zoom_area(
-                    text_editor(content)
-                        .id("smali-editor")
-                        .key_binding(work::binding)
-                        .height(Fill)
-                        .font(e.prefs.font())
-                        .line_height(iced::advanced::text::LineHeight::Absolute(
-                            e.height().into(),
-                        ))
-                        .highlight_with::<syntax::Editor>(
-                            (
-                                self.settings.theme_mode == "light_mode",
-                                e.review.error_line(),
-                                e.prefs.mono,
-                            ),
-                            syntax::format,
-                        )
-                        .size(EDIT_SIZE + e.browser.zoom as f32)
-                        .padding(12)
-                        .on_action(|a| Msg::Explorer(Event::Edit(a)))
-                        .into(),
+                    iced::widget::stack![
+                        text_editor(content)
+                            .id("smali-editor")
+                            .style(move |theme, status| {
+                                let mut s = text_editor::default(theme, status);
+                                s.background = theme
+                                    .extended_palette()
+                                    .background
+                                    .weak
+                                    .color
+                                    .scale_alpha(1. - f32::from(e.prefs.fade.min(70)) / 100.)
+                                    .into();
+                                s
+                            })
+                            .key_binding(work::binding)
+                            .height(Fill)
+                            .font(e.prefs.font())
+                            .line_height(iced::advanced::text::LineHeight::Absolute(
+                                e.height().into(),
+                            ))
+                            .highlight_with::<syntax::Editor>(
+                                (
+                                    self.settings.theme_mode == "light_mode",
+                                    e.review.error_line(),
+                                    e.prefs.mono,
+                                ),
+                                syntax::format,
+                            )
+                            .size(EDIT_SIZE + e.browser.zoom as f32)
+                            .padding(12)
+                            .on_action(|a| Msg::Explorer(Event::Edit(a))),
+                        Element::new(strip::Strip::EditorMenu)
+                    ]
+                    .height(Fill)
+                    .width(Fill)
+                    .into(),
                 ),
             );
         } else if let Some(code) = e.visible_source() {
-            right = right.push(self.layout_bar());
+            if e.options_open {
+                right = right.push(self.layout_bar());
+            }
             let hit = e.matches.get(e.hit);
             right = right.push(
                 row![
@@ -1080,7 +1166,7 @@ impl App {
             if e.options.invalid {
                 right = right.push(text(self.tr("BadRegex")).size(13));
             }
-            let light = self.settings.theme_mode == "light_mode";
+            let theme = design::selected(&self.settings.theme_mode);
             if let Some(other) = &e.browser.other {
                 right = right.push(
                     iced::widget::responsive(move |size| {
@@ -1092,11 +1178,11 @@ impl App {
                         };
                         let w = total * ratio;
                         row![
-                            column![text("Java").size(12), e.pane(&other.src, true, light)]
+                            column![text("Java").size(12), e.pane(&other.src, true, &theme)]
                                 .width(w)
                                 .height(Fill),
                             Element::new(strip::Strip::Split(w, total)),
-                            column![text("Smali").size(12), e.pane(code, false, light)]
+                            column![text("Smali").size(12), e.pane(code, false, &theme)]
                                 .width(Fill)
                                 .height(Fill)
                         ]
@@ -1107,7 +1193,7 @@ impl App {
                     .width(Fill),
                 );
             } else {
-                right = right.push(e.pane(code, false, light))
+                right = right.push(e.pane(code, false, &theme))
             }
         } else if e.selected.is_none() {
             right = right.push(text(self.tr("DexChoose")));
@@ -1134,15 +1220,10 @@ impl App {
                 .into();
         }
         column![
-            self.code_toolbar(),
             self.browse_bar(),
+            (e.global || e.working() || e.tools.message.is_some()).then(|| self.code_toolbar()),
             self.work_bar(),
-            row![
-                left,
-                Element::new(strip::Strip::Divider(e.panel_width())),
-                right
-            ]
-            .height(Fill),
+            self.dock_panel(left, right.into()),
             row![
                 column![
                     button(
@@ -1181,7 +1262,7 @@ impl App {
 }
 
 impl Explorer {
-    fn pane<'a>(&'a self, code: &'a Source, second: bool, light: bool) -> Element<'a, Msg> {
+    fn pane<'a>(&'a self, code: &'a Source, second: bool, theme: &Theme) -> Element<'a, Msg> {
         let e = self;
         let height = e.height();
         let zoom = e.browser.zoom as f32;
@@ -1196,7 +1277,11 @@ impl Explorer {
         } else {
             (&e.layout, &e.code, e.matches.get(e.hit), SOURCE)
         };
-        let theme = design::theme(light);
+
+        let owner = format!(
+            "L{};",
+            e.tab_name(e.selected.unwrap_or_default()).replace('.', "/")
+        );
         let method = hit.and_then(|n| {
             layout
                 .methods
@@ -1217,7 +1302,7 @@ impl Explorer {
             let folded = layout.folded.contains(&i);
             let selected = hit == Some(&i);
             let arrow: Element<'_, Msg> =
-                if !second && layout.methods.get(&i).is_some_and(|end| *end > i) {
+                if !second && layout.blocks.get(&i).is_some_and(|end| *end > i) {
                     button(if folded { "▸" } else { "▾" })
                         .padding(0)
                         .width(22)
@@ -1229,10 +1314,10 @@ impl Explorer {
                 };
             let token = syntax::line(
                 code.line(i),
-                second || e.java.is_some(),
+                code.tokens.get(i, code.line(i), second || e.java.is_some()),
                 selected,
                 folded,
-                &theme,
+                theme,
                 CODE_SIZE + zoom,
                 syntax::Links {
                     prefs: e.prefs,
@@ -1325,20 +1410,57 @@ impl Explorer {
                     marker,
                     arrow,
                     copy,
-                    iced::widget::stack![
-                        bar,
-                        Element::new(selection::Hit {
-                            font: e.prefs.font(),
-                            line: code.line(i),
-                            row: i,
-                            second,
-                            size: CODE_SIZE + zoom,
-                            dragging: e.selection.dragging,
-                            offset: pos.offset
-                        })
-                    ]
-                    .width(Fill)
-                    .height(height)
+                    {
+                        let content = iced::widget::stack![
+                            bar,
+                            Element::new(selection::Hit {
+                                font: e.prefs.font(),
+                                line: code.line(i),
+                                row: i,
+                                second,
+                                size: CODE_SIZE + zoom,
+                                dragging: e.selection.dragging,
+                                offset: pos.offset
+                            })
+                        ]
+                        .width(Fill)
+                        .height(height);
+                        let smali_line = if second {
+                            e.browser
+                                .other
+                                .as_ref()
+                                .and_then(|o| o.map.smali_line(i + 1))
+                                .and_then(|n| n.checked_sub(1))
+                        } else if let Some(map) = &e.java {
+                            map.map.smali_line(i + 1).and_then(|n| n.checked_sub(1))
+                        } else {
+                            Some(i)
+                        };
+                        let signature = smali_line.and_then(|n| {
+                            e.source
+                                .as_ref()
+                                .filter(|s| n < s.rows.len())
+                                .and_then(|s| tools::line_symbol(&owner, s.line(n)))
+                        });
+                        if let Some(signature) = signature {
+                            Element::new(
+                                iced::widget::tooltip(
+                                    content,
+                                    container(
+                                        text(short(&signature, 180)).size(13).font(design::CODE),
+                                    )
+                                    .max_width(540)
+                                    .padding(8)
+                                    .style(design::panel),
+                                    iced::widget::tooltip::Position::FollowCursor,
+                                )
+                                .gap(14)
+                                .delay(std::time::Duration::from_millis(550)),
+                            )
+                        } else {
+                            Element::new(content)
+                        }
+                    }
                 ]
                 .height(height)
                 .align_y(iced::Center)
@@ -1359,8 +1481,54 @@ impl Explorer {
                     Msg::Explorer(Event::Scroll(id, v.absolute_offset(), v.bounds().height))
                 }),
         )
-        .style(design::panel)
+        .style(move |t: &Theme| {
+            if e.prefs.fade == 0 {
+                design::panel(t)
+            } else {
+                design::panel(t).background(
+                    t.extended_palette()
+                        .background
+                        .weak
+                        .color
+                        .scale_alpha(1. - f32::from(e.prefs.fade.min(70)) / 100.),
+                )
+            }
+        })
         .padding(12))
+        .into();
+        let first = layout.original((pos.offset.y / height) as usize);
+        let method = layout
+            .methods
+            .range(..=first)
+            .next_back()
+            .filter(|(_, end)| first <= **end);
+        let class = e
+            .tab_name(e.selected.unwrap_or_default())
+            .rsplit('.')
+            .next()
+            .unwrap_or_default();
+        let sticky = if let Some((&start, _)) = method {
+            format!(
+                "{}  ›  {}",
+                class,
+                code.line(start).trim().trim_start_matches(".method ")
+            )
+        } else {
+            class.to_owned()
+        };
+        let pane = column![
+            container(
+                text(short(&sticky, 125))
+                    .size(12)
+                    .font(design::CODE)
+                    .wrapping(iced::widget::text::Wrapping::None)
+            )
+            .style(design::toolbar)
+            .width(Fill)
+            .padding([4, 9]),
+            pane
+        ]
+        .height(Fill)
         .into();
         if !second && !e.no_map {
             row![e.zoom_area(pane), Element::new(strip::Strip::Map(e))]

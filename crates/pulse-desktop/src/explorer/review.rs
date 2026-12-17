@@ -28,6 +28,8 @@ pub(crate) enum Action {
     CopySignature,
     Revert,
     Jump,
+    Problems,
+    IssuePage(usize),
 }
 pub(crate) fn msg(a: Action) -> Msg {
     Msg::Explorer(Event::Review(a))
@@ -203,6 +205,14 @@ impl App {
         let epoch = e.epoch;
         let rev = e.review.version;
         match a {
+            Problems => {
+                e.problems = !e.problems;
+                e.issue_page = 0;
+                if e.problems && e.review.result.is_none() {
+                    return self.review_event(Check);
+                }
+            }
+            IssuePage(page) => e.issue_page = page,
             Tick if e
                 .review
                 .due
@@ -357,9 +367,23 @@ impl App {
             .replace("{1}", &column.to_string());
         let version = index.version(id).unwrap_or_default();
         let status = format!("{dex} ({version:03})   ·   {pos}   ·   {zoom}%");
+        let issues = e.issue_indices();
+        let count = issues.len() + usize::from(matches!(e.review.result, Some(Err(_))));
+        let job = e.job_status(self.tr("Reading")).or_else(|| {
+            (e.review.checking || e.review.loading || self.running.is_some())
+                .then(|| self.tr("Reading").to_string())
+        });
         let mut bar = iced::widget::row![
             text(status).size(12).font(design::CODE),
             space().width(Fill),
+            job.map(|v| text(format!("◷ {v}")).size(12)),
+            button(text(format!("{}  {count}", self.tr("ProblemsPanel"))).size(12))
+                .style(if e.problems {
+                    design::segment
+                } else {
+                    design::secondary
+                })
+                .on_press(msg(Action::Problems)),
             tool(design::DUP, "CopyClassName", Action::CopyClass),
             tool(
                 "M8 4H3v16h5M16 4h5v16h-5M10 8l4 4-4 4",
@@ -395,8 +419,56 @@ impl App {
         if let Some(note) = &e.review.note {
             body = body.push(text(note).size(13))
         }
-        if e.review.checking || e.review.loading {
-            body = body.push(text(self.tr("Reading")).size(12))
+        if e.problems {
+            let mut rows = iced::widget::column![].spacing(3);
+            if let Some(Err(err)) = &e.review.result {
+                rows = rows.push(
+                    button(text(short(err, 480)).style(text::danger).size(13))
+                        .style(button::text)
+                        .on_press_maybe(e.review.error_line().map(|_| msg(Action::Jump))),
+                );
+            }
+            if let Some(view) = e.java_map() {
+                let reports = view.method_reports();
+                let entries = issues.len();
+                let last = entries.saturating_sub(1) / 40;
+                let page = e.issue_page.min(last);
+                if last > 0 {
+                    rows = rows.push(
+                        row![
+                            button("‹").on_press_maybe(
+                                (page > 0)
+                                    .then_some(msg(Action::IssuePage(page.saturating_sub(1))))
+                            ),
+                            text(format!("{} / {}", page + 1, last + 1)),
+                            button("›").on_press_maybe(
+                                (page < last).then_some(msg(Action::IssuePage(page + 1)))
+                            )
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                }
+                for &index in issues.iter().skip(page * 40).take(40) {
+                    let m = &reports[index];
+                    let info = format!(
+                        "Java · L{}  {} · {} {} · {} {}",
+                        m.smali_line,
+                        short(&m.signature, 72),
+                        self.tr("JavaRetained"),
+                        m.unsupported,
+                        self.tr("JavaJumps"),
+                        m.jumps
+                    );
+                    rows = rows.push(button(text(info).size(12)).style(button::text).on_press(
+                        browser::msg(browser::Action::Member(m.smali_line.saturating_sub(1))),
+                    ));
+                }
+            }
+            if count == 0 && !e.review.checking {
+                rows = rows.push(text(self.tr("NoProblems")).size(12));
+            }
+            body = body.push(container(scrollable(rows).width(Fill)).max_height(136));
         } else if let Some(result) = &e.review.result {
             body = match result {
                 Ok(()) => body.push(text(self.tr("SmaliValid")).style(text::success).size(12)),

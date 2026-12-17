@@ -28,6 +28,8 @@ pub(super) struct Bookmark {
     #[serde(default)]
     pub prefs: appearance::Prefs,
     #[serde(default)]
+    pub dock: studio::Dock,
+    #[serde(default)]
     pub folded: Vec<usize>,
     #[serde(default)]
     pub hide: bool,
@@ -109,6 +111,16 @@ impl App {
                 app.status = e.to_string();
                 Task::none()
             }
+        };
+        let task = match std::env::args_os()
+            .nth(1)
+            .as_deref()
+            .and_then(|a| a.to_str())
+        {
+            Some("--explore-code") => app.navigate(Explore),
+            Some("--apk-analyser") => app.navigate(Reports),
+            Some("--settings") => app.navigate(Tool(Job::Check)),
+            _ => task,
         };
         let dir = app.session.clone();
         let check = Task::perform(
@@ -222,6 +234,7 @@ impl App {
             java: e.java.is_some(),
             formatted: e.layout.formatted,
             prefs: e.prefs,
+            dock: e.dock,
             conservative: e.java_style == pulse_dex::JavaStyle::Conservative,
             folded: e.layout.folded.iter().copied().collect(),
             hide: e.layout.hide,

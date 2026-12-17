@@ -45,7 +45,7 @@ impl Kind {
         }
     }
 }
-type Token = (Range<usize>, Kind);
+pub(super) type Token = (Range<usize>, Kind);
 fn lex(line: &str, java: bool) -> Vec<Token> {
     use Kind::*;
     let mut out: Vec<Token> = Vec::new();
@@ -274,7 +274,7 @@ pub(super) fn token_at(line: &str, java: bool, n: usize) -> Option<Range<usize>>
 }
 pub(super) fn line<'a>(
     raw: &'a str,
-    java: bool,
+    tokens: Arc<[Token]>,
     selected: bool,
     folded: bool,
     t: &Theme,
@@ -282,17 +282,22 @@ pub(super) fn line<'a>(
     links: Links<'_>,
 ) -> Element<'a, Msg> {
     let mut spans = vec![];
-    for (r, k) in identifiers(raw, java) {
-        let mut cuts = vec![r.start, r.end];
+    for (r, k) in tokens.iter() {
+        let mut cuts = [r.start, r.end, r.end, r.end];
         if let Some(sel) = &links.selection {
-            cuts.extend(
-                [sel.start, sel.end]
-                    .into_iter()
-                    .filter(|&x| r.contains(&x) && raw.is_char_boundary(x)),
-            );
+            for (idx, x) in [sel.start, sel.end].into_iter().enumerate() {
+                if r.contains(&x) && raw.is_char_boundary(x) {
+                    cuts[2 + idx] = x;
+                }
+            }
         }
-        cuts.sort_unstable();
-        for p in cuts.windows(2) {
+        let edges = if links.selection.is_some() {
+            cuts.sort_unstable();
+            &cuts[..]
+        } else {
+            &cuts[..2]
+        };
+        for p in edges.windows(2) {
             let (a, b) = (p[0], p[1]);
             if a == b {
                 continue;
@@ -310,7 +315,7 @@ pub(super) fn line<'a>(
                 s = s
                     .background(t.palette().primary)
                     .color(t.extended_palette().primary.base.text)
-            } else if &raw[r.clone()] == links.word && !links.word.is_empty() {
+            } else if !links.word.is_empty() && &raw[r.clone()] == links.word {
                 s = s.background(t.palette().primary.scale_alpha(0.34))
             }
             spans.push(s)
@@ -426,4 +431,75 @@ mod tests {
             );
         }
     }
+}
+
+// Each immutable source owns its cache. Color, search and selection are
+// applied later, so moving the cursor never invalidates lexical work.
+#[derive(Default, Debug)]
+pub(super) struct Tokens(std::sync::Mutex<TokenWindow>);
+#[derive(Debug, Default)]
+struct TokenWindow {
+    lines: std::collections::BTreeMap<(usize, bool), Arc<[Token]>>,
+    order: std::collections::VecDeque<(usize, bool)>,
+    size: usize,
+}
+impl Tokens {
+    pub fn get(&self, i: usize, line: &str, java: bool) -> Arc<[Token]> {
+        let key = (i, java);
+        let mut cache = self.0.lock().unwrap();
+        if let Some(hit) = cache.lines.get(&key) {
+            return hit.clone();
+        }
+        let parsed: Arc<[Token]> = identifiers(line, java).into();
+        if parsed.len() > 4096 {
+            return parsed;
+        }
+        while cache.lines.len() >= 384 || cache.size + parsed.len() > 32768 {
+            let oldest = cache.order.pop_front().unwrap();
+            cache.size -= cache.lines.remove(&oldest).unwrap().len();
+        }
+        cache.size += parsed.len();
+        cache.order.push_back(key);
+        cache.lines.insert(key, parsed.clone());
+        parsed
+    }
+}
+
+#[test]
+fn lexical_cache_reuses_visible_lines_and_evicts_old_rows() {
+    let cache = Tokens::default();
+    let raw = "    const-string v0, \"é\"";
+    let first = cache.get(0, raw, false);
+    assert!(Arc::ptr_eq(&first, &cache.get(0, raw, false)));
+    assert!(!Arc::ptr_eq(&first, &cache.get(0, raw, true)));
+    for i in 1..=400 {
+        cache.get(i, raw, false);
+    }
+    assert!(!Arc::ptr_eq(&first, &cache.get(0, raw, false)));
+    let c = cache.0.lock().unwrap();
+    assert!(c.lines.len() <= 384 && c.size <= 32768);
+}
+#[test]
+#[ignore = "local measurement of lexical work during repeated repaints"]
+fn repaint_lexing() {
+    use std::{hint::black_box, time::Instant};
+    let rows:Vec<_>=(0..100).map(|i|format!("    invoke-virtual {{v{i}, v2}}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V")).collect();
+    let cache = Tokens::default();
+    let start = Instant::now();
+    for _ in 0..100 {
+        for raw in &rows {
+            black_box(identifiers(black_box(raw), false));
+        }
+    }
+    let uncached = start.elapsed();
+    let start = Instant::now();
+    for _ in 0..100 {
+        for (i, raw) in rows.iter().enumerate() {
+            black_box(cache.get(i, black_box(raw), false));
+        }
+    }
+    eprintln!(
+        "100 repaints x 100 rows, lex only: uncached {uncached:?}, cached {:?}",
+        start.elapsed()
+    );
 }

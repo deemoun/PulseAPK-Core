@@ -57,11 +57,19 @@ pub(super) struct Browser {
     pub other: Option<Parallel>,
     pub second: Position,
 }
+pub(super) fn class_icon(interface: bool) -> &'static str {
+    if interface {
+        "M12 2a10 10 0 1 0 .01 0 M9 7h6m-3 0v10m-3 0h6"
+    } else {
+        "M12 2a10 10 0 1 0 .01 0 M16 8a5 5 0 1 0 0 8"
+    }
+}
 enum Node {
     Folder(String),
     Class(usize),
 }
 pub(super) struct Parallel {
+    pub(super) issues: Vec<usize>,
     pub src: Source,
     pub map: pulse_dex::JavaView,
     anchors: Vec<(usize, usize)>,
@@ -80,6 +88,7 @@ pub(super) fn quality(m: &pulse_dex::JavaMethodReport) -> u8 {
 pub(super) fn quality_style(t: &Theme, q: u8) -> iced::widget::text::Style {
     let palette = t.extended_palette();
     let color = match q {
+        0 if palette.is_dark => iced::color!(0xa9dca2),
         0 => palette.success.strong.color,
         1 => {
             if palette.is_dark {
@@ -88,6 +97,7 @@ pub(super) fn quality_style(t: &Theme, q: u8) -> iced::widget::text::Style {
                 iced::color!(0x875200)
             }
         }
+        _ if palette.is_dark => iced::color!(0xffa3ad),
         _ => palette.danger.strong.color,
     };
     iced::widget::text::Style { color: Some(color) }
@@ -124,6 +134,7 @@ impl Parallel {
         }
         anchors.dedup_by_key(|p| p.0);
         Ok(Self {
+            issues: java::issues(&map),
             src,
             map,
             anchors,
@@ -291,7 +302,7 @@ impl Explorer {
     }
 }
 impl App {
-    pub(super) fn browse(&mut self, a: Action) -> Task<Msg> {
+    pub(crate) fn browse(&mut self, a: Action) -> Task<Msg> {
         use Action::*;
         if matches!(a, History(_) | Member(_) | Split) && !self.save_editor() {
             return Task::none();
@@ -314,6 +325,7 @@ impl App {
             }
 
             Tab(t) => {
+                e.dock.hidden = false;
                 e.browser.quality = None;
                 e.browser.reports = false;
                 e.browser.tab = t;
@@ -329,6 +341,7 @@ impl App {
                 e.tree();
             }
             Quality(q) => {
+                e.dock.hidden = false;
                 e.browser.reports = true;
                 e.browser.quality = Some(q);
                 e.browser.tab = browser::Tab::Outline;
@@ -337,6 +350,7 @@ impl App {
                 return operation::scroll_to(SIDE, e.browser.side.offset);
             }
             Reports => {
+                e.dock.hidden = false;
                 if e.browser.quality.take().is_some() {
                     e.browser.reports = false;
                 }
@@ -426,6 +440,17 @@ impl App {
         let e = &self.explorer;
         let b = &e.browser;
         let mut bar = iced::widget::row![
+            self.archive_button(),
+            design::tool(
+                design::RAIL,
+                self.tr("HideDock"),
+                Some(studio::msg(studio::Action::Show))
+            ),
+            design::tool(
+                design::SEARCH,
+                self.tr("CodeSearch"),
+                Some(studio::msg(studio::Action::Search))
+            ),
             design::tool(
                 "M20 12H4M11 5l-7 7 7 7",
                 self.tr("BackCode"),
@@ -447,47 +472,28 @@ impl App {
             (Tab::Recent, "CodeRecent"),
         ] {
             let btn = button(text(self.tr(key)).size(13)).on_press(msg(Action::Tab(tab)));
-            bar = bar.push(if tab == b.tab && e.tools.report.is_none() {
-                btn
-            } else {
-                btn.style(design::secondary)
-            });
+            bar = bar.push(
+                if tab == b.tab && e.tools.report.is_none() && !e.dock.hidden {
+                    btn.style(design::segment)
+                } else {
+                    btn.style(design::secondary)
+                },
+            );
         }
         let split = button(text(self.tr("CodeSplit")).size(13))
             .on_press_maybe(e.source.is_some().then_some(msg(Action::Split)));
-        bar.push(space().width(Fill))
-            .push(if b.split {
+        container(
+            bar.push(if b.split {
                 split
             } else {
                 split.style(design::secondary)
             })
-            .push(
-                button("−")
-                    .style(design::secondary)
-                    .on_press(msg(Action::Zoom(-1))),
-            )
-            .push(
-                button(
-                    text(format!(
-                        "{} px",
-                        if e.editor.is_some() {
-                            EDIT_SIZE
-                        } else {
-                            CODE_SIZE
-                        } + b.zoom as f32
-                    ))
-                    .size(13),
-                )
-                .style(design::secondary)
-                .on_press(msg(Action::Zoom(0))),
-            )
-            .push(
-                button("+")
-                    .style(design::secondary)
-                    .on_press(msg(Action::Zoom(1))),
-            )
-            .wrap()
-            .into()
+            .wrap(),
+        )
+        .style(design::toolbar)
+        .padding(3)
+        .width(Fill)
+        .into()
     }
     pub(super) fn side_view(&self) -> Element<'_, Msg> {
         let e = &self.explorer;
@@ -562,11 +568,28 @@ impl App {
                 title = text(format!("● {}", short(&label, 30)))
                     .style(move |theme: &Theme| quality_style(theme, q));
             }
-            let button = button(title.size(13).wrapping(iced::widget::text::Wrapping::None))
-                .height(HEIGHT)
-                .width(Fill)
-                .style(button::text)
-                .on_press(event);
+            let glyph = if reports.is_some() || (outline && b.outline[i].1.contains('(')) {
+                "M3 19V5l9 10 9-10v14"
+            } else if outline {
+                "M6 20V4h13M6 12h10"
+            } else {
+                match &b.tree[i] {
+                    Node::Folder(_) => design::OPEN_FILE,
+                    Node::Class(id) => class_icon(index.classes[*id].is_interface),
+                }
+            };
+            let button = button(
+                row![
+                    design::icon(glyph).width(15).height(15),
+                    title.size(13).wrapping(iced::widget::text::Wrapping::None)
+                ]
+                .align_y(iced::Center)
+                .spacing(5),
+            )
+            .height(HEIGHT)
+            .width(Fill)
+            .style(button::text)
+            .on_press(event);
             list = list.push(iced::widget::row![
                 space().width((depth.min(8) * 10) as f32),
                 iced::widget::tooltip(
@@ -623,6 +646,9 @@ pub(crate) fn keys(
 ) -> Option<Msg> {
     use iced::keyboard::{Event, Key, key::Named};
     match event {
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+            btn @ (iced::mouse::Button::Back | iced::mouse::Button::Forward),
+        )) => Some(msg(Action::History(btn == iced::mouse::Button::Back))),
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
             Some(selection::msg(selection::Action::Release))
         }
@@ -642,6 +668,14 @@ pub(crate) fn keys(
                 }
                 Key::Character("c") if ctrl && status == iced::event::Status::Ignored => {
                     return Some(selection::msg(selection::Action::Copy));
+                }
+                Key::Character(s)
+                    if ctrl
+                        && s.eq_ignore_ascii_case("p")
+                        && !modifiers.shift()
+                        && !modifiers.alt() =>
+                {
+                    return Some(palette::open(palette::Mode::Quick));
                 }
                 Key::Character("g") if ctrl => Some(work::Action::Go),
                 Key::Character("h") if ctrl => Some(work::Action::Replace),

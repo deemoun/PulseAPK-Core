@@ -2,7 +2,7 @@ use super::*;
 use iced::widget::{column, mouse_area, opaque, row, stack};
 use navigation::{Action, PAGES};
 
-const HEADINGS: [&str; 5] = ["BarFile", "BarEdit", "BarView", "BarTools", "BarHelp"];
+pub(super) const HEADINGS: [&str; 5] = ["BarFile", "BarEdit", "BarView", "BarTools", "BarHelp"];
 const HEIGHT: f32 = 36.;
 const WIDTH: f32 = 94.;
 
@@ -39,6 +39,12 @@ impl App {
                     Some(palette::open(palette::Mode::Commands)),
                 );
                 if explore {
+                    add(
+                        "ArchiveFiles",
+                        "",
+                        Some(Msg::Archive(explorer::archive::Action::Show)),
+                    );
+                    add("QuickOpen", "P", Some(palette::open(palette::Mode::Quick)));
                     add(
                         "NewClassTab",
                         "",
@@ -77,6 +83,13 @@ impl App {
                     "F3",
                     explore.then_some(Msg::Shortcut(Action::Next)),
                 );
+                if explore && self.explorer.is_editing() {
+                    use explorer::lines::{self, Command::*};
+                    add("DuplicateLines", "D", Some(lines::msg(Duplicate)));
+                    add("CommentLines", "/", Some(lines::msg(Comment)));
+                    add("MoveUpLines", "", Some(lines::msg(Up)));
+                    add("MoveDownLines", "", Some(lines::msg(Down)));
+                }
                 add("GoLine", "G", explore.then_some(code(Code::Go)));
                 add("ReplaceText", "H", explore.then_some(code(Code::Replace)));
                 add(
@@ -92,6 +105,16 @@ impl App {
                     }
                 }
                 add("ToggleRail", "", Some(Msg::Rail));
+                if explore {
+                    use explorer::studio::{self, Action as Panel};
+                    for (key, cmd) in [
+                        ("HideDock", Panel::Show),
+                        ("CodeSearch", Panel::Search),
+                        ("CodeOptions", Panel::Options),
+                    ] {
+                        add(key, "", Some(studio::msg(cmd)));
+                    }
+                }
                 add("FullCode", "", explore.then_some(code(Code::Full)));
                 add("ConsoleLog", "`", Some(Msg::ToggleConsole));
             }
@@ -185,6 +208,10 @@ impl App {
     }
 
     pub(super) fn with_menubar<'a>(&'a self, body: Element<'a, Msg>) -> Element<'a, Msg> {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.native.ready && self.menu.is_none() {
+            return body;
+        }
         let idle = self.running.is_none();
         let mut bar = row![].padding([0, 8]).align_y(iced::Center).height(HEIGHT);
         for (i, key) in HEADINGS.iter().enumerate() {

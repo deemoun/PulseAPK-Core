@@ -11,6 +11,10 @@ use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
 pub mod explore;
 mod link;
+/// Decode one Android binary XML document with the same namespace handling as project export.
+pub fn decode_xml(data: &[u8]) -> Result<String> {
+    link::decode(data)
+}
 pub mod overview;
 mod strings;
 mod table;

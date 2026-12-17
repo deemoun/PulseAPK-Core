@@ -31,6 +31,12 @@ impl App {
         let mut body = column![
             hero,
             row![
+                button(self.tr("OpenDecoded"))
+                    .style(button::text)
+                    .on_press(Msg::Shortcut(navigation::Action::Folder)),
+                button(self.tr("MenuSettings"))
+                    .style(button::text)
+                    .on_press(Msg::Page(Tool(Job::Check))),
                 button(self.tr("CommandPalette"))
                     .style(button::text)
                     .on_press(palette::open(palette::Mode::Commands)),

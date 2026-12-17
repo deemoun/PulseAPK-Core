@@ -909,13 +909,34 @@ impl Explorer {
         let Some(index) = &self.index else {
             return vec![];
         };
-        index
-            .classes
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| q.is_empty() || c.name.to_lowercase().contains(q))
-            .map(|(i, _)| i)
-            .collect()
+        if q.is_empty() {
+            return (0..index.classes.len()).collect();
+        }
+        let needle = q
+            .strip_prefix('l')
+            .and_then(|n| n.strip_suffix(';'))
+            .unwrap_or(q)
+            .replace('/', ".");
+        let mut ranked: [Vec<usize>; 4] = Default::default();
+        for (id, c) in index.classes.iter().enumerate() {
+            let full = c.name.to_lowercase();
+            let simple = full.rsplit('.').next().unwrap_or_default();
+            let rank = if full == needle || simple == needle {
+                0
+            } else if simple.starts_with(&needle) {
+                1
+            } else if full.contains(&needle) {
+                2
+            } else {
+                let mut chars = simple.chars();
+                if needle.chars().count() < 2 || !needle.chars().all(|n| chars.any(|c| c == n)) {
+                    continue;
+                }
+                3
+            };
+            ranked[rank].push(id);
+        }
+        ranked.into_iter().flatten().collect()
     }
     pub(crate) fn palette_commands(&self) -> Vec<(&'static str, Msg)> {
         let mut items = vec![];
@@ -933,6 +954,7 @@ impl Explorer {
             ("CopySignature", review::Action::CopySignature),
             ("RevertMethod", review::Action::Revert),
             ("CheckSmali", review::Action::Check),
+            ("ProblemsPanel", review::Action::Problems),
             ("LocalDiff", review::Action::Diff),
         ] {
             items.push((k, review::msg(a)))
@@ -966,6 +988,15 @@ impl Explorer {
                 }
             }
         } else if let Some(id) = self.selected {
+            use super::lines::Command::*;
+            for (key, cmd) in [
+                ("DuplicateLines", Duplicate),
+                ("CommentLines", Comment),
+                ("MoveUpLines", Up),
+                ("MoveDownLines", Down),
+            ] {
+                items.push((key, super::lines::msg(cmd)))
+            }
             for (key, redo) in [("UndoEdit", false), ("RedoEdit", true)] {
                 if self.work.history.index(id, redo).is_some() {
                     items.push((key, msg(Action::Travel(redo))))

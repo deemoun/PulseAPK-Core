@@ -22,6 +22,7 @@ pub type Edits = BTreeMap<usize, String>;
 pub struct Class {
     pub name: String,
     pub dex: usize,
+    pub is_interface: bool,
     ordinal: usize,
 }
 pub struct Index {
@@ -81,13 +82,32 @@ impl Index {
             remaining -= size;
             let path = dir.path().join(format!("{dex}.dex"));
             super::extract(&mut entry, &path, size)?;
-            let descriptors = {
+            let (descriptors, interfaces) = {
                 let bytes = fs::read(&path)?;
                 let names = pulse_dex::DexFile::index(&bytes)?;
                 let version = std::str::from_utf8(bytes.get(4..7).ok_or("Truncated DEX header")?)?
                     .parse::<u32>()?;
                 versions.push(version);
-                names
+                // DEX class_defs are in descriptor index order. ACC_INTERFACE is bit 9.
+                let start = u32::from_le_bytes(
+                    bytes
+                        .get(100..104)
+                        .ok_or("Missing class_defs_off")?
+                        .try_into()?,
+                ) as usize;
+                let flags = bytes
+                    .get(start..)
+                    .ok_or("Invalid class_defs_off")?
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .take(names.len())
+                    .map(|def| def[5] & 2 != 0)
+                    .collect::<Vec<_>>();
+                if flags.len() != names.len() {
+                    return Err("Truncated class definitions".into());
+                }
+                (names, flags)
             };
             let mut dex_budget = 32 * 1024 * 1024usize;
             for (ordinal, line) in descriptors.iter().enumerate() {
@@ -106,7 +126,12 @@ impl Index {
                     .and_then(|n| n.strip_suffix(';'))
                     .unwrap_or(line)
                     .replace('/', ".");
-                classes.push(Class { name, dex, ordinal });
+                classes.push(Class {
+                    name,
+                    dex,
+                    ordinal,
+                    is_interface: interfaces[ordinal],
+                });
             }
             dex_names.push(name);
         }

@@ -105,6 +105,9 @@ def unpack(work):
         executable = resources / "AppRun"
         desktop = (resources / "pulseapk.desktop").read_text().splitlines()
         icon = (ROOT / "Resources/PulseAPK.png").read_bytes()
+        for flag in ("--explore-code", "--apk-analyser", "--settings"):
+            if f"Exec=AppRun {flag}" not in desktop:
+                raise ValueError(f"Missing desktop action {flag}")
         if "Icon=pulseapk" not in desktop or any(
             (resources / name).read_bytes() != icon for name in ("pulseapk.png", ".DirIcon")
         ):
