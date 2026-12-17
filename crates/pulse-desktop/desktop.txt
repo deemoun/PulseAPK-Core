@@ -233,7 +233,7 @@ DexChoose|Choose a class in this DEX to view its Smali.|Выберите кла�
 LineChanged|The scanned source differs from this class. No line was selected.|Код класса отличается. Строка не выбрана.|Код класу відрізняється. Рядок не вибрано.|La clase ha cambiado. No se seleccionó ninguna línea.|类代码已更改，未选中任何行。|Der Klassencode weicht ab. Keine Zeile ausgewählt.|Le code de la classe a changé. Aucune ligne sélectionnée.|O código da classe mudou. Nenhuma linha foi selecionada.|تغير مصدر الفئة. لم يتم تحديد سطر.
 ConsoleLog|Console|Консоль|Консоль|Consola|控制台|Konsole|Console|Console|وحدة التحكم
 DeviceToolsAdbPath|ADB path|Путь к ADB|Шлях до ADB|Ruta de ADB|ADB 路径|ADB-Pfad|Chemin d’ADB|Caminho do ADB|مسار ADB
-DeviceToolsHeader|Device Tools|Устройства|Пристрої|Herramientas de dispositivo|设备工具|Gerätewerkzeuge|Outils de l’appareil|Ferramentas do dispositivo|أدوات الجهاز
+DeviceToolsHeader|Device Tools|Устройства|Пристрої|Dispositivos|设备工具|Gerätewerkzeuge|Outils de l’appareil|Dispositivos|أدوات الجهاز
 DeviceToolsPresetAndroidRelease|Android version|Версия Android|Версія Android|Versión de Android|Android 版本|Android-Version|Version d’Android|Versão do Android|إصدار Android
 DeviceToolsPresetModel|Model|Модель|Модель|Modelo|型号|Modell|Modèle|Modelo|الطراز
 DeviceToolsRefreshDevices|Refresh devices|Обновить список устройств|Оновити список пристроїв|Actualizar dispositivos|刷新设备|Geräte aktualisieren|Actualiser les appareils|Atualizar dispositivos|تحديث الأجهزة
