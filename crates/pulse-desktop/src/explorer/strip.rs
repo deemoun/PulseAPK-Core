@@ -11,7 +11,7 @@ use iced::{
     mouse,
 };
 #[derive(Default)]
-pub(super) struct Drag(Option<f32>);
+pub(super) struct Drag(Option<f32>, Option<f32>);
 pub(super) enum Strip<'a> {
     EditorMenu,
     Rail(f32, bool),
@@ -72,11 +72,12 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
             }
             return;
         }
-        let drag = &mut tree.state.downcast_mut::<Drag>().0;
+        let Drag(drag, last) = tree.state.downcast_mut::<Drag>();
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if cursor.is_over(bounds) =>
             {
+                *last = None;
                 *drag = Some(match self {
                     Self::Rail(w, true) | Self::Divider(w, true) => {
                         cursor.position().unwrap().x + *w
@@ -109,6 +110,12 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
             _ => return,
         }
         if let Some(point) = cursor.position() {
+            if matches!(self, Self::Rail(..) | Self::Divider(..) | Self::Split(..)) {
+                if last.is_some_and(|x| (x - point.x).abs() < 0.75) {
+                    return;
+                }
+                *last = Some(point.x);
+            }
             let a = match self {
                 Self::Split(_, width) => {
                     Action::Ratio((point.x - drag.unwrap_or_default()) / width.max(1.))

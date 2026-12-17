@@ -18,6 +18,8 @@ pub(super) struct State {
 }
 #[derive(PartialEq)]
 struct MenuContext {
+    keys: bindings::Keys,
+    archive: bool,
     page: Page,
     lang: usize,
     blocked: bool,
@@ -132,6 +134,8 @@ impl App {
         };
         let enabled = self.native_allowed();
         let context = MenuContext {
+            keys: self.keys.clone(),
+            archive: self.explorer.in_archive(),
             page: self.page,
             lang: self.lang(),
             blocked: !enabled,

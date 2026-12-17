@@ -264,6 +264,7 @@ impl App {
         }
         column![
             section("Appearance", column![appearance]),
+            section("Shortcuts", self.bindings()),
             section("DecodeHeading", decode),
             section("SigningHeading", signing),
             section("Java", java),

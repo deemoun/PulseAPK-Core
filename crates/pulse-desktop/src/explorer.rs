@@ -127,7 +127,7 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
-    archive: archive::State,
+    pub(crate) archive: archive::State,
     suggestions: Vec<String>,
     dock: studio::Dock,
     motion: Option<(std::time::Instant, f32)>,
@@ -575,10 +575,12 @@ impl App {
                             if let Some(r) = &e.resume {
                                 e.files.offset.y = r.list;
                             }
-                            let restore = e.resume.as_ref().map(|r| r.archive.clone());
-                            let archive = restore.map_or_else(Task::none, |saved| {
-                                e.archive.resume(saved, PathBuf::from(&self.apk))
-                            });
+                            let saved = e
+                                .resume
+                                .as_ref()
+                                .map(|r| r.archive.clone())
+                                .unwrap_or_default();
+                            let archive = e.archive.resume(saved, PathBuf::from(&self.apk));
                             let task = self.explorer_event(Event::Select(first));
                             return Task::batch([
                                 archive,
@@ -611,7 +613,7 @@ impl App {
                     e.dock.hidden = true
                 }
                 e.open_tab(id);
-                let scroll = e.tab_scroll(id);
+                let scroll = Task::batch([e.tab_scroll(id), e.reveal_class(id)]);
                 e.browser.other = None;
                 e.browser.outline.clear();
                 e.browser.second.offset = AbsoluteOffset::default();
@@ -866,7 +868,10 @@ impl App {
         if index.classes.is_empty() {
             return column![self.archive_button(), text(self.tr("NoDex"))].into();
         }
-        let range = if e.browser.tab == browser::Tab::Classes && e.tools.report.is_none() {
+        let range = if !e.archive.unified
+            && e.browser.tab == browser::Tab::Classes
+            && e.tools.report.is_none()
+        {
             e.files.visible(e.filtered.len(), CLASS_HEIGHT)
         } else {
             0..0
@@ -915,7 +920,7 @@ impl App {
                     button::text(t, status)
                 }
             })
-            .on_press(action(Event::Select(id)));
+            .on_press(Msg::Archive(archive::Action::Class(id)));
             files = files.push(
                 iced::widget::tooltip(
                     entry,
@@ -961,7 +966,9 @@ impl App {
         .spacing(10)
         .width(e.side_width());
         let left = self.code_results().unwrap_or_else(|| {
-            if e.browser.tab == browser::Tab::Classes {
+            if e.archive.unified {
+                self.archive_tree()
+            } else if e.browser.tab == browser::Tab::Classes {
                 left.into()
             } else {
                 self.side_view()

@@ -17,6 +17,7 @@ impl App {
         };
         let mut commands = Vec::new();
         let mut add = |key: &'static str, keys: &str, msg: Option<Msg>| {
+            let keys = self.keys.label(keys);
             let shortcut = if keys.is_empty() {
                 String::new()
             } else if matches!(keys, "F3" | "F1") {
@@ -56,7 +57,15 @@ impl App {
                     "",
                     (!self.apk.is_empty()).then_some(Msg::Overview),
                 );
-                add("CloseTab", "W", explore.then_some(code(Code::CloseCurrent)));
+                add(
+                    "CloseTab",
+                    "W",
+                    explore.then_some(if self.explorer.in_archive() {
+                        Msg::Archive(explorer::archive::Action::CloseActive)
+                    } else {
+                        code(Code::CloseCurrent)
+                    }),
+                );
                 add("OpenDecoded", "Shift+O", shortcut(Action::Folder));
                 add(
                     "Save",

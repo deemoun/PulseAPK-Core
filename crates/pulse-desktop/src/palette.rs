@@ -9,6 +9,7 @@ pub(super) enum Mode {
     Classes,
     Quick,
     Edited,
+    File,
     Tab(usize),
 }
 #[derive(Debug, Clone)]
@@ -58,6 +59,31 @@ impl App {
         self.recent_apks.retain(|s| s != &self.apk);
         self.recent_apks.insert(0, self.apk.clone());
         self.recent_apks.truncate(10)
+    }
+    fn quick_ids(&self, q: &str) -> Vec<usize> {
+        let mut ids = self.explorer.class_ids(q);
+        let files = self
+            .explorer
+            .archive
+            .names
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                (!f.ends_with('/') && (q.is_empty() || f.to_lowercase().contains(q)))
+                    .then_some(usize::MAX - i)
+            });
+        let mut all = Vec::new();
+        let mut classes = ids.drain(..);
+        let mut files = files;
+        loop {
+            let n = all.len();
+            all.extend(classes.next());
+            all.extend(files.next());
+            if n == all.len() {
+                break;
+            }
+        }
+        all
     }
     fn choices(&self, p: &Panel) -> Vec<(String, Msg)> {
         let q = p.query.trim().to_lowercase();
@@ -134,12 +160,20 @@ impl App {
                     .skip(p.start)
                     .take(100)
                     .map(|&id| {
+                        if p.mode == Mode::Quick
+                            && let Some(f) = self.explorer.archive.names.get(usize::MAX - id)
+                        {
+                            return (
+                                f.clone(),
+                                Msg::Archive(explorer::archive::Action::Preview(f.clone())),
+                            );
+                        }
                         (
                             self.explorer.tab_name(id).to_owned(),
                             if p.mode == Mode::Edited {
                                 explorer::review::msg(explorer::review::Action::Open(id))
                             } else if p.mode == Mode::Quick {
-                                Msg::Explorer(explorer::Event::Select(id))
+                                Msg::Archive(explorer::archive::Action::Class(id))
                             } else {
                                 work(W::Separate(id))
                             },
@@ -147,7 +181,14 @@ impl App {
                     })
                     .collect();
             }
+            Mode::File => return self.archive_menu(),
             Mode::Tab(id) => {
+                out.push((
+                    self.tr("CopyPath").into(),
+                    Msg::Archive(explorer::archive::Action::Copy(
+                        self.explorer.tab_name(id).to_owned(),
+                    )),
+                ));
                 let pin = self.explorer.pinned(id);
                 for (key, a) in [
                     (if pin { "UnpinTab" } else { "PinTab" }, W::Pin(id)),
@@ -175,7 +216,9 @@ impl App {
                 start: 0,
                 classes: if mode == Mode::Edited {
                     self.explorer.edited_ids("")
-                } else if matches!(mode, Mode::Classes | Mode::Quick) {
+                } else if mode == Mode::Quick {
+                    self.quick_ids("")
+                } else if mode == Mode::Classes {
                     self.explorer.class_ids("")
                 } else {
                     vec![]
@@ -196,7 +239,10 @@ impl App {
                 if p.mode == Mode::Edited {
                     p.classes = self.explorer.edited_ids(&s.trim().to_lowercase());
                     p.start = 0;
-                } else if matches!(p.mode, Mode::Classes | Mode::Quick) {
+                } else if p.mode == Mode::Quick {
+                    p.classes = self.quick_ids(&s.trim().to_lowercase());
+                    p.start = 0;
+                } else if p.mode == Mode::Classes {
                     p.classes = self.explorer.class_ids(&s.trim().to_lowercase());
                     p.start = 0;
                 }
@@ -240,7 +286,7 @@ impl App {
     }
     pub(super) fn palette_view<'a>(&'a self, base: Element<'a, Msg>) -> Element<'a, Msg> {
         let p = self.palette.as_ref().unwrap();
-        let tab = matches!(p.mode, Mode::Tab(_));
+        let tab = matches!(p.mode, Mode::Tab(_) | Mode::File);
         let title = match p.mode {
             Mode::Shortcuts => self.tr("Shortcuts"),
             Mode::Edited => self.tr("EditedClasses"),
@@ -248,6 +294,7 @@ impl App {
             Mode::Classes => self.tr("NewClassTab"),
             Mode::Commands => self.tr("CommandPalette"),
             Mode::Recent => self.tr("RecentApks"),
+            Mode::File => self.tr("ArchiveFiles"),
             Mode::Tab(id) => self.explorer.tab_name(id),
         };
         let mut body = column![

@@ -7,11 +7,12 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod actions;
+mod detail;
 pub(super) use actions::Saved;
 use iced::keyboard::key::Named;
 type Archive = zip::ZipArchive<std::fs::File>;
 type Result<T> = std::result::Result<T, String>;
-const PAGE: usize = 80;
+pub(super) const PAGE: usize = 80;
 const ROW_CHARS: usize = 4096;
 const FONT_SIZE: f32 = 13.;
 const MAX: usize = 64 << 20;
@@ -28,6 +29,19 @@ pub(crate) enum Action {
     Key(Named),
     Edge(i8),
     Scroll,
+    Activate(String),
+    CloseActive,
+    Class(usize),
+    Variant(usize),
+    Menu(String, Option<String>),
+    Pin(String),
+    Only(String, bool),
+    Preview(String),
+    Block(usize),
+    Format,
+    Fold(usize),
+    Inspect(String),
+    Refs(String),
     Reset,
     Code,
     Jump(usize),
@@ -52,8 +66,18 @@ fn msg(a: Action) -> Msg {
     Msg::Archive(a)
 }
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
     pub open: bool,
+    pub(super) unified: bool,
+    classes: std::collections::BTreeMap<String, usize>,
+    last_class: Option<(usize, std::time::Instant)>,
+    variant: usize,
+    context: (String, Option<String>),
+    pinned: BTreeSet<String>,
+    temporary: Option<String>,
+    last_click: Option<(String, std::time::Instant)>,
+    xml: Option<detail::Xml>,
+    inspector: Option<Arc<detail::Resource>>,
     resource: Option<String>,
     restore: Option<Saved>,
     cursor: Option<usize>,
@@ -61,12 +85,12 @@ pub(super) struct State {
     edge: i8,
     highlight: String,
     pattern: Option<regex::Regex>,
-    names: Vec<String>,
+    pub(crate) names: Vec<String>,
     expanded: BTreeSet<String>,
     rows: Vec<String>,
     tabs: Vec<String>,
     drag: Option<String>,
-    selected: String,
+    pub(super) selected: String,
     query: String,
     filter: String,
     filtered: Option<Vec<usize>>,
@@ -75,13 +99,13 @@ pub(super) struct State {
     hits: Option<Vec<Hit>>,
     partial: bool,
     tree_page: usize,
-    page: usize,
+    pub(super) page: usize,
     hex: bool,
     summary: bool,
     preview: Option<Arc<Data>>,
     pending: Option<(u64, CancellationToken)>,
     error: Option<String>,
-    line: Option<usize>,
+    pub(super) line: Option<usize>,
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -98,6 +122,12 @@ pub(crate) struct Hit {
 }
 #[derive(Debug, Clone)]
 pub(crate) enum Data {
+    Inspector(Arc<detail::Resource>),
+    Block {
+        bytes: Vec<u8>,
+        part: usize,
+        total: u64,
+    },
     Export(PathBuf),
     Location(String, usize),
     Names(Vec<String>),
@@ -111,6 +141,9 @@ pub(crate) enum Data {
     },
 }
 enum ReadJob {
+    Block(String, usize),
+    Inspect(String),
+    Refs(String),
     Extract(String, PathBuf),
     Resource(String),
     Names,
@@ -141,21 +174,24 @@ fn source(name: &str, bytes: &[u8]) -> Result<Vec<String>> {
         // Walk borrowed values once instead of copying the table and building a second list.
         let table = ResourceTable::parse(bytes).map_err(err)?;
         let mut lines = Vec::new();
-        for r in table.resources().filter(|r| r.type_name() == "string") {
-            for (config, v) in r.values() {
-                if let EntryValue::Simple(Value::String(text)) = v {
-                    let qualifier = if config.is_default() {
-                        "default".into()
-                    } else {
-                        config.to_string()
-                    };
-                    lines.push(format!(
-                        "[{}]  {}  =  {}",
-                        qualifier,
-                        r.name(),
-                        text.replace('\n', "\\n")
-                    ));
-                }
+        for r in table.resources() {
+            for (config, value) in r.values() {
+                let qualifier = if config.is_default() {
+                    "default".into()
+                } else {
+                    config.to_string()
+                };
+                let text = match value {
+                    EntryValue::Simple(Value::String(s)) => s,
+                    v => v.to_string(),
+                };
+                lines.push(format!(
+                    "[{qualifier}]  {:#010x}  {}/{}  =  {}",
+                    r.id().0,
+                    r.type_name(),
+                    r.name(),
+                    text.replace('\n', "\\n")
+                ));
             }
         }
         return Ok(lines);
@@ -224,7 +260,16 @@ fn picture(bytes: &[u8]) -> Result<image::Handle> {
         data.into_raw(),
     ))
 }
+fn thin() -> iced::widget::scrollable::Scrollbar {
+    iced::widget::scrollable::Scrollbar::new()
+        .width(5)
+        .scroller_width(5)
+        .spacing(5)
+}
 fn hex(bytes: &[u8], n: usize) -> String {
+    hex_base(bytes, n, 0)
+}
+fn hex_base(bytes: &[u8], n: usize, base: usize) -> String {
     let offset = n * 16;
     let data = &bytes[offset..bytes.len().min(offset + 16)];
     let h = data
@@ -242,12 +287,16 @@ fn hex(bytes: &[u8], n: usize) -> String {
             }
         })
         .collect();
-    format!("{offset:08X}  {h:47}   {a}")
+    format!("{:08X}  {h:47}   {a}", offset + base)
 }
 fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Result<Data> {
     let mut zip = Archive::new(std::fs::File::open(path).map_err(err)?).map_err(err)?;
     match job {
         ReadJob::Extract(name, dest) => actions::extract(zip, &name, &dest, token),
+        ReadJob::Inspect(key) => {
+            detail::inspect(&mut zip, &key).map(|r| Data::Inspector(Arc::new(r)))
+        }
+        ReadJob::Block(name, part) => detail::block(&mut zip, &name, part, token),
         ReadJob::Resource(key) => actions::resolve(&mut zip, &key),
         ReadJob::Names => {
             let mut names: Vec<_> = zip
@@ -259,19 +308,7 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
         }
         ReadJob::File(name) => {
             if zip.by_name(&name).map_err(err)?.size() > MAX as u64 {
-                let mut bytes = vec![];
-                zip.by_name(&name)
-                    .map_err(err)?
-                    .take(1 << 20)
-                    .read_to_end(&mut bytes)
-                    .map_err(err)?;
-                return Ok(Data::File {
-                    bytes,
-                    lines: vec![],
-                    picture: None,
-                    manifest: vec![],
-                    note: Some(format!("{} > 64 MiB · Hex [0..1 MiB]", name)),
-                });
+                return detail::block(&mut zip, &name, 0, token);
             }
             let bytes = read(&mut zip, &name, MAX)?;
             let mut note = None;
@@ -302,7 +339,13 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
                 note,
             })
         }
-        ReadJob::Search(q) => {
+        ReadJob::Search(ref q) | ReadJob::Refs(ref q) => {
+            let refs = matches!(job, ReadJob::Refs(_));
+            let terms = if refs {
+                detail::inspect(&mut zip, q)?.needles()
+            } else {
+                vec![q.clone()]
+            };
             let mut groups: [Vec<Hit>; 4] = Default::default();
             let mut partial = false;
             let mut dex = false;
@@ -318,7 +361,7 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
                     .map_err(err)?
                     .into_owned();
                 dex |= name.ends_with(".dex");
-                if !name.ends_with('/') && name.contains(&q) {
+                if !name.ends_with('/') && !refs && name.contains(q) {
                     if groups[0].len() >= LIMIT / 4 {
                         partial = true;
                     } else {
@@ -337,6 +380,9 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
                     || name.ends_with(".txt")
                     || name.ends_with(".json"))
                 {
+                    continue;
+                }
+                if refs && name == "resources.arsc" {
                     continue;
                 }
                 let out = if name == "resources.arsc" {
@@ -365,7 +411,10 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
                         partial = true;
                         break;
                     }
-                    if s.contains(&q) {
+                    if terms.iter().any(|v| {
+                        s.contains(v.as_str())
+                            || (refs && v.starts_with("0x") && s.to_ascii_lowercase().contains(v))
+                    }) {
                         out.push(Hit {
                             file: name.clone(),
                             line: n + 1,
@@ -375,24 +424,36 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
                     }
                 }
             }
-            if dex {
+            if dex && refs {
+                partial |=
+                    detail::code_references(path, &terms, &mut groups[3], &token).unwrap_or(true)
+            } else if dex {
                 let out = &mut groups[3];
                 let mut j = pulse_dex::Job::new(token.clone(), |_| {});
-                let res = j.search(path, pulse_dex::Scope::Line, &q, |h| {
-                    if out.len() >= LIMIT / 4 {
-                        token.cancel();
-                        partial = true;
-                        return Ok(());
+                let mut seen = std::collections::HashSet::new();
+                for needle in &terms {
+                    if token.is_cancelled() {
+                        break;
                     }
-                    out.push(Hit {
-                        file: h.class.clone(),
-                        line: h.line,
-                        detail: short(h.text.trim(), 100),
-                        code: Some((h.dex.clone(), h.class.clone())),
+                    let res = j.search(path, pulse_dex::Scope::Line, needle, |h| {
+                        if !seen.insert((h.dex.clone(), h.class.clone(), h.line)) {
+                            return Ok(());
+                        }
+                        if out.len() >= LIMIT / 4 {
+                            token.cancel();
+                            partial = true;
+                            return Ok(());
+                        }
+                        out.push(Hit {
+                            file: h.class.clone(),
+                            line: h.line,
+                            detail: short(h.text.trim(), 100),
+                            code: Some((h.dex.clone(), h.class.clone())),
+                        });
+                        Ok(())
                     });
-                    Ok(())
-                });
-                partial |= res.is_err();
+                    partial |= res.is_err();
+                }
             }
             // Interleave sources so common resource names cannot bury all code matches.
             let mut sources = groups.map(Vec::into_iter);
@@ -431,7 +492,7 @@ impl State {
     }
     fn load(&mut self, path: PathBuf, job: ReadJob) -> Task<Msg> {
         self.stop();
-        self.searching = matches!(job, ReadJob::Search(_));
+        self.searching = matches!(job, ReadJob::Search(_) | ReadJob::Refs(_));
         self.error = None;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let cancel = CancellationToken::default();
@@ -448,7 +509,7 @@ impl State {
     fn rebuild(&mut self) {
         self.rows.clear();
         let mut seen = BTreeSet::new();
-        for file in &self.names {
+        for file in self.classes.keys().chain(self.names.iter()) {
             let mut item = file.as_str();
             for (i, _) in file.match_indices('/') {
                 let folder = &file[..=i];
@@ -466,18 +527,29 @@ impl State {
         }
         self.tree_page = self.tree_page.min(self.rows.len().saturating_sub(1) / PAGE);
     }
-    fn select(&mut self, name: String, line: usize, path: PathBuf) -> Task<Msg> {
+    pub(super) fn select(&mut self, name: String, line: usize, path: PathBuf) -> Task<Msg> {
+        self.xml = None;
+        self.inspector = None;
         let same = self.selected == name;
         if !self.tabs.contains(&name) {
             self.tabs.push(name.clone())
         }
         self.zoom = 0;
         self.clear_filter();
+        if self.hits.is_none() && !self.rows.contains(&name) {
+            for (i, _) in name.match_indices('/') {
+                self.expanded.insert(name[..=i].into());
+            }
+            self.rebuild();
+        }
         self.cursor = if self.hits.is_none() {
             self.rows.iter().position(|r| r == &name)
         } else {
             None
         };
+        if let Some(i) = self.cursor {
+            self.tree_page = i / PAGE
+        }
         self.selected = name.clone();
         self.page = line.saturating_sub(1) / PAGE;
         self.line = line.checked_sub(1);
@@ -504,11 +576,57 @@ impl State {
                 self.preview = None;
                 self.load(path, ReadJob::File(name))
             },
+            self.cursor.map_or_else(Task::none, |i| {
+                operation::scroll_to(
+                    "archive-tree",
+                    AbsoluteOffset {
+                        x: 0.,
+                        y: (i % PAGE).saturating_sub(2) as f32 * 35.,
+                    },
+                )
+            }),
             operation::snap_to("archive-tabs", operation::RelativeOffset { x, y: 0. }),
         ])
     }
 }
 impl Explorer {
+    pub(super) fn reveal_class(&mut self, id: usize) -> Task<Msg> {
+        let s = &mut self.archive;
+        if s.open || !s.unified || s.hits.is_some() {
+            return Task::none();
+        }
+        let Some(idx) = self.index.as_ref() else {
+            return Task::none();
+        };
+        let c = &idx.classes[id];
+        let f = format!(
+            "\0Classes/{}/{}.smali",
+            idx.dex_names[c.dex],
+            c.name.replace('.', "/")
+        );
+        if !s.classes.contains_key(&f) {
+            return Task::none();
+        }
+        let mut changed = false;
+        for (n, _) in f.match_indices('/') {
+            changed |= s.expanded.insert(f[..=n].into())
+        }
+        if changed {
+            s.rebuild()
+        }
+        s.cursor = s.rows.iter().position(|v| v == &f);
+        let Some(i) = s.cursor else {
+            return Task::none();
+        };
+        s.tree_page = i / PAGE;
+        operation::scroll_to(
+            "archive-tree",
+            AbsoluteOffset {
+                x: 0.,
+                y: (i % PAGE).saturating_sub(3) as f32 * 35.,
+            },
+        )
+    }
     pub(crate) fn archive_dragging(&self) -> bool {
         self.archive.drag.is_some()
     }
@@ -536,8 +654,14 @@ impl App {
             self.explorer.archive.edge = 0;
         }
         let path = PathBuf::from(&self.apk);
-        if matches!(a, Copy(_) | Resource(_)) {
+        if matches!(a, Copy(_) | Resource(_) | Refs(_)) {
             self.explorer.selection.menu = None;
+        }
+        if matches!(
+            a,
+            Show | Open(..) | Preview(_) | Jump(_) | Resource(_) | Refs(_) | Code | Class(_)
+        ) {
+            self.explorer.remember()
         }
         let changed = self.tr("DexChanged");
         let s = &mut self.explorer.archive;
@@ -583,6 +707,141 @@ impl App {
                     },
                 );
             }
+            Activate(f) => {
+                let now = std::time::Instant::now();
+                if s.selected == f
+                    && s.last_click.as_ref().is_some_and(|(last, t)| {
+                        last == &f && t.elapsed() < Duration::from_millis(480)
+                    })
+                {
+                    s.pinned.insert(f.clone());
+                    if s.temporary.as_ref() == Some(&f) {
+                        s.temporary = None
+                    }
+                }
+                s.last_click = Some((f.clone(), now));
+                if f != s.selected {
+                    return self.archive_event(Open(f, 0));
+                }
+            }
+            CloseActive => return self.close_archive(),
+            Class(id) => {
+                let now = std::time::Instant::now();
+                let double = s.last_class.is_some_and(|(prev, t)| {
+                    prev == id && t.elapsed() < Duration::from_millis(480)
+                });
+                s.last_class = Some((id, now));
+                if double && !self.explorer.pinned(id) {
+                    return self.work_event(work::Action::Pin(id));
+                }
+                if !self.save_editor() {
+                    return Task::none();
+                }
+                if self.explorer.archive.open && self.explorer.selected != Some(id) {
+                    self.explorer.browser.from_archive = true;
+                }
+                self.explorer.archive.open = false;
+                self.explorer.dock.hidden = false;
+                if self.explorer.selected == Some(id) {
+                    return self.explorer.reveal_class(id);
+                }
+                return self.explorer_event(Event::Select(id));
+            }
+            Variant(n) => s.variant = n,
+            Menu(f, line) => {
+                s.context = (f, line);
+                return self.palette_event(palette::Action::Open(palette::Mode::File));
+            }
+            Pin(f) => {
+                if !s.pinned.remove(&f) {
+                    s.pinned.insert(f.clone());
+                }
+                if s.temporary.as_ref() == Some(&f) {
+                    s.temporary = None
+                }
+            }
+            Only(f, right) => {
+                if let Some(pos) = s.tabs.iter().position(|v| *v == f) {
+                    let mut i = 0;
+                    s.tabs.retain(|v| {
+                        let keep = s.pinned.contains(v) || *v == f || right && i < pos;
+                        i += 1;
+                        keep
+                    });
+                    if !s.tabs.contains(&s.selected) {
+                        return s.select(f, 0, path);
+                    }
+                }
+            }
+            Preview(f) => {
+                s.open = true;
+                s.hits = None;
+                s.partial = false;
+                s.query.clear();
+                let now = std::time::Instant::now();
+                if s.selected == f
+                    && s.last_click
+                        .as_ref()
+                        .is_some_and(|(v, t)| v == &f && t.elapsed() < Duration::from_millis(480))
+                {
+                    s.last_click = None;
+                    s.pinned.insert(f.clone());
+                    if s.temporary.as_ref() == Some(&f) {
+                        s.temporary = None;
+                    }
+                    return Task::none();
+                }
+                s.last_click = Some((f.clone(), now));
+                if !s.tabs.contains(&f)
+                    && let Some(old) = s.temporary.replace(f.clone())
+                {
+                    s.tabs.retain(|t| t != &old || s.pinned.contains(t))
+                }
+                return s.select(f, 0, path);
+            }
+            Inspect(key) => {
+                s.variant = 0;
+                if key.is_empty() {
+                    s.inspector = None
+                } else {
+                    return s.load(path, ReadJob::Inspect(key));
+                }
+            }
+            Refs(key) => {
+                s.open = true;
+                s.hits = None;
+                s.partial = false;
+                s.query = key.clone();
+                s.inspector = None;
+                return s.load(path, ReadJob::Refs(key));
+            }
+            Block(n) => {
+                s.clear_filter();
+                return s.load(path, ReadJob::Block(s.selected.clone(), n));
+            }
+            Format => {
+                s.clear_filter();
+                s.page = 0;
+                s.line = None;
+                s.error = None;
+                if s.xml.take().is_none()
+                    && let Some(Data::File { lines, .. }) = s.preview.as_deref()
+                {
+                    match detail::Xml::parse(&lines.join("\n")) {
+                        Ok(xml) => s.xml = Some(xml),
+                        Err(e) => s.error = Some(e),
+                    }
+                }
+            }
+            Fold(i) => {
+                if let Some(xml) = &mut s.xml {
+                    if !xml.collapsed.remove(&i) {
+                        xml.collapsed.insert(i);
+                    }
+                    xml.refresh();
+                    s.page = s.page.min(xml.visible.len().saturating_sub(1) / PAGE);
+                }
+            }
             Reset => {
                 self.rail_width = 306.;
                 self.rail = false;
@@ -603,6 +862,10 @@ impl App {
                 e.relayout(true);
             }
             Show => {
+                s.unified = true;
+                if let Some(saved) = &mut s.restore {
+                    saved.open = true
+                }
                 if self.apk.is_empty() {
                     return Task::none();
                 }
@@ -612,12 +875,18 @@ impl App {
                 }
             }
             Code => {
+                s.unified = true;
+                self.explorer.dock.hidden = false;
                 s.open = false;
                 if let Some(r) = &mut s.restore {
                     r.open = false
                 }
                 s.drag = None;
-                return self.explore();
+                let reveal = self
+                    .explorer
+                    .selected
+                    .map_or_else(Task::none, |id| self.explorer.reveal_class(id));
+                return Task::batch([self.explore(), reveal]);
             }
             Folder(f) => {
                 s.cursor = s.rows.iter().position(|r| r == &f);
@@ -635,6 +904,23 @@ impl App {
                             if let Data::Names(v) = Arc::unwrap_or_clone(data) {
                                 s.names = v
                             }
+                            if let Some(idx) = &self.explorer.index {
+                                s.classes = idx
+                                    .classes
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(id, c)| {
+                                        (
+                                            format!(
+                                                "\0Classes/{}/{}.smali",
+                                                idx.dex_names[c.dex],
+                                                c.name.replace('.', "/")
+                                            ),
+                                            id,
+                                        )
+                                    })
+                                    .collect();
+                            }
                             let task = s.listed(path.clone());
                             if let Some(key) = s.resource.take() {
                                 return s.load(path, ReadJob::Resource(key));
@@ -642,6 +928,17 @@ impl App {
                             return task;
                         }
                         Data::Location(name, line) => return s.select(name.clone(), *line, path),
+                        Data::Inspector(info) => {
+                            s.inspector = Some(info.clone());
+                        }
+                        Data::Block { .. } => {
+                            s.preview = Some(data);
+                            s.page = 0;
+                            return operation::scroll_to(
+                                "archive-content",
+                                AbsoluteOffset { x: 0., y: 0. },
+                            );
+                        }
                         Data::Export(out) => {
                             self.status = out.display().to_string();
                             return Task::none();
@@ -687,7 +984,13 @@ impl App {
                 }
             }
             Ready(..) => {}
-            Open(name, n) => return s.select(name, n, path),
+            Open(name, n) => {
+                s.open = true;
+                s.hits = None;
+                s.partial = false;
+                s.query.clear();
+                return s.select(name, n, path);
+            }
             Jump(i) => {
                 let Some(h) = s.hits.as_ref().and_then(|h| h.get(i)).cloned() else {
                     return Task::none();
@@ -709,6 +1012,7 @@ impl App {
                         s.error = Some(changed.to_string())
                     }
                 } else {
+                    s.open = true;
                     let task = s.select(h.file, h.line, path);
                     s.highlight = s.query.trim().into();
                     s.pattern = filter_pattern(&s.highlight);
@@ -717,6 +1021,10 @@ impl App {
                 }
             }
             Close(name) => {
+                s.pinned.remove(&name);
+                if s.temporary.as_ref() == Some(&name) {
+                    s.temporary = None
+                }
                 s.tabs.retain(|f| f != &name);
                 if s.selected == name {
                     s.stop();
@@ -749,6 +1057,7 @@ impl App {
                 }
             }
             Filter(q) => {
+                s.xml = None;
                 s.stop_filter();
                 s.page = 0;
                 s.filtered = None;
@@ -823,11 +1132,13 @@ impl App {
                 return operation::scroll_to("archive-content", AbsoluteOffset { x: 0., y: 0. });
             }
             Hex => {
+                s.xml = None;
                 s.clear_filter();
                 s.hex = !s.hex;
                 s.page = 0;
             }
             Summary => {
+                s.xml = None;
                 s.clear_filter();
                 s.summary = !s.summary;
                 s.hex = false;
@@ -836,23 +1147,10 @@ impl App {
         }
         Task::none()
     }
-    pub(super) fn archive_view(&self) -> Element<'_, Msg> {
+    pub(super) fn archive_tree(&self) -> Element<'_, Msg> {
         use Action::*;
         let e = &self.explorer;
         let s = &e.archive;
-        let mut top = row![
-            button(self.tr("ExploreSmali")).on_press(msg(Code)),
-            self.clearable(self.tr("ArchiveSearch"), &s.query)
-                .on_input(|q| msg(Query(q)))
-                .on_submit(msg(Search))
-                .width(Fill),
-            button(self.tr("CodeSearch")).on_press(msg(Search))
-        ]
-        .spacing(7)
-        .align_y(iced::Center);
-        if s.pending.is_some() || s.filtering.is_some() {
-            top = top.push(button(self.tr("Cancel")).on_press(msg(Cancel)))
-        }
         let mut list = column![].spacing(3);
         let len = s.hits.as_ref().map_or(s.rows.len(), Vec::len);
         for i in (s.tree_page * PAGE..len).take(PAGE) {
@@ -875,14 +1173,42 @@ impl App {
                 );
             } else {
                 let f = &s.rows[i];
+                if let Some(&id) = s.classes.get(f) {
+                    let label = e.tab_name(id);
+                    let button =
+                        button(text(short(label.rsplit('.').next().unwrap_or(label), 26)).size(13))
+                            .height(32)
+                            .width(Fill)
+                            .style(
+                                if e.selected == Some(id) && !s.open || s.cursor == Some(i) {
+                                    design::segment
+                                } else {
+                                    button::text
+                                },
+                            )
+                            .on_press(msg(Class(id)));
+                    list = list.push(
+                        mouse_area(tip(button, label))
+                            .on_right_press(palette::open(palette::Mode::Tab(id))),
+                    );
+                    continue;
+                }
                 let folder = f.ends_with('/');
-                let name = f.trim_end_matches('/').rsplit('/').next().unwrap_or(f);
+                let f_label = f.trim_start_matches('\0');
+                let name = f_label
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(f);
                 let (icon, color) = if folder {
                     (design::OPEN_FILE, iced::color!(0xdca54b))
                 } else {
                     match f.rsplit('.').next().unwrap_or("") {
                         "xml" => (design::DECODE, iced::color!(0x40ac94)),
                         "png" | "gif" | "jpg" | "webp" => (design::REPORT, iced::color!(0xb78aee)),
+                        "arsc" => (design::SETTINGS, iced::color!(0xe6ba58)),
+                        "json" | "txt" | "properties" => (design::DUP, iced::color!(0x5acac7)),
+                        "ttf" | "otf" => (design::INFO, iced::color!(0xec84aa)),
                         "dex" | "so" => (design::BUILD, iced::color!(0xdd795e)),
                         _ => (design::DUP, iced::color!(0x679de6)),
                     }
@@ -917,7 +1243,7 @@ impl App {
                 )
                 .width(Fill)
                 .style(
-                    if s.cursor == Some(i) || s.cursor.is_none() && s.selected == *f {
+                    if s.cursor == Some(i) || s.open && s.cursor.is_none() && s.selected == *f {
                         design::segment
                     } else {
                         button::text
@@ -926,7 +1252,7 @@ impl App {
                 .on_press(msg(if folder {
                     Folder(f.clone())
                 } else {
-                    Open(f.clone(), 0)
+                    Preview(f.clone())
                 }));
                 let entry: Element<Msg> = if folder {
                     entry.into()
@@ -940,9 +1266,18 @@ impl App {
                     .align_y(iced::Center)
                     .into()
                 };
+                if f.starts_with('\0') {
+                    list = list.push(container(tip(entry, f_label)).height(32).width(Fill));
+                    continue;
+                }
                 list = list.push(
                     row![
-                        container(tip(entry, f)).width(Fill).height(32).clip(true),
+                        container(
+                            mouse_area(tip(entry, f)).on_right_press(msg(Menu(f.clone(), None)))
+                        )
+                        .width(Fill)
+                        .height(32)
+                        .clip(true),
                         design::tool(design::DUP, self.tr("CopyPath"), Some(msg(Copy(f.clone())))),
                         design::tool(
                             "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
@@ -955,22 +1290,77 @@ impl App {
             }
         }
         let side = column![
+            (!s.open && s.hits.is_some())
+                .then(|| button(self.tr("DeviceToolsClear")).on_press(msg(Query(String::new())))),
+            s.hits
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+                .then(|| text(self.tr("CodeEmpty")).size(13)),
             pager(s.tree_page, len, true),
             s.partial.then(|| text(self.tr("ArchivePartial")).size(12)),
-            scrollable(list).spacing(8).id("archive-tree").height(Fill)
+            scrollable(list)
+                .direction(Direction::Vertical(thin()))
+                .id("archive-tree")
+                .height(Fill)
         ]
         .spacing(6)
         .width(e.side_width())
         .height(Fill);
+        side.into()
+    }
+    pub(super) fn archive_view(&self) -> Element<'_, Msg> {
+        use Action::*;
+        let e = &self.explorer;
+        let s = &e.archive;
+        let mut top = row![
+            button(self.tr("ExploreSmali")).on_press(msg(Code)),
+            design::tool(
+                design::SEARCH,
+                self.tr("QuickOpen"),
+                Some(palette::open(palette::Mode::Quick))
+            ),
+            design::tool(
+                "M20 12H4M11 5l-7 7 7 7",
+                self.tr("BackCode"),
+                Some(browser::msg(browser::Action::History(true)))
+            ),
+            design::tool(
+                "M4 12h16M13 5l7 7-7 7",
+                self.tr("ForwardCode"),
+                Some(browser::msg(browser::Action::History(false)))
+            ),
+            self.clearable(self.tr("ArchiveSearch"), &s.query)
+                .id("archive-query")
+                .on_input(|q| msg(Query(q)))
+                .on_submit(msg(Search))
+                .width(Fill),
+            button(self.tr("CodeSearch")).on_press(msg(Search))
+        ]
+        .spacing(7)
+        .align_y(iced::Center);
+        if s.pending.is_some() || s.filtering.is_some() {
+            top = top.push(button(self.tr("Cancel")).on_press(msg(Cancel)))
+        }
+        let side = self.archive_tree();
         let mut tabs = row![].spacing(5).align_y(iced::Center);
         for f in &s.tabs {
             let tab = button(
-                text(short(f.rsplit('/').next().unwrap_or(f), 18))
-                    .size(13)
-                    .wrapping(text::Wrapping::None),
+                text(format!(
+                    "{}{}",
+                    if s.pinned.contains(f) {
+                        "◆ "
+                    } else if s.temporary.as_ref() == Some(f) {
+                        "◌ "
+                    } else {
+                        ""
+                    },
+                    short(f.rsplit('/').next().unwrap_or(f), 18)
+                ))
+                .size(13)
+                .wrapping(text::Wrapping::None),
             )
             .width(162)
-            .on_press(msg(Open(f.clone(), 0)))
+            .on_press(msg(Activate(f.clone())))
             .style(if s.selected == *f {
                 design::segment
             } else {
@@ -982,7 +1372,9 @@ impl App {
                         .interaction(iced::mouse::Interaction::Grab)
                         .on_press(msg(Drag(f.clone())))
                         .on_release(msg(Drop(f.clone()))),
-                    mouse_area(tip(tab, f)).on_release(msg(Drop(f.clone()))),
+                    mouse_area(tip(tab, f))
+                        .on_right_press(msg(Menu(f.clone(), None)))
+                        .on_release(msg(Drop(f.clone()))),
                     button(design::icon(design::CLOSE).width(16).height(16))
                         .padding(6)
                         .style(button::text)
@@ -1020,7 +1412,90 @@ impl App {
         if s.pending.is_some() {
             body = body.push(text(self.tr("Reading")))
         }
-        if let Some(Data::File {
+        if let Some(info) = &s.inspector {
+            let mut variants = column![].spacing(3);
+            for (cfg, value, file) in info.variants.iter().skip(s.variant * PAGE).take(PAGE) {
+                let target = file
+                    .as_ref()
+                    .map(|f| Open(f.clone(), 0))
+                    .unwrap_or_else(|| Copy(value.clone()));
+                variants = variants.push(
+                    button(text(format!("[{cfg}]  {}", short(value, 140))).size(13))
+                        .style(button::text)
+                        .width(Fill)
+                        .on_press(msg(target)),
+                );
+            }
+            body = body
+                .push(
+                    row![
+                        text(format!(
+                            "{:#010x} · {} ({})",
+                            info.id,
+                            info.name,
+                            info.variants.len()
+                        ))
+                        .size(13)
+                        .width(Fill),
+                        button("‹")
+                            .on_press_maybe(s.variant.checked_sub(1).map(|n| msg(Variant(n)))),
+                        button("›").on_press_maybe(
+                            ((s.variant + 1) * PAGE < info.variants.len())
+                                .then_some(msg(Variant(s.variant + 1)))
+                        ),
+                        button(self.tr("CodeRefs")).on_press(msg(Refs(info.name.clone()))),
+                        button("×").on_press(msg(Inspect(String::new())))
+                    ]
+                    .align_y(iced::Center)
+                    .spacing(4),
+                )
+                .push(scrollable(variants).height(128));
+        }
+        if let Some(Data::Block { bytes, part, total }) = s.preview.as_deref() {
+            let base = part * detail::BLOCK;
+            let mut content = column![].max_width(1100);
+            for n in (s.page * PAGE..bytes.len().div_ceil(16)).take(PAGE) {
+                let label = hex_base(bytes, n, base);
+                content = content.push(
+                    mouse_area(text(label.clone()).size(13).font(e.prefs.font()))
+                        .on_right_press(msg(Menu(s.selected.clone(), Some(label)))),
+                );
+            }
+            let last = ((*total - 1) / detail::BLOCK as u64) as usize;
+            body = body
+                .push(
+                    row![
+                        button("«").on_press(msg(Block(0))),
+                        button("‹").on_press_maybe(part.checked_sub(1).map(|n| msg(Block(n)))),
+                        text(format!("{} / {}", part + 1, last + 1)),
+                        button("›").on_press_maybe((*part < last).then_some(msg(Block(part + 1)))),
+                        button("»").on_press(msg(Block(last))),
+                        pager(s.page, bytes.len().div_ceil(16), false),
+                        button(self.tr("ExtractEntry")).on_press(msg(Extract(s.selected.clone())))
+                    ]
+                    .spacing(5)
+                    .align_y(iced::Center)
+                    .wrap(),
+                )
+                .push(
+                    scrollable(content)
+                        .direction(Direction::Both {
+                            horizontal: thin(),
+                            vertical: thin(),
+                        })
+                        .id("archive-content")
+                        .height(Fill)
+                        .width(Fill),
+                )
+                .push(
+                    text(format!(
+                        "Hex · {total} B · 0x{:08X} · 100%",
+                        base + s.page * PAGE * 16
+                    ))
+                    .size(12)
+                    .font(e.prefs.font()),
+                );
+        } else if let Some(Data::File {
             bytes,
             lines,
             picture,
@@ -1030,10 +1505,18 @@ impl App {
         {
             let binary = s.hex || (lines.is_empty() && picture.is_none());
             let summary = s.summary && !manifest.is_empty() && !binary;
-            let rows = if summary { manifest } else { lines };
+            let rows = if let Some(xml) = &s.xml {
+                &xml.lines
+            } else if summary {
+                manifest
+            } else {
+                lines
+            };
             let count = s.filtered.as_ref().map_or_else(
                 || {
-                    if binary {
+                    if let Some(xml) = &s.xml {
+                        xml.visible.len()
+                    } else if binary {
                         bytes.len().div_ceil(16)
                     } else {
                         rows.len()
@@ -1042,7 +1525,6 @@ impl App {
                 Vec::len,
             );
             let mut bar = row![
-                text(format!("{} B", bytes.len())).size(12),
                 button(if s.hex { "↩" } else { "Hex" })
                     .style(design::secondary)
                     .on_press(msg(Hex))
@@ -1056,11 +1538,22 @@ impl App {
                     self.tr("CopyPath"),
                     Some(msg(Copy(s.selected.clone()))),
                 ));
+            if !binary && !summary && s.selected.ends_with(".xml") {
+                bar = bar.push(
+                    button(self.tr(if s.xml.is_some() {
+                        "CodeCompact"
+                    } else {
+                        "CodeFormatted"
+                    }))
+                    .on_press(msg(Format)),
+                )
+            }
             if binary || picture.is_none() {
                 bar = bar.push(
                     self.clearable(self.tr("FindCode"), &s.filter)
+                        .id("archive-find")
                         .on_input(|q| msg(Filter(q)))
-                        .width(235),
+                        .width(180),
                 );
             }
             if !manifest.is_empty() {
@@ -1070,6 +1563,13 @@ impl App {
             body = body.push(bar.push(pager(s.page, count, false)).wrap());
             if let Some(n) = note {
                 body = body.push(text(n).size(12))
+            }
+            if bytes.is_empty() {
+                body = body.push(text(self.tr("EmptyEntry")).style(design::muted))
+            } else if binary && !s.hex {
+                body = body.push(text(self.tr("BinaryEntry")).size(12).style(design::muted))
+            } else if count == 0 && picture.is_none() {
+                body = body.push(text(self.tr("CodeEmpty")).style(design::muted))
             }
             if let Some(pic) = picture.as_ref().filter(|_| !binary) {
                 if let image::Handle::Rgba { width, height, .. } = pic {
@@ -1089,13 +1589,16 @@ impl App {
                     );
                     body = body.push(
                         scrollable(
-                            image(pic.clone())
-                                .width(*width as f32 * scale)
-                                .height(*height as f32 * scale),
+                            mouse_area(
+                                image(pic.clone())
+                                    .width(*width as f32 * scale)
+                                    .height(*height as f32 * scale),
+                            )
+                            .on_right_press(msg(Menu(s.selected.clone(), None))),
                         )
                         .direction(Direction::Both {
-                            vertical: Default::default(),
-                            horizontal: Default::default(),
+                            vertical: thin(),
+                            horizontal: thin(),
                         })
                         .width(Fill)
                         .height(Fill),
@@ -1109,7 +1612,11 @@ impl App {
                     .width(iced::Shrink)
                     .max_width((ROW_CHARS + 16) as f32 * FONT_SIZE * 2.);
                 for position in (s.page * PAGE..count).take(PAGE) {
-                    let n = s.filtered.as_ref().map_or(position, |v| v[position]);
+                    let n = if let Some(xml) = &s.xml {
+                        xml.visible[position]
+                    } else {
+                        s.filtered.as_ref().map_or(position, |v| v[position])
+                    };
                     let label = if binary {
                         hex(bytes, n)
                     } else {
@@ -1123,12 +1630,47 @@ impl App {
                         highlight(&label, e.prefs.font())
                     } else {
                         let font = row_font(&label, e.prefs.font());
-                        text(label)
+                        text(label.clone())
                             .font(font)
                             .size(FONT_SIZE)
                             .wrapping(iced::widget::text::Wrapping::None)
                             .into()
                     };
+                    let mut tools = row![].spacing(2);
+                    if let Some(xml) = &s.xml {
+                        let fold: Element<Msg> = if xml.folds.contains_key(&n) {
+                            button(if xml.collapsed.contains(&n) {
+                                "▸"
+                            } else {
+                                "▾"
+                            })
+                            .style(button::text)
+                            .padding(1)
+                            .on_press(msg(Fold(n)))
+                            .width(20)
+                            .into()
+                        } else {
+                            space().width(20).into()
+                        };
+                        tools = tools.push(fold)
+                    }
+                    if !binary {
+                        let info: Element<Msg> = if let Some(key) = actions::reference(&rows[n]) {
+                            button("ⓘ")
+                                .width(20)
+                                .padding(1)
+                                .style(button::text)
+                                .on_press(msg(Inspect(key)))
+                                .into()
+                        } else {
+                            space().width(20).into()
+                        };
+                        tools = tools.push(info)
+                    }
+                    let item = mouse_area(tools.push(item)).on_right_press(msg(Menu(
+                        s.selected.clone(),
+                        Some(if binary { label } else { rows[n].clone() }),
+                    )));
                     let mark = !binary && !summary && s.line == Some(n);
                     content = content.push(container(item).height(22).width(iced::Shrink).style(
                         move |t: &Theme| {
@@ -1143,8 +1685,8 @@ impl App {
                 body = body.push(
                     scrollable(content)
                         .direction(Direction::Both {
-                            horizontal: Default::default(),
-                            vertical: Default::default(),
+                            horizontal: thin(),
+                            vertical: thin(),
                         })
                         .id("archive-content")
                         .spacing(6)
@@ -1152,6 +1694,30 @@ impl App {
                         .height(Fill),
                 )
             }
+            let kind = if binary {
+                "Hex"
+            } else if picture.is_some() {
+                "RGBA"
+            } else if s.selected.ends_with(".xml") {
+                "XML · UTF-8"
+            } else {
+                "UTF-8"
+            };
+            let pos = s
+                .line
+                .filter(|n| n / PAGE == s.page && s.filtered.is_none())
+                .map_or(s.page * PAGE + 1, |n| n + 1);
+            body = body.push(
+                text(format!(
+                    "{} B · {kind} · L{} / {} · {}%",
+                    bytes.len(),
+                    pos.min(count),
+                    count,
+                    2f32.powi(s.zoom.into()) * 100.
+                ))
+                .font(e.prefs.font())
+                .size(12),
+            );
         } else if s.pending.is_none() {
             for name in ["AndroidManifest.xml", "resources.arsc"] {
                 if s.names.iter().any(|f| f == name) {
@@ -1298,6 +1864,23 @@ pub(crate) fn keys(
     _: iced::window::Id,
 ) -> Option<Msg> {
     use Named::*;
+    if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        key: iced::keyboard::Key::Named(k @ (ArrowLeft | ArrowRight)),
+        modifiers,
+        ..
+    }) = &event
+        && modifiers.alt()
+    {
+        return Some(browser::msg(browser::Action::History(*k == ArrowLeft)));
+    }
+    if let iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+        b @ (iced::mouse::Button::Back | iced::mouse::Button::Forward),
+    )) = &event
+    {
+        return Some(browser::msg(browser::Action::History(
+            *b == iced::mouse::Button::Back,
+        )));
+    }
     if status == iced::event::Status::Ignored
         && let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key:
@@ -1334,6 +1917,54 @@ impl Explorer {
                 source.rows.get(i)?;
                 actions::reference(source.line(i))
             })
+    }
+}
+impl App {
+    pub(crate) fn archive_find(&self) -> Task<Msg> {
+        let s = &self.explorer.archive;
+        operation::focus(
+            if matches!(s.preview.as_deref(), Some(Data::File { picture: None, .. })) || s.hex {
+                "archive-find"
+            } else {
+                "archive-query"
+            },
+        )
+    }
+    pub(crate) fn close_archive(&mut self) -> Task<Msg> {
+        self.archive_event(Action::Close(self.explorer.archive.selected.clone()))
+    }
+    pub(crate) fn archive_menu(&self) -> Vec<(String, Msg)> {
+        use Action::*;
+        let s = &self.explorer.archive;
+        let (f, line) = &s.context;
+        let mut out = vec![];
+        let mut add = |key, action| out.push((self.tr(key).to_string(), msg(action)));
+        if let Some(value) = line {
+            add("Copy", Copy(value.clone()));
+            if let Some(key) = actions::reference(value) {
+                add("GoResource", Resource(key.clone()));
+                add("Inspector", Inspect(key.clone()));
+                add("CodeRefs", Refs(key))
+            }
+        }
+        if s.tabs.contains(f) {
+            add(
+                if s.pinned.contains(f) {
+                    "UnpinTab"
+                } else {
+                    "PinTab"
+                },
+                Pin(f.clone()),
+            );
+            add("CloseTab", Close(f.clone()));
+            add("CloseOthers", Only(f.clone(), false));
+            add("CloseRight", Only(f.clone(), true))
+        } else if !f.ends_with('/') {
+            add("ArchiveFiles", Open(f.clone(), 0))
+        }
+        add("CopyPath", Copy(f.clone()));
+        add("ExtractEntry", Extract(f.clone()));
+        out
     }
 }
 #[cfg(test)]
@@ -1429,6 +2060,80 @@ mod tests {
         let _ = app.archive_event(Action::Cancel);
         let _ = app.archive_event(Action::Ready(id, Err("stale".into())));
         assert!(app.explorer.archive.error.is_none());
+    }
+    #[test]
+    fn xml_keeps_mixed_content_and_nested_folds() {
+        let mut xml = detail::Xml::parse(r#"<r a="&gt;"><x><b/>more</x><y><z/></y></r>"#).unwrap();
+        let multiline = detail::Xml::parse("<manifest\n xmlns:x=\"x\"><x:a/></manifest>").unwrap();
+        assert!(multiline.lines.iter().all(|l| !l.contains('\n')));
+        assert_eq!(xml.lines[1], "  <x><b/>more</x>");
+        assert_eq!(xml.visible.len(), 6);
+        xml.collapsed.insert(2);
+        xml.refresh();
+        assert_eq!(xml.visible, [0, 1, 2, 5]);
+        xml.collapsed.insert(0);
+        xml.refresh();
+        assert_eq!(xml.visible, [0]);
+        assert!(detail::Xml::parse("<r>").is_err());
+        assert_eq!(
+            actions::reference("android:text=\"@string/title\"").as_deref(),
+            Some("string/title")
+        );
+    }
+    #[test]
+    fn bounded_read_beyond_64_mib() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("large.apk");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for method in [
+            zip::CompressionMethod::Stored,
+            zip::CompressionMethod::Deflated,
+        ] {
+            let opts = zip::write::SimpleFileOptions::default().compression_method(method);
+            zip.start_file(format!("{method:?}"), opts).unwrap();
+            let block = vec![0u8; detail::BLOCK];
+            let count = if method == zip::CompressionMethod::Stored {
+                MAX / detail::BLOCK + 1
+            } else {
+                2
+            };
+            for _ in 0..count {
+                zip.write_all(&block).unwrap()
+            }
+            zip.write_all(b"tail").unwrap()
+        }
+        zip.finish().unwrap();
+        for (name, part) in [("Stored", MAX / detail::BLOCK + 1), ("Deflated", 2)] {
+            let data = scan(&path, ReadJob::Block(name.into(), part), Default::default()).unwrap();
+            assert!(matches!(data,Data::Block{bytes,..} if bytes==b"tail"));
+            assert!(
+                scan(
+                    &path,
+                    ReadJob::Block(name.into(), part + 1),
+                    Default::default()
+                )
+                .is_err()
+            );
+        }
+    }
+    #[test]
+    fn file_preview_and_context_actions() {
+        let mut app = App::new();
+        for f in ["a", "b", "b", "c", "d"] {
+            let _ = app.archive_event(Action::Preview(f.into()));
+        }
+        let s = &app.explorer.archive;
+        assert_eq!(s.tabs, ["b", "d"]);
+        assert!(s.pinned.contains("b"));
+        let _ = app.archive_event(Action::Menu("b".into(), Some("@color/red".into())));
+        assert!(
+            app.archive_menu()
+                .iter()
+                .any(|(_, m)| matches!(m,Msg::Archive(Action::Refs(k)) if k=="color/red"))
+        );
+        let _ = app.archive_event(Action::Only("b".into(), true));
+        assert_eq!(app.explorer.archive.tabs, ["b"]);
     }
     #[test]
     fn resource_spellings() {
@@ -1543,10 +2248,36 @@ mod tests {
         let _ = app.update(Msg::Dropped(path));
         let task = app.update(Msg::Page(Explore));
         finish(&mut app, task).await;
+        assert!(app.explorer.archive.classes.values().any(|id| *id == 0));
+        let _ = app.update(palette::open(palette::Mode::Quick));
+        let _ = app.update(Msg::Palette(palette::Action::Query("layout/a".into())));
+        let task = app.update(Msg::Palette(palette::Action::Accept));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.archive.selected, "res/layout/a.xml");
+        let t = app.browse(browser::Action::History(true));
+        finish(&mut app, t).await;
+        assert!(!app.explorer.archive.open);
+        let t = app.browse(browser::Action::History(false));
+        finish(&mut app, t).await;
+        assert!(app.explorer.archive.open);
+        let _ = app.archive_event(Action::Format);
+        assert!(app.explorer.archive.xml.is_some());
+        let _ = app.archive_event(Action::Format);
         for a in [Action::Show, Action::Query("needle".into()), Action::Search] {
             let task = app.update(msg(a));
             finish(&mut app, task).await;
         }
+        let mut code_hits = vec![];
+        assert!(
+            !detail::code_references(
+                std::path::Path::new(&app.apk),
+                &["needle".into(), "const-string".into()],
+                &mut code_hits,
+                &Default::default()
+            )
+            .unwrap()
+        );
+        assert_eq!(code_hits.len(), 1);
         let hits = app.explorer.archive.hits.as_ref().unwrap();
         assert_eq!(hits.len(), 3);
         let xml = hits.iter().position(|h| h.file.ends_with(".xml")).unwrap();
@@ -1580,6 +2311,8 @@ mod tests {
         finish(&mut restored, task).await;
         let state = &restored.explorer.archive;
         assert!(state.open && state.preview.is_some());
+        assert!(state.unified);
+        assert_eq!(state.temporary.as_deref(), Some("res/layout/a.xml"));
         assert_eq!(state.tabs, ["res/layout/a.xml"]);
         let t = app.update(msg(Action::Jump(code)));
         finish(&mut app, t).await;
@@ -1638,6 +2371,10 @@ mod tests {
                 .unwrap();
             let by_name = format!("{ty}/{}", r.name());
             let by_id = format!("{:#010x}", r.id().0);
+            let info = detail::inspect(&mut zip, &by_name).unwrap();
+            assert_eq!(info.variants.len(), r.values().count());
+            assert_eq!(info.id, r.id().0);
+            assert!(info.needles().contains(&by_id));
             let location = |data| match data {
                 Data::Location(f, n) => (f, n),
                 _ => panic!(),
@@ -1649,6 +2386,19 @@ mod tests {
             } else {
                 assert!(names.contains(&loc.0))
             }
+        }
+        if std::env::var_os("PULSE_TEST_REFS").is_some() {
+            let key = lines
+                .iter()
+                .find_map(|line| actions::reference(line))
+                .unwrap();
+            let Data::Search(hits, partial) =
+                scan(&path, ReadJob::Refs(key), Default::default()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(hits.iter().any(|h| h.file == "AndroidManifest.xml"));
+            eprintln!("reference hits {} partial {}", hits.len(), partial);
         }
         let png = names.iter().find(|n| n.ends_with(".png")).unwrap();
         assert!(matches!(

@@ -5,6 +5,12 @@ use std::path::Path;
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::explorer) struct Saved {
     pub(super) open: bool,
+    #[serde(default)]
+    unified: bool,
+    #[serde(default)]
+    temporary: Option<String>,
+    #[serde(default)]
+    pinned: BTreeSet<String>,
     tabs: Vec<String>,
     selected: String,
     expanded: BTreeSet<String>,
@@ -18,6 +24,9 @@ impl State {
     pub(in crate::explorer) fn save(&self) -> Saved {
         self.restore.clone().unwrap_or_else(|| Saved {
             open: self.open,
+            unified: self.unified,
+            temporary: self.temporary.clone(),
+            pinned: self.pinned.clone(),
             tabs: self.tabs.clone(),
             selected: self.selected.clone(),
             expanded: self.expanded.clone(),
@@ -28,15 +37,14 @@ impl State {
         })
     }
     pub(in crate::explorer) fn resume(&mut self, saved: Saved, path: PathBuf) -> Task<Msg> {
-        if !saved.open && saved.tabs.is_empty() {
-            return Task::none();
-        }
         self.open = saved.open;
+        self.unified = saved.unified;
         self.restore = Some(saved);
         self.load(path, ReadJob::Names)
     }
     pub(super) fn listed(&mut self, path: PathBuf) -> Task<Msg> {
         let saved = self.restore.take().unwrap_or_default();
+        self.pinned = saved.pinned;
         self.expanded = saved.expanded;
         self.rebuild();
         self.tabs = saved
@@ -44,6 +52,10 @@ impl State {
             .into_iter()
             .filter(|f| !f.ends_with('/') && self.names.binary_search(f).is_ok())
             .collect();
+        self.pinned.retain(|f| self.tabs.contains(f));
+        self.temporary = saved
+            .temporary
+            .filter(|f| self.tabs.contains(f) && !self.pinned.contains(f));
         let Some(f) = self
             .tabs
             .iter()
@@ -81,6 +93,11 @@ impl State {
             }
         } else {
             let f = &self.rows[i];
+            if k == Enter
+                && let Some(id) = self.classes.get(f)
+            {
+                return Task::done(msg(Action::Class(*id)));
+            }
             if f.ends_with('/')
                 && (k == Enter
                     || k == ArrowLeft && self.expanded.contains(f)
@@ -116,7 +133,8 @@ impl State {
 
 pub(super) fn reference(s: &str) -> Option<String> {
     static REF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\b0[xX]7[fF][a-fA-F0-9]{6}\b|\bR[.$](\w+)(?:;->|\.)(\w+)").unwrap()
+        regex::Regex::new(r"\b0[xX][a-fA-F0-9]{8}\b|(?:\bR[.$]|@\+?)(\w+)(?:;->|\.|/)([\w.]+)")
+            .unwrap()
     });
     let cap = REF.captures(s)?;
     Some(if cap.get(1).is_some() {
@@ -138,20 +156,18 @@ pub(super) fn resolve(zip: &mut Archive, key: &str) -> Result<Data> {
     for r in table.resources() {
         let matched = Some(r.id().0) == id
             || named.is_some_and(|(ty, name)| r.type_name() == ty && r.name() == name);
-        if !matched && r.type_name() != "string" {
-            continue;
-        }
         for (_, v) in r.values() {
-            if let EntryValue::Simple(Value::String(value)) = v {
-                if r.type_name() == "string" {
-                    line += 1;
-                    if matched {
-                        return Ok(Data::Location("resources.arsc".into(), line));
-                    }
-                } else if matched && zip.by_name(&value).is_ok() {
-                    return Ok(Data::Location(value, 0));
-                }
+            line += 1;
+            if !matched {
+                continue;
             }
+            if let EntryValue::Simple(Value::String(file)) = v
+                && r.type_name() != "string"
+                && zip.by_name(&file).is_ok()
+            {
+                return Ok(Data::Location(file, 0));
+            }
+            return Ok(Data::Location("resources.arsc".into(), line));
         }
     }
     Err(format!("resources.arsc · {key} ?"))
@@ -225,7 +241,13 @@ pub(super) fn extract(
     } else {
         let base = relative(name)?.file_name().unwrap();
         let target = dest.join(base);
-        std::fs::hard_link(temp.path().join(base), &target).map_err(err)?;
+        let mut input = File::open(temp.path().join(base)).map_err(err)?;
+        let mut output = File::create_new(&target).map_err(err)?;
+        if let Err(e) = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all()) {
+            drop(output);
+            let _ = std::fs::remove_file(&target);
+            return Err(err(e));
+        }
         target
     };
     Ok(Data::Export(out))

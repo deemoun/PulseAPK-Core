@@ -392,3 +392,6 @@ CopyPath|Copy path|Копировать путь|Копіювати шлях|Cop
 GoResource|Go to resource|Перейти к ресурсу|Перейти до ресурсу|Ir al recurso|转到资源|Zur Ressource|Accéder à la ressource|Ir para o recurso|انتقل إلى المورد
 ResetLayout|Reset layout|Сбросить расположение панелей|Скинути розташування панелей|Restablecer diseño|重置布局|Layout zurücksetzen|Réinitialiser la disposition|Redefinir layout|إعادة ضبط التخطيط
 Performance|Task duration and peak memory|Время операции и пик памяти|Час операції та пік пам’яті|Duración y memoria máxima|任务耗时和峰值内存|Dauer und Spitzenspeicher|Durée et pic mémoire|Duração e pico de memória|مدة المهمة وذروة الذاكرة
+Inspector|Resource inspector|Инспектор ресурсов|Інспектор ресурсів|Inspector de recursos|资源检查器|Ressourceninspektor|Inspecteur de ressources|Inspetor de recursos|فاحص الموارد
+EmptyEntry|This file is empty.|Файл пуст.|Файл порожній.|Archivo vacío.|文件为空。|Leere Datei.|Fichier vide.|Arquivo vazio.|الملف فارغ.
+BinaryEntry|No text preview. Showing raw bytes in hex.|Нет текстового просмотра. Показаны байты в Hex.|Текст недоступний. Показано байти в Hex.|Vista hexadecimal de los datos.|以十六进制显示原始字节。|Binärdaten in Hex.|Affichage hexadécimal des données.|Dados em hexadecimal.|عرض البيانات بالنظام الست عشري.

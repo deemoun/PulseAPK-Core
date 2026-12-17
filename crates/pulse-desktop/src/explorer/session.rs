@@ -51,6 +51,8 @@ pub(super) struct Bookmark {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Session {
+    #[serde(default)]
+    keys: crate::bindings::Keys,
     page: usize,
     #[serde(default)]
     recent_apks: Vec<String>,
@@ -143,6 +145,7 @@ impl App {
                 return Task::none();
             }
         };
+        self.keys = state.keys.validated();
         self.rail = state.rail;
         self.recent_apks = state
             .recent_apks
@@ -261,6 +264,7 @@ impl App {
                 .map(|(page, t)| (number(*page), t.folder.clone(), t.filter.clone())),
         );
         let state = Session {
+            keys: self.keys.clone(),
             recent_apks: self.recent_apks.clone(),
             apk: self.apk.clone(),
             project: self.project.clone(),

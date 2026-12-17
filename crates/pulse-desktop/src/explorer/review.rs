@@ -386,7 +386,8 @@ impl App {
             .replace("{0}", &line.to_string())
             .replace("{1}", &column.to_string());
         let version = index.version(id).unwrap_or_default();
-        let status = format!("{dex} ({version:03})   ·   {pos}   ·   {zoom}%");
+        let size = e.visible_source().map_or(0, |s| s.text.len());
+        let status = format!("{dex} ({version:03}) · {size} B · UTF-8 · {pos} · {zoom}%");
         let issues = e.issue_indices();
         let count = issues.len() + usize::from(matches!(e.review.result, Some(Err(_))));
         let job = e.job_status(self.tr("Reading")).or_else(|| {

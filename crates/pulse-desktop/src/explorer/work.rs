@@ -29,6 +29,7 @@ pub(super) struct Workspace {
     save_error: Option<String>,
     drag: Option<usize>,
     target: Option<usize>,
+    clicked: Option<(usize, std::time::Instant)>,
     pub full: bool,
     go: Option<String>,
     replace: bool,
@@ -394,6 +395,15 @@ impl App {
                 return operation::focus("smali-editor");
             }
             Press(id) => {
+                let now = std::time::Instant::now();
+                if e.work
+                    .clicked
+                    .is_some_and(|(i, t)| i == id && t.elapsed() < Duration::from_millis(480))
+                    && let Some(tab) = e.work.tabs.iter_mut().find(|t| t.id == id)
+                {
+                    tab.pinned = true;
+                }
+                e.work.clicked = Some((id, now));
                 e.work.drag = Some(id);
                 e.work.target = Some(id)
             }

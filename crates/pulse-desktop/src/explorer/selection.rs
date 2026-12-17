@@ -376,6 +376,14 @@ impl App {
                 commands.insert(
                     0,
                     (
+                        self.tr("CodeRefs").to_string() + " · " + &key,
+                        Msg::Archive(archive::Action::Refs(key.clone())),
+                        true,
+                    ),
+                );
+                commands.insert(
+                    0,
+                    (
                         self.tr("GoResource").to_owned(),
                         Msg::Archive(archive::Action::Resource(key)),
                         true,
@@ -399,7 +407,7 @@ impl App {
                 .iter()
                 .find(|(name, _)| self.tr(name) == label)
                 {
-                    format!("{label}     {modifier}{key}")
+                    format!("{label}     {modifier}{}", self.keys.label(key))
                 } else {
                     label
                 };

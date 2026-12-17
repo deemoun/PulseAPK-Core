@@ -37,6 +37,11 @@ pub(super) struct Place {
     pub java: bool,
     pub split: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Location {
+    Code(Place),
+    File(String, usize),
+}
 #[derive(Default)]
 pub(super) struct Browser {
     pub tab: Tab,
@@ -50,8 +55,9 @@ pub(super) struct Browser {
     pub ctrl: bool,
     wheel: f32,
 
-    back: Vec<Place>,
-    forward: Vec<Place>,
+    pub(super) from_archive: bool,
+    back: Vec<Location>,
+    forward: Vec<Location>,
     pub pending: Option<Place>,
     pub split: bool,
     pub other: Option<Parallel>,
@@ -269,9 +275,25 @@ impl Explorer {
             split: self.browser.split,
         })
     }
+    fn location(&self) -> Option<Location> {
+        if self.archive.open && !self.archive.selected.is_empty() {
+            return Some(Location::File(
+                self.archive.selected.clone(),
+                self.archive
+                    .line
+                    .filter(|n| n / archive::PAGE == self.archive.page)
+                    .unwrap_or(self.archive.page * archive::PAGE)
+                    + 1,
+            ));
+        }
+        self.place().map(Location::Code)
+    }
     pub(super) fn remember(&mut self) {
+        if std::mem::take(&mut self.browser.from_archive) {
+            return;
+        }
         if self.browser.pending.is_none()
-            && let Some(p) = self.place()
+            && let Some(p) = self.location()
             && self.browser.back.last() != Some(&p)
         {
             if self.browser.back.len() >= 128 {
@@ -325,6 +347,7 @@ impl App {
             }
 
             Tab(t) => {
+                e.archive.unified = false;
                 e.dock.hidden = false;
                 e.browser.quality = None;
                 e.browser.reports = false;
@@ -350,6 +373,7 @@ impl App {
                 return operation::scroll_to(SIDE, e.browser.side.offset);
             }
             Reports => {
+                e.archive.unified = false;
                 e.dock.hidden = false;
                 if e.browser.quality.take().is_some() {
                     e.browser.reports = false;
@@ -368,7 +392,7 @@ impl App {
                 }
             }
             History(back) => {
-                let Some(current) = e.place() else {
+                let Some(current) = e.location() else {
                     return Task::none();
                 };
                 let b = &mut e.browser;
@@ -382,6 +406,16 @@ impl App {
                 }
                 if let Some(p) = from.pop() {
                     to.push(current);
+                    let p = match p {
+                        Location::File(f, n) => {
+                            e.archive.open = true;
+                            return e.archive.select(f, n, PathBuf::from(&self.apk));
+                        }
+                        Location::Code(p) => {
+                            e.archive.open = false;
+                            p
+                        }
+                    };
                     e.tools.report = None;
                     if Some(p.id) == e.selected {
                         return e.visit(p);
@@ -669,17 +703,6 @@ pub(crate) fn keys(
                 Key::Character("c") if ctrl && status == iced::event::Status::Ignored => {
                     return Some(selection::msg(selection::Action::Copy));
                 }
-                Key::Character(s)
-                    if ctrl
-                        && s.eq_ignore_ascii_case("p")
-                        && !modifiers.shift()
-                        && !modifiers.alt() =>
-                {
-                    return Some(palette::open(palette::Mode::Quick));
-                }
-                Key::Character("g") if ctrl => Some(work::Action::Go),
-                Key::Character("h") if ctrl => Some(work::Action::Replace),
-                Key::Character("w") if ctrl => Some(work::Action::CloseCurrent),
                 _ => None,
             };
             if let Some(a) = shortcut {

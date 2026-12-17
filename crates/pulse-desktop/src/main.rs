@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod bindings;
 mod clearable;
 mod debugger;
 mod design;
@@ -233,6 +234,8 @@ enum Msg {
     PrepareProject,
     Start(Job),
     Cancel,
+    Bound(usize),
+    Remap(usize, &'static str),
     Monitor,
     Tick,
     Done(Option<Job>, Result<Option<PathBuf>, String>),
@@ -288,6 +291,7 @@ struct App {
     menu_cursor: Option<usize>,
     console_open: Option<bool>,
     console_filter: String,
+    keys: bindings::Keys,
     monitor: performance::Monitor,
     running: Option<Running>,
 }
@@ -363,6 +367,7 @@ impl App {
             menu_cursor: None,
             console_open: None,
             console_filter: String::new(),
+            keys: Default::default(),
             monitor: Default::default(),
             running: None,
         }
@@ -393,7 +398,7 @@ impl App {
                     modifiers,
                     repeat: false,
                     ..
-                }) => navigation::shortcut(key.as_ref(), modifiers),
+                }) => bindings::shortcut(key.as_ref(), modifiers),
                 _ => None,
             })
         };
@@ -642,6 +647,8 @@ impl App {
             Msg::Debugger(event) => return self.debugger_event(event),
             Msg::Fixture(event) => return self.fixture_event(event),
             Msg::Device(event) => return self.device_event(event),
+            Msg::Bound(k) => return self.bound(k),
+            Msg::Remap(i, k) => self.remap(i, k),
             Msg::Monitor => self.monitor.toggle(),
             Msg::Tick => {
                 self.drain();
