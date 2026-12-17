@@ -356,3 +356,13 @@ JavaReports|Method reports|Отчёты по методам|Звіти за ме
 JavaJumps|Jumps|Переходы|Переходи|Saltos|跳转|Sprünge|Sauts|Saltos|القفزات
 JavaRetained|Smali lines|Строки Smali|Рядки Smali|Líneas Smali|Smali 行|Smali-Zeilen|Lignes Smali|Linhas Smali|أسطر Smali
 JavaAll|Export all Java|Экспорт всей Java|Експорт усієї Java|Exportar todo a Java|导出全部 Java|Alles als Java exportieren|Tout exporter en Java|Exportar tudo em Java|تصدير كل ملفات Java
+CodeAppearance|Appearance|Оформление|Вигляд|Apariencia|外观|Darstellung|Apparence|Aparência|المظهر
+CodeFont|Default font|Шрифт по умолчанию|Стандартний шрифт|Fuente predeterminada|默认字体|Standardschrift|Police par défaut|Fonte padrão|الخط الافتراضي
+CodeSpacing|Line spacing|Интервал строк|Міжрядковий інтервал|Interlineado|行距|Zeilenabstand|Interligne|Entrelinhas|تباعد الأسطر
+CodeMono|Monochrome|Монохромный|Монохромний|Monocromo|单色|Einfarbig|Monochrome|Monocromático|أحادي اللون
+CodeQualified|Full type names|Полные имена типов|Повні назви типів|Nombres completos de tipos|完整类型名|Vollständige Typnamen|Noms complets des types|Nomes completos dos tipos|أسماء الأنواع الكاملة
+CodeStructured|Structured|Структурировано|Структуровано|Estructurado|结构化|Strukturiert|Structuré|Estruturado|منظّم
+CodeWithSmali|With Smali|Со Smali|Зі Smali|Con Smali|含 Smali|Mit Smali|Avec Smali|Com Smali|مع Smali
+CodeImports|Imports|Импорты|Імпорти|Importaciones|导入|Importe|Imports|Importações|الاستيرادات
+JavaGlobal|Search Java · ignore case|Поиск по Java · без учёта регистра|Пошук у Java · без урахування регістру|Buscar en Java · sin distinguir mayúsculas|搜索 Java · 忽略大小写|Java durchsuchen · Großschreibung ignorieren|Rechercher en Java · ignorer la casse|Buscar em Java · ignorar maiúsculas|بحث Java بدون مراعاة حالة الأحرف
+JavaEdits|Java search includes saved Smali edits. Navigation and diff use the original APK.|Поиск по Java учитывает сохранённые правки Smali. Переходы и сравнение используют исходный APK.|Пошук у Java враховує збережені зміни Smali. Навігація та порівняння використовують вихідний APK.|La búsqueda en Java incluye los cambios guardados en Smali. La navegación y la comparación usan el APK original.|Java 搜索包含已保存的 Smali 修改。导航和比较使用原始 APK。|Die Java-Suche berücksichtigt gespeicherte Smali-Änderungen. Navigation und Vergleich verwenden die ursprüngliche APK.|La recherche Java inclut les modifications Smali enregistrées. La navigation et la comparaison utilisent l’APK d’origine.|A busca em Java inclui edições Smali salvas. A navegação e a comparação usam o APK original.|يشمل بحث Java تعديلات Smali المحفوظة. يستخدم التنقل والمقارنة ملف APK الأصلي.

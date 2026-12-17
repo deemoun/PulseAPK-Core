@@ -185,6 +185,9 @@ impl App {
                     self.tools_event(tools::Action::Pick(i))
                 };
                 self.explorer.browser.ctrl = ctrl;
+                if !self.explorer.tools.choices.is_empty() {
+                    state.menu = None;
+                }
                 self.explorer.selection = state;
                 return task;
             }
@@ -310,6 +313,7 @@ impl App {
 }
 
 pub(super) struct Hit<'a> {
+    pub font: Font,
     pub line: &'a str,
     pub row: usize,
     pub second: bool,
@@ -324,7 +328,7 @@ impl Hit<'_> {
             content: self.line,
             bounds,
             size: self.size.into(),
-            font: design::CODE,
+            font: self.font,
             line_height: Default::default(),
             align_x: txt::Alignment::Left,
             align_y: iced::alignment::Vertical::Top,

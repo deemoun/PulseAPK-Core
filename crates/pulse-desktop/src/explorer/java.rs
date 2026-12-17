@@ -2,18 +2,6 @@ use super::*;
 use pulse_dex::{JavaStyle, JavaView};
 
 impl Explorer {
-    pub(super) fn render_java(&self, style: JavaStyle) -> Result<JavaView, String> {
-        let src = self.source.as_ref().ok_or("No class")?;
-        // Only the untouched snapshot has a reliable DEX hierarchy and line map.
-        if let (Some(index), Some(id), Some(original)) =
-            (&self.index, self.selected, &self.original)
-            && Arc::ptr_eq(original, src)
-            && !self.edits.contains_key(&id)
-        {
-            return index.java(id, style).map_err(|err| err.to_string());
-        }
-        pulse_dex::java_view_with_style(&src.text, style).map_err(|err| err.to_string())
-    }
     pub(super) fn java_map(&self) -> Option<&JavaView> {
         self.java
             .as_ref()
@@ -21,7 +9,7 @@ impl Explorer {
             .or_else(|| self.browser.other.as_ref().map(|o| &o.map))
     }
     pub(super) fn change_style(&mut self, style: JavaStyle) -> Task<Msg> {
-        if style == self.java_style || self.editor.is_some() {
+        if self.editor.is_some() {
             return Task::none();
         }
         if self.java_map().is_none() {
@@ -31,7 +19,7 @@ impl Explorer {
         let anchor = self.smali_row(self.active_row());
         let rendered = self
             .render_java(style)
-            .and_then(|v| browser::Parallel::new(v, self.layout.formatted));
+            .and_then(|v| browser::Parallel::new(v, self.layout.formatted, self.prefs.collapse));
         let next = match rendered {
             Ok(next) => next,
             Err(err) => {
@@ -96,6 +84,27 @@ impl App {
                     .style(design::secondary)
                     .on_press(browser::msg(browser::Action::Reports)),
             );
+            let mut counts = [0usize; 3];
+            for m in reports {
+                counts[browser::quality(m) as usize] += 1
+            }
+            for (q, key) in [
+                (0, "CodeStructured"),
+                (1, "JavaJumps"),
+                (2, "CodeWithSmali"),
+            ] {
+                let count = counts[q as usize];
+                bar = bar.push(
+                    button(
+                        text(format!("● {} {count}", self.tr(key)))
+                            .size(12)
+                            .style(move |t| browser::quality_style(t, q)),
+                    )
+                    .padding([4, 6])
+                    .style(design::secondary)
+                    .on_press(browser::msg(browser::Action::Quality(q))),
+                )
+            }
             let row = e.active_row();
             let line = e.smali_row(row) + 1;
             if e.layout

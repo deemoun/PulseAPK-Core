@@ -10,6 +10,7 @@ pub(crate) enum Change {
 #[derive(Default)]
 pub(super) struct Layout {
     pub formatted: bool,
+    pub collapse: bool,
     pub hide: bool,
     pub methods: BTreeMap<usize, usize>,
     pub folded: BTreeSet<usize>,
@@ -60,6 +61,15 @@ impl Layout {
         let mut prev = "";
         while i < src.rows.len() {
             let s = src.line(i).trim();
+            if java
+                && self.collapse
+                && s.starts_with("import ")
+                && i > 0
+                && src.line(i - 1).starts_with("import ")
+            {
+                i += 1;
+                continue;
+            }
             if !java && self.hide && directive(s) {
                 i += 1;
                 continue;
@@ -117,6 +127,7 @@ impl Explorer {
             if reindex {
                 self.layout.index(src, self.java.is_some())
             }
+            self.layout.collapse = self.prefs.collapse;
             self.layout.build(src, self.java.is_some());
         }
     }
@@ -126,6 +137,14 @@ impl Explorer {
             && line <= end
         {
             changed = self.layout.folded.remove(&start);
+        }
+        if self.prefs.collapse
+            && self.java.as_ref().is_some_and(|j| {
+                line < j.source.rows.len() && j.source.line(line).starts_with("import ")
+            })
+        {
+            self.prefs.collapse = false;
+            changed = true
         }
         if self.layout.hide
             && self.java.is_none()

@@ -19,6 +19,7 @@ pub(crate) enum Action {
     Folder(String),
     Member(usize),
     Reports,
+    Quality(u8),
     History(bool),
     Zoom(i8),
     Wheel(f32),
@@ -40,6 +41,7 @@ pub(super) struct Place {
 pub(super) struct Browser {
     pub tab: Tab,
     reports: bool,
+    pub quality: Option<u8>,
     expanded: BTreeSet<String>,
     tree: Vec<Node>,
     pub(super) outline: Vec<(usize, String)>,
@@ -66,11 +68,50 @@ pub(super) struct Parallel {
     pub layout: layout::Layout,
     pub highlight: Option<usize>,
 }
+pub(super) fn quality(m: &pulse_dex::JavaMethodReport) -> u8 {
+    if m.unsupported > 0 {
+        2
+    } else if m.jumps > 0 {
+        1
+    } else {
+        0
+    }
+}
+pub(super) fn quality_style(t: &Theme, q: u8) -> iced::widget::text::Style {
+    let palette = t.extended_palette();
+    let color = match q {
+        0 => palette.success.strong.color,
+        1 => {
+            if palette.is_dark {
+                iced::color!(0xffd172)
+            } else {
+                iced::color!(0x875200)
+            }
+        }
+        _ => palette.danger.strong.color,
+    };
+    iced::widget::text::Style { color: Some(color) }
+}
 impl Parallel {
-    pub(super) fn new(mut map: pulse_dex::JavaView, formatted: bool) -> Result<Self, String> {
+    // Folded expressions can share an anchor. Use the same nearest-anchor
+    // partitions in both directions, even if a handler was moved.
+    pub(super) fn linked(&self, row: usize, second: bool) -> bool {
+        let Some(j) = self.highlight else {
+            return false;
+        };
+        let at = if second { row } else { self.nearest(row) };
+        self.map.smali_line(j + 1) == self.map.smali_line(at + 1)
+    }
+
+    pub(super) fn new(
+        mut map: pulse_dex::JavaView,
+        formatted: bool,
+        collapse: bool,
+    ) -> Result<Self, String> {
         let src = Source::new(std::mem::take(&mut map.text))?;
         let mut layout = layout::Layout {
             formatted,
+            collapse,
             ..Default::default()
         };
         layout.index(&src, true);
@@ -133,7 +174,7 @@ impl Explorer {
         self.browser.ctrl = false;
     }
     pub(super) fn height(&self) -> f32 {
-        LINE + self.browser.zoom as f32 * 1.5
+        LINE + self.browser.zoom as f32 * 1.5 + f32::from(self.prefs.spacing.min(2)) * 3.
     }
     pub(super) fn filtered_tree(&mut self) {
         // Expand only small result sets, so a broad query cannot open thousands of packages.
@@ -187,7 +228,7 @@ impl Explorer {
         if self.browser.split && self.java.is_none() && self.source.is_some() {
             match self
                 .render_java(self.java_style)
-                .and_then(|map| Parallel::new(map, self.layout.formatted))
+                .and_then(|map| Parallel::new(map, self.layout.formatted, self.prefs.collapse))
             {
                 Ok(other) => self.browser.other = Some(other),
                 Err(err) => {
@@ -273,6 +314,7 @@ impl App {
             }
 
             Tab(t) => {
+                e.browser.quality = None;
                 e.browser.reports = false;
                 e.browser.tab = t;
                 e.tools.report = None;
@@ -286,7 +328,18 @@ impl App {
                 }
                 e.tree();
             }
+            Quality(q) => {
+                e.browser.reports = true;
+                e.browser.quality = Some(q);
+                e.browser.tab = browser::Tab::Outline;
+                e.browser.side.offset = AbsoluteOffset::default();
+                e.tools.report = None;
+                return operation::scroll_to(SIDE, e.browser.side.offset);
+            }
             Reports => {
+                if e.browser.quality.take().is_some() {
+                    e.browser.reports = false;
+                }
                 e.browser.reports = !(e.browser.tab == browser::Tab::Outline && e.browser.reports);
                 e.browser.tab = browser::Tab::Outline;
                 e.browser.side.offset = AbsoluteOffset::default();
@@ -444,11 +497,13 @@ impl App {
             return self.library_view(b.tab == Tab::Marks);
         }
         let outline = b.tab == Tab::Outline;
-        let reports = e
-            .java_map()
-            .filter(|_| outline && b.reports)
-            .map(|v| v.method_reports());
-        let total = if let Some(methods) = reports {
+        let reports = e.java_map().filter(|_| outline && b.reports).map(|v| {
+            v.method_reports()
+                .iter()
+                .filter(|m| b.quality.is_none_or(|q| quality(m) == q))
+                .collect::<Vec<_>>()
+        });
+        let total = if let Some(methods) = &reports {
             methods.len()
         } else if outline {
             b.outline.len()
@@ -458,7 +513,7 @@ impl App {
         let range = b.side.visible(total, HEIGHT);
         let mut list = column![space().height(range.start as f32 * HEIGHT)].width(Fill);
         for i in range.clone() {
-            let (label, event, depth) = if let Some(methods) = reports {
+            let (label, event, depth) = if let Some(methods) = &reports {
                 let m = &methods[i];
                 (
                     format!("{} · {}  {}", m.jumps, m.unsupported, m.signature),
@@ -501,15 +556,17 @@ impl App {
                     }
                 }
             };
-            let button = button(
-                text(short(&label, 32))
-                    .size(13)
-                    .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .height(HEIGHT)
-            .width(Fill)
-            .style(button::text)
-            .on_press(event);
+            let mut title = text(short(&label, 32));
+            if let Some(methods) = &reports {
+                let q = quality(methods[i]);
+                title = text(format!("● {}", short(&label, 30)))
+                    .style(move |theme: &Theme| quality_style(theme, q));
+            }
+            let button = button(title.size(13).wrapping(iced::widget::text::Wrapping::None))
+                .height(HEIGHT)
+                .width(Fill)
+                .style(button::text)
+                .on_press(event);
             list = list.push(iced::widget::row![
                 space().width((depth.min(8) * 10) as f32),
                 iced::widget::tooltip(

@@ -227,10 +227,11 @@ fn lex(line: &str, java: bool) -> Vec<Token> {
     out
 }
 pub(super) struct Links<'a> {
+    pub prefs: appearance::Prefs,
     pub selection: Option<Range<usize>>,
     pub word: &'a str,
 }
-fn identifiers(raw: &str, java: bool) -> Vec<Token> {
+pub(super) fn identifiers(raw: &str, java: bool) -> Vec<Token> {
     let mut out = Vec::new();
     for (r, k) in lex(raw, java) {
         if k != Kind::Plain {
@@ -299,7 +300,11 @@ pub(super) fn line<'a>(
             let mut s = span::<(), Font>(&raw[a..b]).color(if selected {
                 Color::BLACK
             } else {
-                k.color(t)
+                if links.prefs.mono {
+                    t.palette().text
+                } else {
+                    k.color(t)
+                }
             });
             if links.selection.as_ref().is_some_and(|sel| sel.contains(&a)) {
                 s = s
@@ -315,21 +320,22 @@ pub(super) fn line<'a>(
         spans.push(span("  …"))
     }
     rich_text(spans)
-        .font(design::CODE)
+        .font(links.prefs.font())
         .size(size)
         .wrapping(iced::widget::text::Wrapping::None)
         .into()
 }
-pub(super) struct Editor(usize, Option<usize>);
+pub(super) struct Editor(usize, Option<usize>, bool);
 impl Highlighter for Editor {
-    type Settings = (bool, Option<usize>);
+    type Settings = (bool, Option<usize>, bool);
     type Highlight = Kind;
     type Iterator<'a> = std::vec::IntoIter<Token>;
     fn new(settings: &Self::Settings) -> Self {
-        Self(0, settings.1)
+        Self(0, settings.1, settings.2)
     }
     fn update(&mut self, settings: &Self::Settings) {
         self.1 = settings.1;
+        self.2 = settings.2;
         self.0 = 0
     }
     fn change_line(&mut self, n: usize) {
@@ -342,6 +348,9 @@ impl Highlighter for Editor {
         self.0 += 1;
         if self.1 == Some(self.0 - 1) {
             return vec![(0..s.len(), Kind::Invalid)].into_iter();
+        }
+        if self.2 {
+            return vec![(0..s.len(), Kind::Plain)].into_iter();
         }
         lex(s, false).into_iter()
     }

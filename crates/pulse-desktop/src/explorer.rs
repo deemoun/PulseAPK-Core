@@ -1,10 +1,12 @@
 use super::*;
+mod appearance;
 pub(crate) mod browser;
 mod edit;
 mod extra;
 mod java;
 mod layout;
 mod recovery;
+mod render;
 pub(crate) mod review;
 pub(crate) mod selection;
 mod session;
@@ -71,6 +73,14 @@ pub(super) struct Snapshot {
 }
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    Rendered(
+        u64,
+        u64,
+        usize,
+        pulse_dex::JavaStyle,
+        Result<Arc<pulse_dex::JavaView>, String>,
+    ),
+    Appearance(appearance::Action),
     Selection(selection::Action),
     SwitchView,
     Tools(tools::Action),
@@ -109,6 +119,9 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    renderer: render::Renderer,
+    prefs: appearance::Prefs,
+    appearance: bool,
     selection: selection::State,
     options: selection::Options,
     markers: std::collections::BTreeMap<usize, u8>,
@@ -396,6 +409,7 @@ impl App {
             e.confirm = false
         }
         match event {
+            Event::Appearance(a) => return self.appearance_event(a),
             Event::Work(a) => return self.work_event(a),
             Event::Extra(a) => return self.extra_event(a),
             Event::Browse(a) => return self.browse(a),
@@ -445,6 +459,7 @@ impl App {
                 match result {
                     Err(err) => e.error = Some(err),
                     Ok(snapshot) => {
+                        e.renderer = render::Renderer::default();
                         let index = snapshot.index.clone();
                         let edits = snapshot.edits.clone();
                         e.library = snapshot.library.clone();
@@ -553,6 +568,7 @@ impl App {
                 e.review.invalidate(false);
                 e.token_column = None;
                 e.occurrence.clear();
+                e.renderer.pending = None;
                 e.open_tab(id);
                 let scroll = e.tab_scroll(id);
                 e.browser.other = None;
@@ -569,8 +585,10 @@ impl App {
                 e.tools.target = e.tools.target.take().filter(|v| v.0 == id);
                 if e.tools.target.is_none() {
                     e.tools.symbol.clear();
+                    e.tools.choices.clear();
                 }
                 e.selected = Some(id);
+                let warm = e.warmup(id);
                 e.source = None;
                 e.code.offset = AbsoluteOffset::default();
                 e.matches.clear();
@@ -580,6 +598,7 @@ impl App {
                     Task::perform(
                         async move {
                             tokio::task::spawn_blocking(move || {
+                                warm(&index);
                                 index
                                     .source(id)
                                     .map_err(|e| e.to_string())
@@ -612,6 +631,7 @@ impl App {
                         };
                         e.refresh_markers();
                         if let Some(r) = &e.resume {
+                            e.prefs = r.prefs;
                             e.layout.formatted = r.formatted;
                             e.java_style = if r.conservative {
                                 pulse_dex::JavaStyle::Conservative
@@ -948,6 +968,12 @@ impl App {
         }
         let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
         let idle = self.running.is_none();
+        if e.source.is_some() {
+            right = right.push(self.appearance_bar());
+            if !e.tools.choices.is_empty() {
+                right = right.push(self.candidates())
+            }
+        }
         if e.java.is_some() || e.browser.other.is_some() {
             right = right.push(self.java_bar());
         }
@@ -983,11 +1009,15 @@ impl App {
                         .id("smali-editor")
                         .key_binding(work::binding)
                         .height(Fill)
-                        .font(design::CODE)
+                        .font(e.prefs.font())
+                        .line_height(iced::advanced::text::LineHeight::Absolute(
+                            e.height().into(),
+                        ))
                         .highlight_with::<syntax::Editor>(
                             (
                                 self.settings.theme_mode == "light_mode",
                                 e.review.error_line(),
+                                e.prefs.mono,
                             ),
                             syntax::format,
                         )
@@ -1205,6 +1235,7 @@ impl Explorer {
                 &theme,
                 CODE_SIZE + zoom,
                 syntax::Links {
+                    prefs: e.prefs,
                     selection: e.selection.span(second, i, code.line(i).len()),
                     word: &e.occurrence,
                 },
@@ -1213,6 +1244,15 @@ impl Explorer {
             if selected {
                 bar = bar.style(|_: &Theme| {
                     container::Style::default().background(iced::color!(0xffda76))
+                });
+            } else if e
+                .browser
+                .other
+                .as_ref()
+                .is_some_and(|o| o.linked(i, second))
+            {
+                bar = bar.style(|t: &Theme| {
+                    container::Style::default().background(t.palette().primary.scale_alpha(0.25))
                 });
             } else if method.as_ref().is_some_and(|r| r.contains(&i)) {
                 bar = bar.style(|t: &Theme| {
@@ -1288,6 +1328,7 @@ impl Explorer {
                     iced::widget::stack![
                         bar,
                         Element::new(selection::Hit {
+                            font: e.prefs.font(),
                             line: code.line(i),
                             row: i,
                             second,

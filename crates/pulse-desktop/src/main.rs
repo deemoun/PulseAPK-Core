@@ -721,7 +721,7 @@ impl App {
                     Err(e) => self.status = self.tr_error(&e),
                 }
             }
-            Msg::Explorer(event) => return self.explorer_event(event),
+            Msg::Explorer(event) => return self.dispatch_explorer(event),
             _ if self.running.is_some() => (),
             Msg::Shortcut(action) => return self.shortcut(action),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,

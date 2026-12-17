@@ -43,8 +43,10 @@ impl Explorer {
         self.refresh_markers();
         self.relayout(true);
         self.rebuild_members();
-        self.rebuild_split();
         self.edits = Arc::new(edits);
+        self.renderer.pending = None;
+        self.renderer.cache.lock().unwrap().invalidate(id);
+        self.rebuild_split();
         self.clear_draft(dir).map_err(|err| err.to_string())?;
         self.end_typing();
         self.dirty = false;

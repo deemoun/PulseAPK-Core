@@ -98,7 +98,8 @@ impl Explorer {
             let view = if let Some(other) = &self.browser.other {
                 other
             } else {
-                generated = browser::Parallel::new(self.render_java(self.java_style)?, false)?;
+                generated =
+                    browser::Parallel::new(self.render_java(self.java_style)?, false, false)?;
                 &generated
             };
             let at = view

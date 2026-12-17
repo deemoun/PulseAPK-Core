@@ -7,6 +7,7 @@ use std::sync::Mutex;
 pub(crate) enum Action {
     Query(String),
     Scope(Scope),
+    JavaScope,
     Search,
     Compare,
     ExportAll,
@@ -15,6 +16,7 @@ pub(crate) enum Action {
     Pick(usize),
     Token(usize, bool, Range<usize>),
     Symbol(String),
+    Candidate(String, bool),
     Lookup(bool),
     Open(usize),
     Page(usize),
@@ -25,9 +27,10 @@ pub(crate) enum Action {
 
 enum Work {
     Search(Scope, String),
+    Java(String, pulse_dex::JavaStyle, bool, Arc<Index>, Arc<Edits>),
     Lookup(String, bool),
     Diff(PathBuf),
-    Export(PathBuf, pulse_dex::JavaStyle, Arc<Index>, Arc<Edits>),
+    Export(PathBuf, pulse_dex::JavaStyle, Arc<Index>, Arc<Edits>, bool),
 }
 
 struct Entry {
@@ -45,6 +48,7 @@ pub(crate) struct Report {
     navigation: Option<Arc<Navigation>>,
     title: String,
     diff: bool,
+    java: Option<(pulse_dex::JavaStyle, bool)>,
     exported: Option<PathBuf>,
 }
 impl std::fmt::Debug for Report {
@@ -83,17 +87,8 @@ fn mark(change: Change) -> &'static str {
     }
 }
 
-// Export into a new directory. DEX names and class descriptors are data,
-// never path components. Dropping TempDir rolls back failed exports.
-fn export_all(
-    job: &mut Job<'_>,
-    apk: &std::path::Path,
-    parent: &std::path::Path,
-    style: pulse_dex::JavaStyle,
-    index: &Index,
-    edits: &Edits,
-) -> pulse_dex::Result<PathBuf> {
-    use std::io::Write;
+type Overlays<'a> = std::collections::HashMap<(String, String), &'a String>;
+fn overlays<'a>(index: &Index, edits: &'a Edits) -> pulse_dex::Result<Overlays<'a>> {
     let mut overlays = std::collections::HashMap::new();
     for (&id, smali) in edits {
         let c = index
@@ -108,6 +103,21 @@ fn export_all(
             smali,
         );
     }
+    Ok(overlays)
+}
+// Export into a new directory. DEX names and class descriptors are data,
+// never path components. Dropping TempDir rolls back failed exports.
+fn export_all(
+    job: &mut Job<'_>,
+    apk: &std::path::Path,
+    parent: &std::path::Path,
+    style: pulse_dex::JavaStyle,
+    index: &Index,
+    edits: &Edits,
+    full: bool,
+) -> pulse_dex::Result<PathBuf> {
+    use std::io::Write;
+    let mut overlays = overlays(index, edits)?;
     let out = tempfile::Builder::new()
         .prefix("PulseAPK-Java-")
         .tempdir_in(parent)?;
@@ -116,10 +126,13 @@ fn export_all(
     let mut count = 0;
     job.java_views_with_style(apk, style, |dex, n, descriptor, original| {
         let edit = overlays.remove(&(dex.to_owned(), descriptor.to_owned()));
-        let view = match edit {
+        let mut view = match edit {
             Some(source) => pulse_dex::java_view_with_style(source, style)?,
             None => original,
         };
+        if full {
+            appearance::expand(&mut view.text)
+        }
         let file = format!("{n:06}.java");
         std::fs::File::create_new(out.path().join(&file))?.write_all(view.text.as_bytes())?;
         let methods: Vec<_> = view
@@ -157,6 +170,31 @@ fn run(
 ) -> pulse_dex::Result<Report> {
     let mut report = Report::default();
     match work {
+        Work::Java(query, style, full, index, edits) => {
+            report.title = format!("Java · {query}");
+            report.java = Some((style, full));
+            let needle = query.to_lowercase();
+            let mut changes = overlays(&index, &edits)?;
+            job.java_views_with_style(path, style, |dex, _, descriptor, mut view| {
+                if !changes.is_empty()
+                    && let Some(src) = changes.remove(&(dex.to_owned(), descriptor.to_owned()))
+                {
+                    view = pulse_dex::java_view_with_style(src, style)?
+                }
+                if full {
+                    appearance::expand(&mut view.text)
+                }
+                for (i, line) in view.text.lines().enumerate() {
+                    if line.to_lowercase().contains(&needle) {
+                        report.add(descriptor, dex, i + 1, line, true)
+                    }
+                }
+                Ok(())
+            })?;
+            if !changes.is_empty() {
+                return Err(pulse_dex::Error::InvalidInput("Unmatched edited class"));
+            }
+        }
         Work::Search(scope, query) => {
             report.title = query.clone();
             let needle = if scope == Scope::Class {
@@ -191,8 +229,8 @@ fn run(
             report.title = key;
             report.navigation = Some(nav);
         }
-        Work::Export(dir, style, index, edits) => {
-            report.exported = Some(export_all(job, path, &dir, style, &index, &edits)?);
+        Work::Export(dir, style, index, edits, full) => {
+            report.exported = Some(export_all(job, path, &dir, style, &index, &edits, full)?);
         }
         Work::Diff(old) => {
             report.diff = true;
@@ -226,6 +264,7 @@ struct Active {
     token: CancellationToken,
     progress: Arc<Mutex<Option<Progress>>>,
     jump: bool,
+    java: bool,
 }
 impl Drop for Active {
     fn drop(&mut self) {
@@ -236,7 +275,11 @@ impl Drop for Active {
 pub(super) struct Tools {
     query: String,
     scope: Option<Scope>,
+    java_scope: bool,
+    java_target: Option<(pulse_dex::JavaStyle, bool)>,
+    keep_java: bool,
     pub(super) symbol: String,
+    pub(super) choices: Vec<String>,
     active: Option<Active>,
     navigation: Option<Arc<Navigation>>,
     pub(super) report: Option<Arc<Report>>,
@@ -273,6 +316,68 @@ fn locate(original: &Source, current: &Source, row: usize) -> Option<usize> {
     candidates.next().is_none().then_some(first)
 }
 
+// Prefer the mapped instruction. An inlined expression may refer to
+// several calls, so never choose an overload solely by its name.
+fn java_symbols(
+    src: &Source,
+    n: usize,
+    owner: &str,
+    word: &str,
+    call: bool,
+    index: &Index,
+) -> Vec<String> {
+    if n >= src.rows.len() || word.is_empty() {
+        return Vec::new();
+    }
+    let mut found = std::collections::BTreeSet::new();
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    let inspect = |i: usize, out: &mut std::collections::BTreeSet<String>| {
+        let line = src.line(i);
+        for (offset, _) in line.match_indices(word) {
+            if line[..offset].ends_with(part) || line[offset + word.len()..].starts_with(part) {
+                continue;
+            }
+            if let Some(key) = pulse_dex::symbol_at(owner, line, offset)
+                && call == key.contains('(')
+                && (key.ends_with(&format!("/{word};"))
+                    || key == format!("L{word};")
+                    || key.contains(&format!("->{word}("))
+                    || key.contains(&format!("->{word}:")))
+            {
+                out.insert(key);
+            }
+        }
+    };
+    inspect(n, &mut found);
+    if found.is_empty() && (call || word.starts_with(char::is_uppercase)) {
+        for i in (0..n).rev() {
+            if src.line(i).trim_start().starts_with(".end method") {
+                break;
+            }
+            inspect(i, &mut found);
+            if src.line(i).trim_start().starts_with(".method ") {
+                break;
+            }
+        }
+        for i in n + 1..src.rows.len() {
+            if src.line(i).trim_start().starts_with(".method ") {
+                break;
+            }
+            inspect(i, &mut found);
+            if src.line(i).trim_start().starts_with(".end method") {
+                break;
+            }
+        }
+        if !call && found.is_empty() {
+            for c in &index.classes {
+                if c.name.rsplit('.').next() == Some(word) {
+                    found.insert(format!("L{};", c.name.replace('.', "/")));
+                }
+            }
+        }
+    }
+    found.into_iter().collect()
+}
 fn line_symbol(owner: &str, line: &str) -> Option<String> {
     // Prefer a member over its declaring type. Offsets are UTF-8 byte positions.
     let offset = line.find("->").map(|i| i + 2).or_else(|| {
@@ -296,6 +401,7 @@ impl Explorer {
         };
         let epoch = self.epoch;
         let active = Active {
+            java: matches!(work, Work::Java(..)),
             jump: matches!(work, Work::Lookup(_, false)),
             token: Default::default(),
             progress: Default::default(),
@@ -332,6 +438,22 @@ impl Explorer {
             return Task::none();
         }
         self.find.clear();
+        if self.tools.java_target.take().is_some() {
+            let _ = self.switch_view();
+            let row = line.saturating_sub(1);
+            if let Some(java) = &self.java
+                && row < java.source.rows.len()
+                && short(java.source.line(row), 180) == detail
+            {
+                if self.prefs.collapse && java.source.line(row).starts_with("import ") {
+                    self.prefs.collapse = false;
+                    self.relayout(false)
+                }
+                return self.focus_line(row);
+            }
+            self.tools.message = Some(stale.into());
+            return Task::none();
+        }
         let Some(source) = self.source.as_ref() else {
             return Task::none();
         };
@@ -353,6 +475,14 @@ impl Explorer {
             self.code.offset = AbsoluteOffset::default();
             return operation::scroll_to(SOURCE, self.code.offset);
         };
+        if std::mem::take(&mut self.tools.keep_java) {
+            let _ = self.switch_view();
+            if let Some(java) = &mut self.java {
+                let row = browser::mapped_line(&java.map, java.source.rows.len(), at);
+                java.anchor = (row, at);
+                return self.focus_line(row);
+            }
+        }
         self.focus_line(at)
     }
 }
@@ -365,7 +495,9 @@ impl App {
         let changed = self.tr("DexChanged");
         let stale = self.tr("LineChanged");
         let export_label = self.tr("JavaAll");
-        if matches!(a, ExportFolder(..)) && !self.save_editor() {
+        if (matches!(a, ExportFolder(..)) || matches!(a, Search) && self.explorer.tools.java_scope)
+            && !self.save_editor()
+        {
             return Task::none();
         }
         let e = &mut self.explorer;
@@ -407,8 +539,23 @@ impl App {
             }
             _ if t.active.is_some() || self.running.is_some() => (),
             Query(q) => t.query = q,
-            Scope(s) => t.scope = Some(s),
-            Symbol(s) => t.symbol = s,
+            Scope(s) => {
+                t.scope = Some(s);
+                t.java_scope = false
+            }
+            JavaScope => t.java_scope = true,
+            Candidate(s, refs) => {
+                if !t.choices.contains(&s) {
+                    return Task::none();
+                }
+                t.symbol = s;
+                t.choices.clear();
+                return self.tools_event(Lookup(refs));
+            }
+            Symbol(s) => {
+                t.symbol = s;
+                t.choices.clear()
+            }
             Token(i, second, range) => {
                 let Some(id) = e.selected else {
                     return Task::none();
@@ -441,24 +588,25 @@ impl App {
                     e.smali_row(i)
                 };
                 let owner = format!("L{};", e.tab_name(id).replace('.', "/"));
-                let symbol = e
-                    .source
-                    .as_ref()
-                    .filter(|s| n < s.rows.len())
-                    .and_then(|s| {
-                        let line = s.line(n);
-                        if java {
-                            let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
-                            line.match_indices(&word)
-                                .filter(|(offset, _)| {
-                                    !line[..*offset].ends_with(part)
-                                        && !line[offset + word.len()..].starts_with(part)
-                                })
-                                .find_map(|(offset, _)| pulse_dex::symbol_at(&owner, line, offset))
-                        } else {
-                            pulse_dex::symbol_at(&owner, line, range.start)
-                        }
-                    });
+                let mut choices = Vec::new();
+                let symbol = if java {
+                    if let (Some(smali), Some(idx)) = (&e.source, &e.index) {
+                        choices = java_symbols(
+                            smali,
+                            n,
+                            &owner,
+                            &word,
+                            src.line(i)[range.end..].trim_start().starts_with('('),
+                            idx,
+                        );
+                    }
+                    choices.first().cloned()
+                } else {
+                    e.source
+                        .as_ref()
+                        .filter(|s| n < s.rows.len())
+                        .and_then(|s| pulse_dex::symbol_at(&owner, s.line(n), range.start))
+                };
                 let task = if second {
                     self.browse(browser::Action::JavaLine(i))
                 } else {
@@ -467,6 +615,14 @@ impl App {
                 self.explorer.occurrence = word;
                 if !second {
                     self.explorer.token_column = Some((i, column))
+                }
+                if java {
+                    self.explorer.tools.symbol.clear();
+                }
+                if choices.len() > 1 {
+                    self.explorer.selection.menu = None;
+                    self.explorer.tools.choices = choices;
+                    return task;
                 }
                 if let Some(key) = symbol {
                     self.explorer.tools.symbol = key;
@@ -477,6 +633,7 @@ impl App {
                 return task;
             }
             Pick(i) => {
+                e.tools.choices.clear();
                 e.token_column = None;
                 e.occurrence.clear();
                 if let (Some(idx), Some(id), Some(src)) = (&e.index, e.selected, &e.source) {
@@ -494,7 +651,20 @@ impl App {
                 }
             }
             Search if !t.query.trim().is_empty() => {
-                let work = Work::Search(t.scope.unwrap_or(pulse_dex::Scope::Line), t.query.clone());
+                let work = if t.java_scope {
+                    let Some(idx) = e.index.clone() else {
+                        return Task::none();
+                    };
+                    Work::Java(
+                        t.query.clone(),
+                        e.java_style,
+                        e.prefs.full,
+                        idx,
+                        e.edits.clone(),
+                    )
+                } else {
+                    Work::Search(t.scope.unwrap_or(pulse_dex::Scope::Line), t.query.clone())
+                };
                 return e.start(self.apk.clone().into(), work, changed);
             }
             ExportAll => {
@@ -519,7 +689,7 @@ impl App {
                 };
                 return e.start(
                     self.apk.clone().into(),
-                    Work::Export(dir, e.java_style, index, e.edits.clone()),
+                    Work::Export(dir, e.java_style, index, e.edits.clone(), e.prefs.full),
                     changed,
                 );
             }
@@ -573,6 +743,9 @@ impl App {
                 };
                 let line = row.line;
                 let detail = row.detail.clone();
+                let java = t.report.as_ref().and_then(|r| r.java);
+                let keep =
+                    e.java.is_some() && t.report.as_ref().is_some_and(|r| r.navigation.is_some());
                 if !self.save_editor() {
                     return Task::none();
                 }
@@ -582,7 +755,15 @@ impl App {
                 if e.java.take().is_some() {
                     e.relayout(true)
                 }
-                e.prefer_java = false;
+                e.tools.java_target = java;
+                e.tools.keep_java = keep;
+                if let Some((style, full)) = java {
+                    e.java_style = style;
+                    e.prefs.full = full;
+                    e.browser.split = false;
+                    e.browser.other = None;
+                }
+                e.prefer_java = java.is_some() || keep;
                 e.editor = None;
                 e.tools.target = Some((id, line, detail));
                 if e.selected == Some(id) && e.source.is_some() {
@@ -597,6 +778,25 @@ impl App {
 }
 
 impl App {
+    pub(super) fn candidates(&self) -> Element<'_, Msg> {
+        let mut options = column![].spacing(3);
+        for key in &self.explorer.tools.choices {
+            options = options.push(
+                row![
+                    button(text(self.tr("CodeDef")).size(12))
+                        .style(design::secondary)
+                        .on_press(msg(Action::Candidate(key.clone(), false))),
+                    button(text(self.tr("CodeRefs")).size(12))
+                        .style(design::secondary)
+                        .on_press(msg(Action::Candidate(key.clone(), true))),
+                    text(key).size(12)
+                ]
+                .spacing(5)
+                .align_y(iced::Center),
+            )
+        }
+        scrollable(options).height(90).into()
+    }
     pub(super) fn code_toolbar(&self) -> Element<'_, Msg> {
         let e = &self.explorer;
         let t = &e.tools;
@@ -614,6 +814,7 @@ impl App {
                                 pulse_dex::Phase::After => "CodeNew",
                                 pulse_dex::Phase::Compare => "CodeCompare",
                                 pulse_dex::Phase::Navigation => "CodeIndex",
+                                pulse_dex::Phase::Java if a.java => "CodeSearch",
                                 pulse_dex::Phase::Java => "JavaAll",
                                 _ => "CodeSearch",
                             }),
@@ -636,10 +837,17 @@ impl App {
             );
         } else {
             let mut search = row![
-                self.clearable(self.tr("CodeGlobal"), &t.query)
-                    .style(design::input)
-                    .on_input(|q| msg(Action::Query(q)))
-                    .on_submit(msg(Action::Search))
+                self.clearable(
+                    self.tr(if t.java_scope {
+                        "JavaGlobal"
+                    } else {
+                        "CodeGlobal"
+                    }),
+                    &t.query
+                )
+                .style(design::input)
+                .on_input(|q| msg(Action::Query(q)))
+                .on_submit(msg(Action::Search))
             ]
             .spacing(5)
             .align_y(iced::Center);
@@ -650,14 +858,25 @@ impl App {
                 (Scope::String, "CodeString"),
             ] {
                 let b = button(text(self.tr(key)).size(13)).on_press(msg(Action::Scope(scope)));
-                search = search.push(if scope == t.scope.unwrap_or(Scope::Line) {
-                    b
-                } else {
-                    b.style(design::secondary)
-                });
+                search = search.push(
+                    if !t.java_scope && scope == t.scope.unwrap_or(Scope::Line) {
+                        b
+                    } else {
+                        b.style(design::secondary)
+                    },
+                );
             }
             bar = bar.push(
                 search
+                    .push(
+                        button(text("Java").size(13))
+                            .style(if t.java_scope {
+                                button::primary
+                            } else {
+                                design::secondary
+                            })
+                            .on_press(msg(Action::JavaScope)),
+                    )
                     .push(
                         button(text(self.tr("CodeSearch")).size(13))
                             .on_press_maybe((!t.query.is_empty()).then_some(msg(Action::Search))),
@@ -666,7 +885,8 @@ impl App {
                         button("APK Diff…")
                             .style(design::secondary)
                             .on_press(msg(Action::Compare)),
-                    ),
+                    )
+                    .wrap(),
             );
             let ready = !t.symbol.trim().is_empty();
             bar = bar.push(
@@ -696,7 +916,14 @@ impl App {
             )
         }
         if e.has_changes() {
-            bar = bar.push(text(self.tr("CodeDisk")).size(12))
+            bar = bar.push(
+                text(self.tr(if t.java_scope {
+                    "JavaEdits"
+                } else {
+                    "CodeDisk"
+                }))
+                .size(12),
+            )
         }
         bar.into()
     }
@@ -1218,10 +1445,10 @@ mod tests {
         token.cancel();
         let style = pulse_dex::JavaStyle::Conservative;
         let mut job = Job::new(token, |_| {});
-        assert!(export_all(&mut job, &apk, &out, style, &idx, &edits).is_err());
+        assert!(export_all(&mut job, &apk, &out, style, &idx, &edits, false).is_err());
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
         let mut job = Job::new(Default::default(), |_| {});
-        let folder = export_all(&mut job, &apk, &out, style, &idx, &edits).unwrap();
+        let folder = export_all(&mut job, &apk, &out, style, &idx, &edits, false).unwrap();
         let text = std::fs::read_to_string(folder.join("classes.jsonl")).unwrap();
         let records: Vec<serde_json::Value> = text
             .lines()
@@ -1288,6 +1515,95 @@ mod tests {
         let _ = restored.explorer_event(Event::Find("invoke-static".into()));
         assert!(restored.explorer.layout.folded.is_empty());
         assert!(selected(&restored.explorer).contains("invoke-static"));
+    }
+    #[tokio::test]
+    async fn global_java_hits_and_definition_keep_java() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apk = tmp.path().join("java.apk");
+        fixture(&apk, "demoValue");
+        let mut app = open(&apk).await;
+        send(&mut app, Action::JavaScope).await;
+        send(&mut app, Action::Query("Z.RUN(".into())).await;
+        send(&mut app, Action::Search).await;
+        assert_eq!(app.explorer.tools.report.as_ref().unwrap().count, 1);
+        send(&mut app, Action::Open(0)).await;
+        let e = &app.explorer;
+        let row = e.matches[0];
+        let at = e
+            .java
+            .as_ref()
+            .unwrap()
+            .source
+            .line(row)
+            .find("run")
+            .unwrap();
+        let _ = app.browse(browser::Action::Control(true));
+        send(&mut app, Action::Token(row, false, at..at + 3)).await;
+        assert_eq!(app.explorer.selected, Some(1));
+        assert!(app.explorer.java.is_some());
+        let task = app.browse(browser::Action::History(true));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.selected, Some(0));
+        assert!(app.explorer.java.is_some());
+    }
+    #[tokio::test]
+    async fn java_overlay_and_ambiguous_calls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apk = tmp.path().join("java.apk");
+        fixture(&apk, "demoValue");
+        let mut app = open(&apk).await;
+        let idx = app.explorer.index.clone().unwrap();
+        let changed = idx.source(1).unwrap().replace("demoValue", "editedValue");
+        app.explorer.edits = Arc::new(Edits::from([(1, changed)]));
+        send(&mut app, Action::JavaScope).await;
+        send(&mut app, Action::Query("editedValue".into())).await;
+        send(&mut app, Action::Search).await;
+        send(&mut app, Action::Open(0)).await;
+        assert!(
+            app.explorer
+                .java
+                .as_ref()
+                .unwrap()
+                .source
+                .line(app.explorer.matches[0])
+                .contains("editedValue")
+        );
+        let smali=Source::new(".method public foo()V\n invoke-static {}, Ldemo/Z;->run()V\n invoke-static {v0}, Ldemo/Z;->run(I)V\n return-void\n.end method".into()).unwrap();
+        let keys = java_symbols(&smali, 3, "Ldemo/A;", "run", true, &idx);
+        assert_eq!(keys, ["Ldemo/Z;->run()V", "Ldemo/Z;->run(I)V"]);
+    }
+    #[tokio::test]
+    async fn background_split_and_appearance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apk = tmp.path().join("java.apk");
+        fixture(&apk, "demoValue");
+        let mut app = open(&apk).await;
+        let task = app.update(Msg::Explorer(Event::Select(0)));
+        finish(&mut app, task).await;
+        let task = app.update(browser::msg(browser::Action::Split));
+        finish(&mut app, task).await;
+        let _ = app.browse(browser::Action::JavaLine(2));
+        let other = app.explorer.browser.other.as_ref().unwrap();
+        assert!(other.linked(2, true));
+        assert!(other.linked(other.map.smali_line(3).unwrap() - 1, false));
+        for q in 0..3 {
+            let _ = app.browse(browser::Action::Quality(q));
+            assert_eq!(app.explorer.browser.quality, Some(q));
+            let _ = app.view();
+        }
+        use appearance::Action::*;
+        for a in [Panel, Font, Spacing, Colors, Imports, Full] {
+            let _ = app.update(Msg::Explorer(Event::Appearance(a)));
+            let _ = app.view();
+        }
+        let prefs = app.explorer.prefs;
+        assert!(prefs.full && prefs.collapse && prefs.mono && prefs.spacing == 1);
+        assert_eq!(
+            serde_json::from_str::<appearance::Prefs>(&serde_json::to_string(&prefs).unwrap())
+                .unwrap()
+                .font(),
+            prefs.font()
+        );
     }
     #[tokio::test]
     async fn multidex_navigation_java_search_and_diff() {
@@ -1439,6 +1755,35 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    #[ignore = "requires PULSE_TEST_APK"]
+    async fn real_java_global_search() {
+        let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let mut app = open(&path).await;
+        send(&mut app, Action::JavaScope).await;
+        send(&mut app, Action::Query("class ".into())).await;
+        send(&mut app, Action::Search).await;
+        let report = app.explorer.tools.report.as_ref().unwrap();
+        assert!(report.count > 0);
+        assert_eq!(report.entries.len(), report.count.min(LIMIT));
+        let i = report.entries.len() - 1;
+        eprintln!(
+            "{} classes, {} Java matches",
+            app.explorer.index.as_ref().unwrap().classes.len(),
+            report.count
+        );
+        send(&mut app, Action::Open(i)).await;
+        let e = &app.explorer;
+        assert!(
+            e.java
+                .as_ref()
+                .unwrap()
+                .source
+                .line(e.matches[0])
+                .to_lowercase()
+                .contains("class ")
+        );
+    }
     #[tokio::test]
     #[ignore = "requires PULSE_TEST_APK"]
     async fn real_code_explorer() {
