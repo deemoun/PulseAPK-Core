@@ -3639,6 +3639,7 @@ dependencies = [
  "pulse-dex",
  "pulse-platform",
  "pulse-workflows",
+ "rayon",
  "regex",
  "rfd",
  "roxmltree 0.20.0",

@@ -154,17 +154,30 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 fn read(zip: &mut Archive, name: &str, limit: usize) -> Result<Vec<u8>> {
+    read_checked(zip, name, limit, None)
+}
+fn read_checked(
+    zip: &mut Archive,
+    name: &str,
+    limit: usize,
+    cancel: Option<&CancellationToken>,
+) -> Result<Vec<u8>> {
     let mut entry = zip.by_name(name).map_err(err)?;
     if entry.size() > limit as u64 {
         return Err(format!("{name} > {} MiB", limit >> 20));
     }
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
-    (&mut entry)
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    if bytes.len() > limit {
-        return Err("Size limit".into());
+    let expected = entry.size() as usize;
+    let mut bytes = Vec::with_capacity(expected);
+    while bytes.len() < expected {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err("Cancelled".into());
+        }
+        let start = bytes.len();
+        bytes.resize((start + 262144).min(expected), 0);
+        entry.read_exact(&mut bytes[start..]).map_err(err)?;
+    }
+    if entry.read(&mut [0u8]).map_err(err)? != 0 {
+        return Err("ZipUnsafe".into());
     }
     Ok(bytes)
 }
@@ -310,7 +323,7 @@ fn scan(path: &std::path::Path, job: ReadJob, token: CancellationToken) -> Resul
             if zip.by_name(&name).map_err(err)?.size() > MAX as u64 {
                 return detail::block(&mut zip, &name, 0, token);
             }
-            let bytes = read(&mut zip, &name, MAX)?;
+            let bytes = read_checked(&mut zip, &name, MAX, Some(&token))?;
             let mut note = None;
             let mut lines = vec![];
             let mut pic = None;
@@ -509,7 +522,12 @@ impl State {
     fn rebuild(&mut self) {
         self.rows.clear();
         let mut seen = BTreeSet::new();
-        for file in self.classes.keys().chain(self.names.iter()) {
+        let mut count = self.classes.len();
+        if !self.classes.is_empty() && !self.expanded.contains("\0Classes/") {
+            self.rows.push("\0Classes/".into());
+            count = 0;
+        }
+        for file in self.classes.keys().take(count).chain(self.names.iter()) {
             let mut item = file.as_str();
             for (i, _) in file.match_indices('/') {
                 let folder = &file[..=i];
@@ -1200,6 +1218,11 @@ impl App {
                     .rsplit('/')
                     .next()
                     .unwrap_or(f);
+                let name = if f == "\0Classes/" {
+                    self.tr("Classes")
+                } else {
+                    name
+                };
                 let (icon, color) = if folder {
                     (design::OPEN_FILE, iced::color!(0xdca54b))
                 } else {
@@ -1218,10 +1241,17 @@ impl App {
                         space().width(
                             (f.trim_end_matches('/').matches('/').count().min(7) * 9) as f32
                         ),
-                        design::icon(icon)
-                            .width(16)
-                            .height(16)
-                            .style(move |_, _| iced::widget::svg::Style { color: Some(color) }),
+                        design::icon(icon).width(16).height(16).style(
+                            move |theme: &iced::Theme, _| {
+                                let mut tint = color;
+                                if !theme.extended_palette().is_dark {
+                                    tint.r *= 0.58;
+                                    tint.g *= 0.58;
+                                    tint.b *= 0.58;
+                                }
+                                iced::widget::svg::Style { color: Some(tint) }
+                            }
+                        ),
                         text(format!(
                             "{}{}",
                             if folder {
@@ -1407,7 +1437,13 @@ impl App {
         .width(Fill)
         .height(Fill);
         if let Some(err) = &s.error {
-            body = body.push(text(err).style(text::danger))
+            let message = match err.as_str() {
+                "ZipUnsafe" => self.tr("ZipUnsafe").to_owned(),
+                "FileExists" => self.tr("FileExists").to_owned(),
+                "ResourceMissing" => self.tr("ResourceMissing").to_owned(),
+                _ => format!("{}\n{err}", self.tr("ArchiveError")),
+            };
+            body = body.push(text(message).style(text::danger))
         }
         if s.pending.is_some() {
             body = body.push(text(self.tr("Reading")))
@@ -1557,12 +1593,18 @@ impl App {
                 );
             }
             if !manifest.is_empty() {
-                bar = bar
-                    .push(button(if summary { "XML" } else { "Manifest" }).on_press(msg(Summary)))
+                bar = bar.push(
+                    button(if summary {
+                        "XML"
+                    } else {
+                        "AndroidManifest.xml"
+                    })
+                    .on_press(msg(Summary)),
+                )
             }
             body = body.push(bar.push(pager(s.page, count, false)).wrap());
             if let Some(n) = note {
-                body = body.push(text(n).size(12))
+                body = body.push(text(format!("{} · {n}", self.tr("ArchiveError"))).size(12))
             }
             if bytes.is_empty() {
                 body = body.push(text(self.tr("EmptyEntry")).style(design::muted))
@@ -1611,6 +1653,9 @@ impl App {
                 let mut content = column![]
                     .width(iced::Shrink)
                     .max_width((ROW_CHARS + 16) as f32 * FONT_SIZE * 2.);
+                let light = !design::selected(&self.settings.theme_mode)
+                    .extended_palette()
+                    .is_dark;
                 for position in (s.page * PAGE..count).take(PAGE) {
                     let n = if let Some(xml) = &s.xml {
                         xml.visible[position]
@@ -1627,7 +1672,7 @@ impl App {
                     {
                         marked(&label, pattern, e.prefs.font())
                     } else if !binary && !summary && s.selected.ends_with(".xml") {
-                        highlight(&label, e.prefs.font())
+                        highlight(&label, e.prefs.font(), light)
                     } else {
                         let font = row_font(&label, e.prefs.font());
                         text(label.clone())
@@ -1799,7 +1844,7 @@ fn row_font(line: &str, font: Font) -> iced::Font {
     }
 }
 
-fn highlight(line: &str, font: Font) -> Element<'static, Msg> {
+fn highlight(line: &str, font: Font, light: bool) -> Element<'static, Msg> {
     static XML: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#""[^"]*"|<[/?!]?[\w.:-]+|[\w.:-]+=|/?>"#).unwrap()
     });
@@ -1809,11 +1854,23 @@ fn highlight(line: &str, font: Font) -> Element<'static, Msg> {
         spans.push(span::<(), Font>(line[at..m.start()].to_owned()));
         spans.push(
             span::<(), Font>(m.as_str().to_owned()).color(if m.as_str().starts_with('"') {
-                iced::color!(0x43ac88)
+                if light {
+                    iced::color!(0x006049)
+                } else {
+                    iced::color!(0x6ed6ae)
+                }
             } else if m.as_str().ends_with('=') {
-                iced::color!(0xce8c42)
+                if light {
+                    iced::color!(0x894600)
+                } else {
+                    iced::color!(0xffc073)
+                }
             } else {
-                iced::color!(0x799be5)
+                if light {
+                    iced::color!(0x174a99)
+                } else {
+                    iced::color!(0xa6c6ff)
+                }
             }),
         );
         at = m.end()

@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.1</h1>
+<h1 align="center">PulseAPK 3.2</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,11 +19,20 @@
 
 <p align="center"><strong>Аналізуйце, рэдагуйце, збірайце і падпісвайце APK у Windows, macOS і Linux.</strong></p>
 
-[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Дапаможнік (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Дапаможнік (EN)](RUST_DESKTOP.md) · [PulseAPK 3.2.0](README.md)
 
-![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+![PulseAPK 3.2.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
 
 ## Змены
+
+### 3.2.0
+
+- Праглядайце маніфест, згортвайце элементы XML і параўноўвайце пераклады радкоў без дэкампіляцыі APK у папку.
+- Шукайце спасылкі на рэсурсы ў XML і Smali. Змяняйце спалучэнні клавіш у наладах.
+
+| AndroidManifest.xml | resources.arsc |
+| --- | --- |
+| [![AndroidManifest.xml](images/desktop/xml.png)](images/desktop/xml.png) | [![resources.arsc · string/app_name](images/desktop/inspect.png)](images/desktop/inspect.png) |
 
 ### 3.1.0
 

@@ -64,7 +64,7 @@ pub(super) fn inspect(zip: &mut Archive, key: &str) -> Result<Resource> {
             variants,
         });
     }
-    Err(format!("resources.arsc · {key} ?"))
+    Err("ResourceMissing".into())
 }
 pub(super) fn block(
     zip: &mut Archive,
@@ -181,31 +181,78 @@ pub(super) fn code_references(
     out: &mut Vec<Hit>,
     token: &CancellationToken,
 ) -> Result<bool> {
-    let mut apk = pulse_dex::ApkBrowser::open(path).map_err(err)?;
+    use rayon::prelude::*;
+    let mut zip = Archive::new(std::fs::File::open(path).map_err(err)?).map_err(err)?;
     let mut partial = false;
-    for i in 0..apk.len() {
+    let mut remaining = 512 << 20;
+    let mut names = Vec::new();
+    for name in zip.file_names() {
+        let name = name.map_err(err)?;
+        if name.ends_with(".dex") {
+            names.push(name.into_owned())
+        }
+    }
+    // Share one parsed DEX across workers. A bounded batch keeps results ordered
+    // and limits the memory held by large classes and high-frequency matches.
+    for name in names {
         if token.is_cancelled() {
             return Err("Cancelled".into());
         }
-        let Ok(text) = apk.smali_at(i) else {
+        let Ok(data) = read_checked(&mut zip, &name, remaining.min(256 << 20), Some(token)) else {
+            if token.is_cancelled() {
+                return Err("Cancelled".into());
+            }
             partial = true;
             continue;
         };
-        let loc = apk.location(i).map_err(err)?;
-        for (n, line) in text.lines().enumerate() {
-            if !terms.iter().any(|t| line.contains(t)) {
-                continue;
+        remaining -= data.len();
+        let Ok(dex) = pulse_dex::DexFile::from_vec(data) else {
+            partial = true;
+            continue;
+        };
+        for base in (0..dex.classes().len()).step_by(64) {
+            if token.is_cancelled() {
+                return Err("Cancelled".into());
             }
-            if out.len() >= LIMIT / 4 {
-                return Ok(true);
+            let batch: Vec<_> = (base..(base + 64).min(dex.classes().len()))
+                .into_par_iter()
+                .map(|i| {
+                    if token.is_cancelled() {
+                        return None;
+                    }
+                    let text = dex.smali_at(i).ok()?;
+                    let matches = text
+                        .lines()
+                        .enumerate()
+                        .filter(|(_, line)| terms.iter().any(|v| line.contains(v)))
+                        .take(LIMIT / 4 + 1)
+                        .map(|(n, line)| (n + 1, short(line.trim(), 100)))
+                        .collect::<Vec<_>>();
+                    Some((i, matches))
+                })
+                .collect();
+            for group in batch {
+                let Some((i, matches)) = group else {
+                    partial = true;
+                    continue;
+                };
+                let class = &dex.classes()[i];
+                for (line, detail) in matches {
+                    if out.len() >= LIMIT / 4 {
+                        return Ok(true);
+                    }
+                    out.push(Hit {
+                        file: class.clone(),
+                        line,
+                        detail,
+                        code: Some((name.clone(), class.clone())),
+                    })
+                }
             }
-            out.push(Hit {
-                file: loc.descriptor.into(),
-                line: n + 1,
-                detail: short(line.trim(), 100),
-                code: Some((loc.dex_name.into(), loc.descriptor.into())),
-            });
         }
+    }
+    if token.is_cancelled() {
+        return Err("Cancelled".into());
     }
     Ok(partial)
 }

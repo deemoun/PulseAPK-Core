@@ -915,7 +915,7 @@ impl App {
                             .on_press_maybe((!t.query.is_empty()).then_some(msg(Action::Search))),
                     )
                     .push(
-                        button("APK Diff…")
+                        button(self.tr("CodeCompare"))
                             .style(design::secondary)
                             .on_press(msg(Action::Compare)),
                     )

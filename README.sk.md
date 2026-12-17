@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.1</h1>
+<h1 align="center">PulseAPK 3.2</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,11 +19,20 @@
 
 <p align="center"><strong>Prezerajte, upravujte, zostavujte a podpisujte APK vo Windows, macOS a Linuxe.</strong></p>
 
-[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Príručka (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Príručka (EN)](RUST_DESKTOP.md) · [PulseAPK 3.2.0](README.md)
 
-![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+![PulseAPK 3.2.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
 
 ## Zmeny
+
+### 3.2.0
+
+- Prezerajte si manifest, zbaľte prvky XML a porovnávajte preklady priamo v APK bez dekompilácie do priečinka.
+- Vyhľadajte odkazy na zdroje v XML a Smali. V nastaveniach si upravte klávesové skratky.
+
+| AndroidManifest.xml | resources.arsc |
+| --- | --- |
+| [![AndroidManifest.xml](images/desktop/xml.png)](images/desktop/xml.png) | [![resources.arsc · string/app_name](images/desktop/inspect.png)](images/desktop/inspect.png) |
 
 ### 3.1.0
 

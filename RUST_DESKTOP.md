@@ -14,6 +14,23 @@ listed in [.github/workflows/rust-desktop.yml](.github/workflows/rust-desktop.ym
 
 See [release checks and Java dependency plan](RUST_RELEASE.md).
 
+## Browse an APK in 3.2
+
+Open an APK, select **Explore Code**, then **APK files**. Select
+`AndroidManifest.xml` to see its summary. Switch to XML to inspect the
+decoded document and fold nested elements. Open `resources.arsc` and
+filter by resource name or locale. Inspect a resource to compare its
+variants and choose **Find references** to search XML and Smali.
+
+Results are text matches. Generated IDs and computed references can be
+missed. A partial-results notice means some entries were skipped or a
+limit was reached. Large entries over 64 MiB open in blocks. Extraction
+keeps existing files intact, so choose an empty destination if names clash.
+
+**Settings** lets you remap shortcuts. A readable session is backed up
+on startup in `rust/previous.json` beside `session.json`. Recovery restores
+navigation state. Save pending edits separately before upgrading.
+
 ## In-app decoding and rebuilding (experimental)
 
 Decompile creates one folder named after the APK inside your chosen

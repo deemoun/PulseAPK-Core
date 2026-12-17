@@ -138,8 +138,24 @@ impl App {
     }
     pub(crate) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
         self.session = Some(dir.clone());
-        let state: Session = match read(&dir.join("session.json")) {
-            Ok(s) => s,
+        let current = dir.join("session.json");
+        let backup = dir.join("previous.json");
+        let state: Session = match read::<Session>(&current) {
+            Ok(s) => {
+                if current.is_file()
+                    && let Err(e) = save(&backup, &s)
+                {
+                    self.status = e.to_string();
+                }
+                s
+            }
+            Err(_)
+                if backup.is_file()
+                    && let Ok(s) = read::<Session>(&backup) =>
+            {
+                self.status = self.tr("SessionRecovered").into();
+                s
+            }
             Err(e) => {
                 self.status = e.to_string();
                 return Task::none();
@@ -290,6 +306,38 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn upgrade_310_and_recover_last_good_session() {
+        use pulse_platform::profile;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("rust");
+        let prefs = serde_json::json!({"SelectedLanguage":"ru-RU","ThemeMode":"light_mode","DecodeResources":false,"SignApk":false,"LegacyOption":42});
+        save(&dir.join("settings.json"), &prefs).unwrap();
+        let (settings, _) = profile::load(root.path(), None).unwrap();
+        assert!(!settings.decode_resources && !settings.sign_apk);
+        profile::save(root.path(), &settings).unwrap();
+        let saved: serde_json::Value = read(&dir.join("settings.json")).unwrap();
+        for (k, v) in prefs.as_object().unwrap() {
+            assert_eq!(&saved[k], v);
+        }
+        let apk = dir.join("310.apk");
+        fs::write(&apk, []).unwrap();
+        let path = dir.join("session.json");
+        save(&path,&serde_json::json!({"page":0,"apk":apk,"project":"","unsigned":"","name":"custom.apk","patch_name":"patched.apk","recent_apks":[apk],"tabs":[],"rail":true,"bookmark":{"digest":"abc","selected":0,"filter":"foo","find":"needle","hit":0,"list":0.0,"x":0.0,"y":0.0,"editing":null,"zoom":2}})).unwrap();
+        let mut app = App::new();
+        let _ = app.restore(dir.clone());
+        assert!(app.rail);
+        assert_eq!(app.explorer.resume.as_ref().unwrap().find, "needle");
+        app.checkpoint().unwrap();
+        fs::write(&path, b"{").unwrap();
+        let mut restored = App::new();
+        let _ = restored.restore(dir);
+        assert_eq!(restored.name, "custom.apk");
+        assert_eq!(restored.apk, apk.to_string_lossy());
+        assert_eq!(restored.recent_apks.len(), 1);
+        restored.checkpoint().unwrap();
+        assert!(read::<Session>(&path).is_ok());
+    }
     #[test]
     fn restores_manifest_edits_but_never_script_selection() {
         let dir = tempfile::tempdir().unwrap();

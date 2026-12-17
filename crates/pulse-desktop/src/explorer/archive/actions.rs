@@ -170,7 +170,7 @@ pub(super) fn resolve(zip: &mut Archive, key: &str) -> Result<Data> {
             return Ok(Data::Location("resources.arsc".into(), line));
         }
     }
-    Err(format!("resources.arsc · {key} ?"))
+    Err("ResourceMissing".into())
 }
 
 fn relative(name: &str) -> Result<&Path> {
@@ -180,7 +180,7 @@ fn relative(name: &str) -> Result<&Path> {
             || c.contains(['\\', ':', '\0'])
             || c.ends_with([' ', '.'])
     }) {
-        return Err(format!("Invalid ZIP path {name:?}"));
+        return Err("ZipUnsafe".into());
     }
     Ok(Path::new(name))
 }
@@ -216,7 +216,13 @@ pub(super) fn extract(
             temp.path().join(path.file_name().unwrap())
         };
         create_dir_all(out.parent().unwrap()).map_err(err)?;
-        let mut writer = File::create_new(&out).map_err(err)?;
+        let mut writer = File::create_new(&out).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                "FileExists".to_owned()
+            } else {
+                err(e)
+            }
+        })?;
         loop {
             if token.is_cancelled() {
                 return Err("Cancelled".into());
@@ -242,7 +248,13 @@ pub(super) fn extract(
         let base = relative(name)?.file_name().unwrap();
         let target = dest.join(base);
         let mut input = File::open(temp.path().join(base)).map_err(err)?;
-        let mut output = File::create_new(&target).map_err(err)?;
+        let mut output = File::create_new(&target).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                "FileExists".to_owned()
+            } else {
+                err(e)
+            }
+        })?;
         if let Err(e) = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all()) {
             drop(output);
             let _ = std::fs::remove_file(&target);

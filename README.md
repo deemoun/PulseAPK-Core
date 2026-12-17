@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.1</h1>
+<h1 align="center">PulseAPK 3.2</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -23,11 +23,22 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 [Download](https://github.com/deemoun/PulseAPK-Core/releases) · [Changes](#changes) · [Explore Code](#explore-code) · [Rebuild an APK](#rebuild-an-apk) · [Read a scan](#read-a-scan) · [Desktop guide](RUST_DESKTOP.md)
 
-![PulseAPK 3.1.0 showing two Java search results for internal_storage_path and the selected line in Fossify Calculator](images/desktop/search.png)
+![PulseAPK 3.2.0 showing two Java search results for internal_storage_path and the selected line in Fossify Calculator](images/desktop/search.png)
 
 *The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`. Searching for `internal_storage_path` finds two matches across 5,280 classes.*
 
 ## Changes
+
+### 3.2.0
+
+- Open APK files in Explore Code. Browse the manifest, fold XML elements and inspect translated strings without decompiling to a folder.
+- Find references to a resource in XML and Smali. Customize keyboard shortcuts in Settings.
+
+| AndroidManifest.xml | resources.arsc |
+| --- | --- |
+| [![AndroidManifest.xml](images/desktop/xml.png)](images/desktop/xml.png) | [![resources.arsc · string/app_name](images/desktop/inspect.png)](images/desktop/inspect.png) |
+
+[Full 3.2.0 release notes](RELEASE_NOTES_3.2.0.md)
 
 ### 3.1.0
 
@@ -36,11 +47,11 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ## Get started
 
-PulseAPK 3.1 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
+PulseAPK 3.2 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
 
 ### Download a build
 
-Choose your platform on [GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases). Check the version on the release page if you need the 3.1 features shown here. For a development build, sign in to GitHub and download the artifact from a successful [desktop workflow run](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop-no-emulator.yml).
+Choose your platform on [GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases). Check the version on the release page if you need the 3.2 features shown here. For a development build, sign in to GitHub and download the artifact from a successful [desktop workflow run](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop-no-emulator.yml).
 
 | Platform | Package | Launch |
 | --- | --- | --- |
@@ -82,7 +93,7 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 2. Choose **Split view**. Click a line in either pane to highlight the corresponding code in the other. Several Smali instructions can map to one Java expression. Press **F11** to focus on the code.
 3. **Ctrl+click** a class or method (**⌘+click** on macOS) to jump to its definition. Right-click for **Find references**. If several signatures match, choose one. Use **Alt+←** and **Alt+→** to retrace your steps.
 
-![MainActivity.onCreate highlighted in Java on the left and Smali on the right in fullscreen Split view](images/desktop/explore.png)
+![MainActivity.onCreate highlighted in Smali on the left and Java on the right in Split view](images/desktop/explore.png)
 
 ### Understand the Java view
 
@@ -90,7 +101,7 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 **Method reports** groups methods by what remains in the Java view. Click a count to filter the list. In the example below, 10 methods are structured. The eleventh contains both jumps and a retained Smali instruction, so it appears under **With Smali**.
 
-![Java method reports for MainActivity with onCreate selected, showing 12 jumps and one retained Smali instruction](images/desktop/java.png)
+![Java view with a method list and a report for MainActivity](images/desktop/java.png)
 
 - Collapse **Imports** or enable **Full type names** to see the package of an imported type. **Appearance** controls the font, size, line spacing and monochrome display.
 - **Export Java** saves the current class. **Export all Java** writes one file per class and a `classes.jsonl` index with DEX names, descriptors and method reports. Both include saved Smali edits.
@@ -147,7 +158,7 @@ The **Patterns** column counts rules. **Files** and **Matching lines** count wha
 <details>
 <summary>View signing and compatibility settings</summary>
 
-![Settings showing the local debug key, custom keystore, shared test key and optional Java tools](images/desktop/settings.png)
+![Settings showing the theme, shortcut editor, optional Apktool and signing preferences](images/desktop/settings.png)
 
 </details>
 
