@@ -38,13 +38,13 @@ impl App {
         let idle = self.running.is_none();
         let s = &self.settings;
         let themes = [
-            self.tr("ThemeModeDark"),
+            "Pulse Cyberpunk",
             self.tr("ThemeModeLight"),
             "Dracula",
             "Nord",
-            "GitHub Dark",
-            "One Dark",
-            "JetBrains Darcula",
+            "Midnight",
+            "Graphite",
+            self.tr("ThemeModeDark"),
         ];
         let section = |key, fields: Column<'a, Msg>| {
             container(column![text(self.tr(key)).font(BOLD).size(18), fields].spacing(14))

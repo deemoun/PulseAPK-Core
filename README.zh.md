@@ -29,6 +29,10 @@
 
 - 直接在 APK 中查看清单、折叠 XML 元素并比较字符串翻译，无需先反编译到文件夹。
 - 在 XML 和 Smali 中查找资源引用，并在设置中自定义快捷键。
+- 双击方法或类即可跳转到定义。通过编辑菜单复制代码时，可以保留语法高亮。
+- 在设置中调整字号、行号显示和平滑滚动。所有代码行都可见时，代码缩略图会自动隐藏。
+
+[3.2.0 版本说明](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Workspace/
 
 内置签名默认使用本地调试密钥。更新已安装的应用时，请从 JKS 或 PKCS#12 密钥库中选择原签名密钥。配置 ADB 后，可以安装 APK 和录制屏幕。
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## 快捷键
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

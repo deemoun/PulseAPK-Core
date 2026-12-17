@@ -31,8 +31,10 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ### 3.2.0
 
-- Open APK files in Explore Code. Browse the manifest, fold XML elements and inspect translated strings without decompiling to a folder.
-- Find references to a resource in XML and Smali. Customize keyboard shortcuts in Settings.
+- **Browse an APK directly.** Open the manifest, fold XML, preview images, inspect raw bytes or extract a single folder from **Explore Code → APK files**.
+- **Trace a resource.** Compare string translations in `resources.arsc`, then follow references into XML or Smali.
+- **Navigate code faster.** Press **Ctrl+P** (**⌘P** on macOS) to find a class, double-click a symbol to open its definition and copy code with syntax highlighting.
+- **Make the editor yours.** Adjust the font size, line numbers, scrolling and minimap. PulseAPK remembers these preferences across restarts and marks unsaved edits in the tab and window title.
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -91,9 +93,15 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 1. Open **Explore Code** and choose **Java** beside the global search field. Search for `internal_storage_path` and open the result in `MainActivity`. The field above the code searches just the current class.
 2. Choose **Split view**. Click a line in either pane to highlight the corresponding code in the other. Several Smali instructions can map to one Java expression. Press **F11** to focus on the code.
-3. **Ctrl+click** a class or method (**⌘+click** on macOS) to jump to its definition. Right-click for **Find references**. If several signatures match, choose one. Use **Alt+←** and **Alt+→** to retrace your steps.
+3. Double-click a class or method name to open its definition. **Ctrl+click** (**⌘+click** on macOS) also works. Right-click for **Find references**. If several signatures match, choose one. Use **Alt+←** and **Alt+→** to retrace your steps.
 
-![MainActivity.onCreate highlighted in Smali on the left and Java on the right in Split view](images/desktop/explore.png)
+![MainActivity.onCreate highlighted in Java on the left and Smali on the right in Split view](images/desktop/explore.png)
+
+### Open a file or follow a resource
+
+Choose **APK files** to browse the archive. Open `AndroidManifest.xml` for a summary or switch to formatted XML to inspect individual elements. Open `resources.arsc`, select a string such as `string/app_name` and choose **Find references**. Select a result to jump to its location in XML or Smali.
+
+Check for a partial-results notice if some files were too large or could not be read. A search can miss references assembled at runtime.
 
 ### Understand the Java view
 
@@ -106,6 +114,19 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 - Collapse **Imports** or enable **Full type names** to see the package of an imported type. **Appearance** controls the font, size, line spacing and monochrome display.
 - **Export Java** saves the current class. **Export all Java** writes one file per class and a `classes.jsonl` index with DEX names, descriptors and method reports. Both include saved Smali edits.
 - Java search ignores case and includes saved edits. Smali search is case-sensitive. Smali search, symbol navigation and **APK Diff** use the APK on disk. Results show the first 10,000 matches in pages of 50. Use **Cancel** to stop a long search or comparison.
+
+### Set up the editor
+
+Press **Ctrl+P** (**⌘P** on macOS) and type part of a class name. For example, `math` lists both `MainActivity` and `SettingsActivity` in Calculator.
+
+![Quick open results for math in Pulse Cyberpunk](images/desktop/quick.png)
+
+- Select a few lines and choose **Edit → Copy with highlighting**. Paste into a rich-text editor to keep the colors. Plain-text editors receive the same code as text.
+- **Pulse Cyberpunk** is the default theme. In **Settings → Appearance**, choose a code font size, show or hide line numbers and toggle smooth wheel scrolling. The minimap hides automatically when all lines fit.
+- Enable **Task duration and peak memory** to see elapsed time and peak process memory. Once the APK overview loads, the monitor also shows APK size and class count.
+- **Reset layout** restores the default panels, code appearance and zoom. It leaves your code edits in place.
+
+![Settings with code font size, minimap, scrolling, performance monitor and keyboard shortcuts](images/desktop/settings.png)
 
 ### Edit and compare
 
@@ -155,13 +176,6 @@ The **Patterns** column counts rules. **Files** and **Matching lines** count wha
 
 **In-app signing** uses a local debug key by default. To update an installed app while preserving its data, use its original signing identity and a compatible version code. In **Settings → APK signing**, choose **Custom keystore**, select a JKS or PKCS#12 file, enter the alias and passwords, then use **Check tools** to verify the certificate fingerprint. Passwords must be entered again after restarting.
 
-<details>
-<summary>View signing and compatibility settings</summary>
-
-![Settings showing the theme, shortcut editor, optional Apktool and signing preferences](images/desktop/settings.png)
-
-</details>
-
 With ADB configured, open **Device Tools**, refresh the device list and verify the serial before installing the signed APK. You can launch the app, capture a PNG screenshot or record up to three minutes of silent video. See [Device Tools](RUST_DESKTOP.md#device-tools) for setup and limitations.
 
 ## Keyboard shortcuts
@@ -171,6 +185,7 @@ On macOS, replace **Ctrl** with **⌘**.
 | Action | Shortcut |
 | --- | --- |
 | Open APK / decoded folder | Ctrl+O / Ctrl+Shift+O |
+| Quick open in Explore Code | Ctrl+P |
 | Filter classes / find in code | Ctrl+F / Ctrl+Shift+F |
 | Go to line / next match | Ctrl+G / F3 |
 | Find and replace in Smali | Ctrl+H |

@@ -11,20 +11,20 @@ pub const MEDIUM: Font = Font {
 };
 
 pub const THEMES: [&str; 7] = [
-    "dark_mode",
+    "cyberpunk",
     "light_mode",
     "dracula",
     "nord",
     "github_dark",
     "one_dark",
-    "darcula",
+    "dark_mode",
 ];
 pub fn selected(mode: &str) -> Theme {
     match mode {
         "dracula" => Theme::Dracula,
         "nord" => Theme::Nord,
         "github_dark" => Theme::custom(
-            "GitHub Dark",
+            "Midnight",
             Palette {
                 background: color!(0x0d1117),
                 text: color!(0xe6edf3),
@@ -32,17 +32,8 @@ pub fn selected(mode: &str) -> Theme {
                 ..Palette::DARK
             },
         ),
-        "darcula" => Theme::custom(
-            "Darcula",
-            Palette {
-                background: color!(0x2b2b2b),
-                text: color!(0xa9b7c6),
-                primary: color!(0x6fa7da),
-                ..Palette::DARK
-            },
-        ),
         "one_dark" => Theme::custom(
-            "One Dark",
+            "Graphite",
             Palette {
                 background: color!(0x282c34),
                 text: color!(0xabb2bf),
@@ -50,6 +41,16 @@ pub fn selected(mode: &str) -> Theme {
                 ..Palette::DARK
             },
         ),
+        "dark_mode" => Theme::custom(
+            "Dark",
+            Palette {
+                background: color!(0x191c22),
+                text: color!(0xe3e7ee),
+                primary: color!(0x83b7ff),
+                ..Palette::DARK
+            },
+        ),
+        // The retired Darcula preference and unknown modes use the first Settings entry.
         _ => theme(mode == "light_mode"),
     }
 }
@@ -63,13 +64,19 @@ pub fn theme(light: bool) -> Theme {
         }
     } else {
         Palette {
-            background: color!(0x191c22),
-            text: color!(0xe3e7ee),
-            primary: color!(0x83b7ff),
+            background: NIGHT,
+            text: color!(0xf4f7ff),
+            primary: color!(0x00d9ff),
             ..Palette::DARK
         }
     };
-    Theme::custom("PulseAPK", palette)
+    Theme::custom(if light { "Light" } else { "Pulse Cyberpunk" }, palette)
+}
+
+const NIGHT: Color = color!(0x05070d);
+const VIOLET: Color = color!(0xb292ff);
+fn cyberpunk(t: &Theme) -> bool {
+    t.palette().background == NIGHT
 }
 
 fn surface(t: &Theme, light: Color, dark: Color) -> Color {
@@ -79,7 +86,10 @@ fn surface(t: &Theme, light: Color, dark: Color) -> Color {
         light
     }
 }
-fn themed_surface(t: &Theme, light: Color, dark: Color) -> Color {
+fn themed_surface(t: &Theme, light: Color, dark: Color, neon: Color) -> Color {
+    if cyberpunk(t) {
+        return neon;
+    }
     if t.extended_palette().is_dark && t.palette().background != color!(0x191c22) {
         t.extended_palette().background.weak.color
     } else {
@@ -110,15 +120,29 @@ pub fn popup(t: &Theme) -> container::Style {
 }
 pub fn panel(t: &Theme) -> container::Style {
     container::Style::default()
-        .background(themed_surface(t, Color::WHITE, color!(0x20232b)))
+        .background(themed_surface(
+            t,
+            Color::WHITE,
+            color!(0x20232b),
+            color!(0x0c101a),
+        ))
         .border(Border::default().rounded(9).width(1).color(surface(
             t,
             color!(0xd4dae3),
-            color!(0x343945),
+            if cyberpunk(t) {
+                color!(0x1c2a40)
+            } else {
+                color!(0x343945)
+            },
         )))
 }
 pub fn rail(t: &Theme) -> container::Style {
-    container::Style::default().background(themed_surface(t, color!(0xeff1f5), color!(0x22262f)))
+    container::Style::default().background(themed_surface(
+        t,
+        color!(0xeff1f5),
+        color!(0x22262f),
+        color!(0x080b12),
+    ))
 }
 pub fn console(t: &Theme) -> container::Style {
     panel(t)
@@ -126,13 +150,34 @@ pub fn console(t: &Theme) -> container::Style {
         .color(surface(t, color!(0x006e3a), color!(0x39ff88)))
 }
 pub fn highlight(t: &Theme) -> Color {
-    surface(t, color!(0x265eb6), t.palette().primary)
+    if cyberpunk(t) {
+        VIOLET
+    } else {
+        surface(t, color!(0x265eb6), t.palette().primary)
+    }
 }
 
 pub fn nav(t: &Theme, status: button::Status, active: bool) -> button::Style {
     let mut style = button::text(t, status);
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let palette = t.palette();
+    if cyberpunk(t) {
+        let (bg, edge, fg) = if active {
+            (color!(0x20104a), color!(0x7a2cff), palette.text)
+        } else if hovered {
+            (color!(0x17132f), VIOLET, VIOLET)
+        } else {
+            (
+                color!(0x0a2636),
+                palette.primary.scale_alpha(0.68),
+                palette.primary,
+            )
+        };
+        style.background = Some(bg.into());
+        style.text_color = fg;
+        style.border = Border::default().rounded(8).width(1).color(edge);
+        return style;
+    }
     style.background = if active {
         Some(palette.primary.scale_alpha(0.16).into())
     } else if hovered {
@@ -196,6 +241,19 @@ pub const UI: Font = Font::DEFAULT;
 
 pub fn secondary(t: &Theme, status: button::Status) -> button::Style {
     let mut style = button::secondary(t, status);
+    if cyberpunk(t) {
+        let (bg, edge, fg) = match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                (color!(0x123348), t.palette().primary, t.palette().primary)
+            }
+            button::Status::Active => (color!(0x101b2a), color!(0x2b415b), t.palette().text),
+            button::Status::Disabled => (color!(0x10141f), color!(0x202938), color!(0x828da2)),
+        };
+        style.background = Some(bg.into());
+        style.text_color = fg;
+        style.border = Border::default().rounded(6).width(1).color(edge);
+        return style;
+    }
     let (bg, fg) = match status {
         button::Status::Hovered | button::Status::Pressed => (
             surface(t, color!(0xcbd6dd), color!(0x494d53)),
@@ -361,4 +419,21 @@ fn themes_have_distinct_backgrounds_and_safe_fallback() {
         selected("unknown").palette().background,
         theme(false).palette().background
     );
+}
+
+#[test]
+fn cyberpunk_is_default_and_replaces_the_retired_theme() {
+    let settings = pulse_core::Settings::default();
+    assert_eq!(settings.theme_mode, THEMES[0]);
+    for mode in [THEMES[0], "darcula", "unknown"] {
+        let theme = selected(mode);
+        assert_eq!(theme.palette().primary, color!(0x00d9ff));
+        assert_eq!(highlight(&theme), VIOLET);
+        assert_eq!(theme.palette().background, NIGHT);
+        assert_ne!(
+            nav(&theme, button::Status::Active, true).background,
+            nav(&theme, button::Status::Active, false).background
+        );
+    }
+    assert_eq!(selected("dark_mode").palette().background, color!(0x191c22));
 }

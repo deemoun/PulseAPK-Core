@@ -29,6 +29,10 @@
 
 - Manifest anzeigen, XML-Elemente einklappen und Übersetzungen direkt in der APK vergleichen, ohne sie in einen Ordner zu dekompilieren.
 - Verweise auf Ressourcen in XML und Smali finden und Tastenkürzel in den Einstellungen anpassen.
+- Ein Doppelklick auf eine Methode oder Klasse öffnet ihre Definition. Über das Menü „Bearbeiten“ lässt sich Code mit Syntaxhervorhebung kopieren.
+- Schriftgröße, Zeilennummern und sanftes Scrollen lassen sich in den Einstellungen anpassen. Die Minimap verschwindet automatisch, wenn alle Zeilen sichtbar sind.
+
+[Versionshinweise zu 3.2.0](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Untersuche die APK oder den bearbeiteten Ordner. Klappe eine Kategorie auf und p
 
 Die integrierte Signatur verwendet standardmäßig einen lokalen Testschlüssel. Für ein Update brauchst du den ursprünglichen Schlüssel. Wähle dafür einen JKS- oder PKCS#12-Schlüsselspeicher. Mit ADB kannst du die App installieren und den Bildschirm aufnehmen.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Tastenkürzel
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

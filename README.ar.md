@@ -29,6 +29,10 @@
 
 - تصفّح ملف البيان واطوِ عناصر XML وقارن ترجمات النصوص مباشرة داخل APK دون فكّه في مجلد.
 - ابحث عن مراجع الموارد في XML وSmali وخصّص اختصارات لوحة المفاتيح في الإعدادات.
+- انقر مرتين على دالة أو فئة للانتقال إلى تعريفها. يمكنك نسخ الكود مع تلوين الصياغة من قائمة التحرير.
+- اضبط حجم الخط وأرقام الأسطر والتمرير السلس من الإعدادات. تختفي الخريطة المصغرة تلقائيًا عندما تظهر جميع الأسطر على الشاشة.
+
+[ملاحظات الإصدار 3.2.0](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -144,13 +148,14 @@ Workspace/
 
 </div>
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## اختصارات لوحة المفاتيح
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

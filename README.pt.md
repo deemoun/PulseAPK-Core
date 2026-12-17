@@ -29,6 +29,10 @@
 
 - Veja o manifesto, recolha elementos XML e compare traduções diretamente no APK sem descompilá-lo em uma pasta.
 - Encontre referências a recursos em XML e Smali. Personalize os atalhos de teclado nas configurações.
+- Clique duas vezes num método ou numa classe para abrir a definição. O menu de edição permite copiar o código com realce de sintaxe.
+- Ajuste o tamanho da fonte, os números de linha e a rolagem suave nas configurações. O minimapa desaparece automaticamente quando todas as linhas estão visíveis.
+
+[Notas da versão 3.2.0](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Analise o APK ou a pasta editada. Expanda uma categoria para revisar as correspo
 
 A assinatura integrada usa por padrão uma chave de teste local. Para atualizar o app, selecione a chave original em um repositório JKS ou PKCS#12. Com o ADB, você pode instalar o APK e gravar a tela.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Atalhos de teclado
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

@@ -29,6 +29,10 @@
 
 - Prezerajte si manifest, zbaľte prvky XML a porovnávajte preklady priamo v APK bez dekompilácie do priečinka.
 - Vyhľadajte odkazy na zdroje v XML a Smali. V nastaveniach si upravte klávesové skratky.
+- Dvojitým kliknutím na metódu alebo triedu prejdete na jej definíciu. V ponuke úprav môžete skopírovať kód so zvýraznením syntaxe.
+- V nastaveniach upravíte veľkosť písma, číslovanie riadkov a plynulé posúvanie. Minimapa sa automaticky skryje, keď sú viditeľné všetky riadky.
+
+[Poznámky k verzii 3.2.0](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Skontrolujte APK alebo upravený priečinok. Rozbaľte kategóriu a prezrite si 
 
 Vstavané podpisovanie používa miestny ladiaci kľúč. Pri aktualizácii vyberte pôvodný kľúč z úložiska JKS alebo PKCS#12. Pomocou ADB môžete nainštalovať APK a nahrávať obrazovku.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Klávesové skratky
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

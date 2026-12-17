@@ -29,6 +29,10 @@
 
 - APK를 폴더에 디컴파일하지 않고 매니페스트를 확인하고 XML 요소를 접거나 문자열 번역을 비교할 수 있습니다.
 - XML과 Smali에서 리소스 참조를 찾고 설정에서 키보드 단축키를 변경할 수 있습니다.
+- 메서드나 클래스를 두 번 클릭하면 정의로 이동합니다. 편집 메뉴에서 구문 강조 색상을 유지한 채 코드를 복사할 수 있습니다.
+- 설정에서 글꼴 크기, 줄 번호 표시, 부드러운 스크롤을 조정할 수 있습니다. 모든 줄이 화면에 들어오면 미니맵이 자동으로 숨겨집니다.
+
+[3.2.0 릴리스 노트](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ APK 또는 편집한 폴더를 검사하세요. 범주를 펼치면 일치 항�
 
 내장 서명 기능은 기본적으로 로컬 디버그 키를 사용합니다. 설치된 앱을 업데이트하려면 JKS 또는 PKCS#12 키 저장소에서 원래 서명 키를 선택하세요. ADB를 설정하면 APK를 설치하고 화면을 녹화할 수 있습니다.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## 키보드 단축키
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

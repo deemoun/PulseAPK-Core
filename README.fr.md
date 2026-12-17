@@ -29,6 +29,10 @@
 
 - Consultez le manifeste, repliez les éléments XML et comparez les traductions directement dans l’APK sans le décompiler dans un dossier.
 - Recherchez les références aux ressources dans XML et Smali. Personnalisez les raccourcis clavier dans les paramètres.
+- Double-cliquez sur une méthode ou une classe pour accéder à sa définition. Le menu d’édition permet de copier le code avec sa coloration syntaxique.
+- Réglez la taille de police, la numérotation des lignes et le défilement fluide dans les paramètres. La minicarte disparaît automatiquement quand toutes les lignes sont visibles.
+
+[Notes de version 3.2.0](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Analysez l’APK ou le dossier modifié. Dépliez une catégorie pour examiner l
 
 La signature intégrée utilise par défaut une clé de test locale. Pour mettre à jour une application, sélectionnez sa clé d’origine dans un magasin JKS ou PKCS#12. Avec ADB, vous pouvez installer l’APK et enregistrer l’écran.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Raccourcis clavier
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

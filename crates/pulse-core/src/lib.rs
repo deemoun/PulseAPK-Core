@@ -48,7 +48,7 @@ impl Default for Settings {
             frida_fixture_debug: false,
             fixture_scripts: false,
             frida_sdk_path: String::new(),
-            theme_mode: "dark_mode".into(),
+            theme_mode: "cyberpunk".into(),
             extra: Default::default(),
         }
     }

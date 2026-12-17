@@ -29,6 +29,10 @@
 
 - Vaata manifesti, ahenda XML-elemente ja võrdle tõlkeid otse APK-s ilma seda kausta dekompileerimata.
 - Otsi ressursiviiteid XML-ist ja Smalist. Kohanda seadetes kiirklahve.
+- Meetodi või klassi definitsiooni avamiseks tee selle nimel topeltklõps. Redigeerimismenüüst saad koodi kopeerida koos süntaksi esiletõstuga.
+- Seadetes saad muuta fondi suurust, kuvada reanumbreid ja lubada sujuva kerimise. Minikaart peidetakse automaatselt, kui kõik read on nähtaval.
+
+[Versiooni 3.2.0 väljalaskemärkmed](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Kontrolli APK-d või muudetud kausta. Vastete vaatamiseks ava kategooria. Vaste 
 
 Sisseehitatud allkirjastamine kasutab vaikimisi kohalikku testvõtit. Uuendamiseks vali algne võti JKS- või PKCS#12-võtmehoidlast. ADB abil saad APK paigaldada ja ekraanivideot salvestada.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Kiirklahvid
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

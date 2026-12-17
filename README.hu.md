@@ -29,6 +29,10 @@
 
 - A jegyzékfájl megtekintéséhez, az XML-elemek összecsukásához és a fordítások összevetéséhez nem kell az APK-t mappába kibontani.
 - Keress erőforrás-hivatkozásokat az XML- és Smali-fájlokban. A gyorsbillentyűket a beállításokban módosíthatod.
+- A metódus vagy osztály definícióját dupla kattintással nyithatod meg. A szerkesztés menüből szintaxiskiemeléssel másolhatod a kódot.
+- A beállításokban módosíthatod a betűméretet, a sorszámozást és a finom görgetést. A minitérkép automatikusan eltűnik, ha minden sor látható.
+
+[A 3.2.0 újdonságai](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Vizsgáld meg az APK-t vagy a szerkesztett mappát. A találatokhoz nyisd le a k
 
 A beépített aláírás alapértelmezés szerint helyi tesztkulcsot használ. Frissítéshez válaszd ki az eredeti kulcsot a JKS vagy PKCS#12 kulcstárból. Az ADB segítségével telepítheted az APK-t és képernyőfelvételt készíthetsz.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Billentyűparancsok
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

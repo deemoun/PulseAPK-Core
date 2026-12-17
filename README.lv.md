@@ -29,6 +29,10 @@
 
 - Skatiet manifestu, sakļaujiet XML elementus un salīdziniet tulkojumus tieši APK failā, to nedekompilējot mapē.
 - Meklējiet atsauces uz resursiem XML un Smali failos. Iestatījumos pielāgojiet īsinājumtaustiņus.
+- Veiciet dubultklikšķi uz metodes vai klases nosaukuma, lai atvērtu tās definīciju. Rediģēšanas izvēlnē var kopēt kodu ar sintakses izcēlumu.
+- Iestatījumos var mainīt fonta lielumu, rādīt rindu numurus un ieslēgt vienmērīgu ritināšanu. Ja visas rindas ir redzamas, minikarte tiek automātiski paslēpta.
+
+[Versijas 3.2.0 piezīmes](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Pārbaudiet APK vai rediģēto mapi. Izvērsiet kategoriju, lai skatītu atbilst
 
 Iebūvētā parakstīšana pēc noklusējuma izmanto vietējo testa atslēgu. Atjaunināšanai izvēlieties sākotnējo atslēgu no JKS vai PKCS#12 atslēgu krātuves. Ar ADB var instalēt APK un ierakstīt ekrānu.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Īsinājumtaustiņi
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

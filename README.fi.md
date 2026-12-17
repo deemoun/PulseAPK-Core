@@ -29,6 +29,10 @@
 
 - Tarkastele manifestia, supista XML-elementtejä ja vertaile käännöksiä suoraan APK:ssa purkamatta sitä kansioon.
 - Etsi resurssiviittauksia XML- ja Smali-tiedostoista. Mukauta pikanäppäimiä asetuksissa.
+- Siirry metodin tai luokan määrittelyyn kaksoisnapsauttamalla sen nimeä. Muokkausvalikosta voit kopioida koodin syntaksivärityksineen.
+- Asetuksissa voit muuttaa fonttikokoa, näyttää rivinumerot ja ottaa käyttöön pehmeän vierityksen. Minikartta piilotetaan automaattisesti, kun kaikki rivit näkyvät.
+
+[Version 3.2.0 julkaisutiedot](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Tarkista APK tai muokattu kansio. Avaa luokka nähdäksesi osumat. Pelkkä osuma
 
 Sisäänrakennettu allekirjoitus käyttää oletuksena paikallista testiavainta. Valitse päivitystä varten alkuperäinen avain JKS- tai PKCS#12-avainsäilöstä. ADB:n avulla voit asentaa APK:n ja tallentaa näyttövideon.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Pikanäppäimet
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

@@ -29,6 +29,10 @@
 
 - Peržiūrėkite manifestą, suskleiskite XML elementus ir palyginkite vertimus tiesiai APK faile, nedekompiliuodami jo į aplanką.
 - Ieškokite nuorodų į išteklius XML ir Smali failuose. Nuostatose keiskite sparčiuosius klavišus.
+- Dukart spustelėkite metodo arba klasės pavadinimą, kad atvertumėte apibrėžtį. Redagavimo meniu galite kopijuoti kodą su paryškinta sintakse.
+- Nuostatose galite keisti šrifto dydį, rodyti eilučių numerius ir įjungti sklandų slinkimą. Kai matomos visos eilutės, kodo miniatiūra automatiškai paslepiama.
+
+[3.2.0 versijos pastabos](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -112,13 +116,14 @@ Patikrinkite APK arba redaguotą aplanką. Išskleiskite kategoriją ir peržiū
 
 Įtaisytasis pasirašymo įrankis pagal numatytąsias nuostatas naudoja vietinį bandymo raktą. Atnaujindami pasirinkite pradinį raktą iš JKS arba PKCS#12 saugyklos. Per ADB galite įdiegti APK ir įrašyti ekrano vaizdą.
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## Spartieji klavišai
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

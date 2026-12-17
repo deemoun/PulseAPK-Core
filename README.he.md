@@ -29,6 +29,10 @@
 
 - אפשר לעיין במניפסט, לכווץ רכיבי XML ולהשוות תרגומים ישירות בתוך ה־APK בלי לפרק אותו לתיקייה.
 - אפשר לחפש הפניות למשאבים ב־XML וב־Smali ולהתאים אישית קיצורי מקשים בהגדרות.
+- לחיצה כפולה על מתודה או מחלקה מעבירה להגדרה שלה. בתפריט העריכה אפשר להעתיק קוד עם הדגשת תחביר.
+- בהגדרות אפשר לשנות את גודל הגופן, להציג מספרי שורות ולהפעיל גלילה חלקה. המפה הממוזערת מוסתרת אוטומטית כשכל השורות מוצגות במסך.
+
+[הערות לגרסה 3.2.0](RELEASE_NOTES_3.2.0.md)
 
 | AndroidManifest.xml | resources.arsc |
 | --- | --- |
@@ -144,13 +148,14 @@ Workspace/
 
 </div>
 
-![Settings · JKS · PKCS#12](images/desktop/settings.png)
+![Settings · Appearance · Keyboard shortcuts](images/desktop/settings.png)
 
 ## קיצורי מקשים
 
 | Windows / Linux | macOS | PulseAPK |
 | --- | --- | --- |
 | Ctrl+O | ⌘O | Open APK |
+| Ctrl+P | ⌘P | Quick open |
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |

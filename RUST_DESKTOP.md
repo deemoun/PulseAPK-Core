@@ -402,7 +402,7 @@ press Enter for the first match. Find text in the code or copy the class.
   also list methods with explicit jumps or retained Smali. These entries
   describe the pseudocode and do not imply a build failure.
 - The welcome screen accepts APK drops and lists recent files. In Settings
-  choose Dark, Light, Dracula, Nord, GitHub Dark, One Dark or JetBrains Darcula and save.
+  choose Pulse Cyberpunk (the default), Light, Dracula, Nord, Midnight, Graphite or Dark and save.
 - Drag the sidebar divider to change its width. Collapse it to use the icon
   bar. Editor appearance controls adjust the font and background opacity.
 - In the Smali editor use **Ctrl+Space** or **Complete Smali** for opcode,
