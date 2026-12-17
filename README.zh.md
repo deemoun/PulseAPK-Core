@@ -19,15 +19,22 @@
 
 <p align="center"><strong>在 Windows、macOS 和 Linux 上查看、编辑、重新构建和签名 APK。</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [使用指南 (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [使用指南 (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## 更新记录
+
+### 3.1.0
+
+- Explore Code 集成了 PulseDEX 1.1.0，支持并排查看 Java 伪代码和 Smali，也能搜索所有 DEX 文件。
+- 保存前可预览 Smali 替换结果。使用 APK Diff 比较两个版本的类和方法。
 
 ## 快速入门
 
 从成功的构建记录中下载适合当前平台的安装包。如果要从源码构建，请安装稳定版 Rust 和 Cargo。macOS 还需要 Python 3。在仓库根目录运行对应脚本。
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 把 APK 拖入窗口，切换标签页时会保留所选文件。按包名筛选类，打开目标类并编辑、保存。点击 **Rebuild & sign** 即可生成已签名的副本。
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+在全局搜索中选择 **Java**，在 Fossify Calculator 中搜索 `internal_storage_path`。打开 `MainActivity` 中的搜索结果，点击 **分屏**，对照查看 Java 伪代码和 Smali 指令。Java 搜索会包含已保存的 Smali 修改。点击 **+** 打开新标签页，使用 **APK Diff** 比较两个版本的类和方法。
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## 反编译与重新构建
 

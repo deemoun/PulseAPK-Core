@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Tyrinėkite, redaguokite, kompiliuokite ir pasirašykite APK failus „Windows“, „macOS“ ir „Linux“ sistemose.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Vadovas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Vadovas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Pakeitimai
+
+### 3.1.0
+
+- Naudojant PulseDEX 1.1.0, Explore Code rodo Java pseudokodą šalia Smali kodo ir leidžia ieškoti visuose DEX failuose.
+- Prieš įrašydami peržiūrėkite Smali pakeitimus. APK Diff palygina dviejų versijų klases ir metodus.
 
 ## Darbo pradžia
 
 Atsisiųskite savo sistemai skirtą paketą iš sėkmingos komponavimo užduoties. Jei kompiliuojate iš pirminio kodo, įdiekite stabilią „Rust“ versiją su „Cargo“, o „macOS“ sistemoje ir „Python 3“. Paleiskite scenarijų iš šakninio saugyklos aplanko.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Nuvilkite APK į langą. Pasirinkimas išlieka keičiant korteles. Filtruokite klases pagal paketo pavadinimą, atverkite klasę, redaguokite ir išsaugokite pakeitimus. **Rebuild & sign** sukuria pasirašytą kopiją.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+Visuotinėje paieškoje pasirinkite **Java** ir programoje Fossify Calculator ieškokite `internal_storage_path`. Atverkite rezultatą klasėje `MainActivity` ir pasirinkite **Split view**, kad palygintumėte Java pseudokodą su Smali instrukcijomis. Java paieškoje atsižvelgiama į įrašytus Smali pakeitimus. Mygtukas **+** atveria naują kortelę. **APK Diff** palygina dviejų versijų klases ir metodus.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Dekompiliavimas ir pakartotinis kompiliavimas
 

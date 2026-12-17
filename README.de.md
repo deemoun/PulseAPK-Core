@@ -19,15 +19,22 @@
 
 <p align="center"><strong>APKs unter Windows, macOS und Linux untersuchen, bearbeiten, neu erstellen und signieren.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Handbuch (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Handbuch (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Änderungen
+
+### 3.1.0
+
+- Mit PulseDEX 1.1.0 zeigt Explore Code Java-Pseudocode und Smali nebeneinander und durchsucht alle DEX-Dateien.
+- Prüfe Ersetzungen in Smali vor dem Speichern. APK Diff vergleicht Klassen und Methoden zweier Builds.
 
 ## Erste Schritte
 
 Lade das Paket für dein System aus einem erfolgreichen Build herunter. Zum Starten aus dem Quellcode brauchst du die stabile Rust-Toolchain mit Cargo und unter macOS zusätzlich Python 3. Führe das passende Skript im Projektverzeichnis aus.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Ziehe eine APK ins Fenster. Die Auswahl bleibt beim Wechsel zwischen den Ansichten erhalten. Filtere die Klassen nach Paket, öffne eine Klasse, bearbeite sie und speichere die Änderungen. Mit **Rebuild & sign** erstellst du eine signierte Kopie.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+Wähle in der globalen Suche **Java** und suche in Fossify Calculator nach `internal_storage_path`. Öffne den Treffer in `MainActivity` und vergleiche mit **Split view** den Java-Pseudocode mit den Smali-Anweisungen. Die Java-Suche berücksichtigt gespeicherte Smali-Änderungen. Mit **+** öffnest du einen weiteren Tab. **APK Diff** vergleicht Klassen und Methoden zweier Versionen.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Dekompilieren und neu erstellen
 

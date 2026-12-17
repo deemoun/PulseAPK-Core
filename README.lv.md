@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Pārbaudiet, rediģējiet, kompilējiet un parakstiet APK failus operētājsistēmās Windows, macOS un Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Rokasgrāmata (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Rokasgrāmata (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Izmaiņas
+
+### 3.1.0
+
+- Ar PulseDEX 1.1.0 skatā Explore Code var aplūkot Java pseidokodu līdzās Smali kodam un meklēt visos DEX failos.
+- Pirms saglabāšanas var pārbaudīt aizstājumus Smali kodā. APK Diff salīdzina divu versiju klases un metodes.
 
 ## Darba sākšana
 
 Lejupielādējiet savai sistēmai atbilstošo pakotni no veiksmīga būvējuma. Kompilēšanai no pirmkoda instalējiet stabilo Rust versiju ar Cargo un macOS vidē arī Python 3. Palaidiet skriptu repozitorija saknes mapē.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Ievelciet APK logā. Pārslēdzot cilnes, izvēle saglabājas. Filtrējiet klases pēc pakotnes nosaukuma, atveriet klasi, rediģējiet un saglabājiet izmaiņas. **Rebuild & sign** izveido parakstītu kopiju.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+Globālajā meklēšanā izvēlieties **Java** un lietotnē Fossify Calculator meklējiet `internal_storage_path`. Atveriet rezultātu klasē `MainActivity` un izvēlieties **Split view**, lai salīdzinātu Java pseidokodu ar Smali instrukcijām. Java meklēšanā tiek ņemtas vērā saglabātās Smali izmaiņas. Ar **+** atveriet jaunu cilni. **APK Diff** salīdzina divu versiju klases un metodes.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Dekompilēšana un atkārtota kompilēšana
 

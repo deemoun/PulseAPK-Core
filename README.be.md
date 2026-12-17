@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Аналізуйце, рэдагуйце, збірайце і падпісвайце APK у Windows, macOS і Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Дапаможнік (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Дапаможнік (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Змены
+
+### 3.1.0
+
+- З PulseDEX 1.1.0 у Explore Code можна праглядаць псеўдакод Java побач са Smali і шукаць ва ўсіх файлах DEX.
+- Правярайце замены ў Smali перад захаваннем. APK Diff параўноўвае класы і метады дзвюх зборак.
 
 ## Пачатак працы
 
 Спампуйце пакет для сваёй сістэмы з паспяховай зборкі. Каб сабраць праграму з зыходнага кода, усталюйце стабільны Rust з Cargo, а на macOS таксама Python 3. Запусціце скрыпт з кораня рэпазіторыя.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Перацягніце APK у акно. Выбар захоўваецца пры пераходзе паміж укладкамі. Адфільтруйце класы паводле назвы пакета, адкрыйце клас і захавайце змены. **Rebuild & sign** створыць падпісаную копію.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+У агульным пошуку выберыце **Java** і знайдзіце `internal_storage_path` у Fossify Calculator. Адкрыйце вынік у `MainActivity` і націсніце **Split view**, каб параўнаць псеўдакод Java з інструкцыямі Smali. Пошук па Java ўлічвае захаваныя змены Smali. Кнопка **+** адкрывае новую ўкладку, а **APK Diff** параўноўвае класы і метады дзвюх версій.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Дэкампіляцыя і зборка
 

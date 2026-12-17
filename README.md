@@ -19,13 +19,20 @@
 
 <p align="center"><strong>Inspect, edit, rebuild and sign Android APKs on Windows, macOS and Linux.</strong></p>
 
-Open an APK once and use the same selection across the Smali editor, analyser, patcher and device tools. Browse classes on demand or decompile the whole app into an editable folder.
+Search every DEX file in an APK, read a method as Java-like pseudocode, then switch to Smali to edit it. You can rebuild and sign a copy without unpacking the entire app. For resource or manifest changes, decompile to a folder instead.
 
-[Get started](#get-started) · [Rebuild an APK](#rebuild-an-apk) · [Read a scan](#read-a-scan) · [Desktop guide](RUST_DESKTOP.md) · [Benchmarks](benchmarks/apk-2.0.6/README.md)
+[Download](https://github.com/deemoun/PulseAPK-Core/releases) · [Changes](#changes) · [Explore Code](#explore-code) · [Rebuild an APK](#rebuild-an-apk) · [Read a scan](#read-a-scan) · [Desktop guide](RUST_DESKTOP.md)
 
-![PulseAPK in dark mode with Fossify Calculator’s MainActivity open in Explore Code and the class declaration highlighted](images/desktop/explore.png)
+![PulseAPK 3.1.0 showing two Java search results for internal_storage_path and the selected line in Fossify Calculator](images/desktop/search.png)
 
-*PulseAPK 3.0.0 in dark mode. The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`.*
+*The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`. Searching for `internal_storage_path` finds two matches across 5,280 classes.*
+
+## Changes
+
+### 3.1.0
+
+- Explore Code now uses PulseDEX 1.1.0 to show Java-like pseudocode alongside Smali and search across all DEX files.
+- Preview Smali replacements before saving. Use APK Diff to compare classes and methods between builds.
 
 ## Get started
 
@@ -33,15 +40,15 @@ PulseAPK 3.1 includes in-app decoding, rebuilding, alignment and signing. The de
 
 ### Download a build
 
-Open [desktop builds](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml), choose a successful run and download your platform’s artifact. Sign in to GitHub to access workflow artifacts. Each contains a package and its SHA-256 checksum.
+Choose your platform on [GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases). Check the version on the release page if you need the 3.1 features shown here. For a development build, sign in to GitHub and download the artifact from a successful [desktop workflow run](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop-no-emulator.yml).
 
 | Platform | Package | Launch |
 | --- | --- | --- |
 | Windows x64 | ZIP | Extract the entire package and open `PulseAPK.exe`. |
 | macOS Apple Silicon | App ZIP | Unzip and open `PulseAPK.app`. These builds are ad-hoc signed and have no notarization. |
-| Linux x64 | AppImage | Mark the AppImage executable and run it from your desktop session. |
+| Linux x64 / ARM64 | AppImage | Mark the AppImage executable and run it from your desktop session. |
 
-The [Releases page](https://github.com/deemoun/PulseAPK-Core/releases) may still offer the earlier .NET edition. The desktop workflow publishes artifacts to individual CI runs.
+On Linux, choose `linux-x64` for `x86_64` or `linux-arm64` for `aarch64`. Run `uname -m` to check.
 
 ### Run from source
 
@@ -69,30 +76,35 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 
 ## Explore Code
 
-Open **APK Overview** below the selected APK for package, version, SDK levels, ABIs, file size, SHA-256, DEX counts and signing certificate details. The sidebar toggle keeps the navigation icons visible.
+### Follow a method from Java to Smali
 
-Each selected class opens in a tab. Switching tabs saves pending Smali edits locally. Rebuild to produce a new APK. **Replace** matches literal, case-sensitive text in the active Smali class. **Go to line** uses the displayed language’s line numbers. Use **F11** for a focused view with the class tabs and editor.
+1. Open **Explore Code** and choose **Java** beside the global search field. Search for `internal_storage_path` and open the result in `MainActivity`. The field above the code searches just the current class.
+2. Choose **Split view**. Click a line in either pane to highlight the corresponding code in the other. Several Smali instructions can map to one Java expression. Press **F11** to focus on the code.
+3. **Ctrl+click** a class or method (**⌘+click** on macOS) to jump to its definition. Right-click for **Find references**. If several signatures match, choose one. Use **Alt+←** and **Alt+→** to retrace your steps.
 
-Select a class and choose **Java** or **Split view**. **Readable** simplifies expressions and recovers control flow. **Conservative** stays closer to the bytecode. Switching styles keeps the corresponding Smali position where possible. The session remembers the style. Edit the underlying Smali to change the app.
+![MainActivity.onCreate highlighted in Java on the left and Smali on the right in fullscreen Split view](images/desktop/explore.png)
 
-**Method reports** opens the method list. The two counts show explicit jumps and retained Smali instructions. Select a method to jump to its declaration. The Java-like view is intended for review and may differ from the original source.
+### Understand the Java view
 
-**Export all Java** writes a new `PulseAPK-Java-…` folder with one numbered file per class across all DEX files. `classes.jsonl` maps files to their DEX, class descriptor and method reports. Both export options use the selected style and include saved Smali edits. Cancelling a bulk export removes the incomplete folder.
+[PulseDEX](https://github.com/deemoun/pulse-dex) produces read-only pseudocode. **Readable** reconstructs expressions and control flow. **Conservative** keeps more bytecode detail. Check the Smali when an exact instruction matters.
 
-Use **Packages** to browse the package tree or **Outline** to jump to fields, constructors and methods. **Split view** shows Java on the left and Smali on the right. Click either pane to highlight the corresponding line. Merged instructions use the nearest available Java line.
+**Method reports** groups methods by what remains in the Java view. Click a count to filter the list. In the example below, 10 methods are structured. The eleventh contains both jumps and a retained Smali instruction, so it appears under **With Smali**.
 
-Use **Alt+← / Alt+→** to go back or forward. Hold **Ctrl** (or **⌘** on macOS) and scroll over the code to zoom. The same modifier works with **+**, **−** and **0** (reset).
+![Java method reports for MainActivity with onCreate selected, showing 12 jumps and one retained Smali instruction](images/desktop/java.png)
 
-Click a line number to toggle a bookmark. **Bookmarks** and **Recent** are stored separately for each APK. The path above the code follows the active class and method. **Copy method** includes the full method even when folded. **Export Java** saves the current class as read-only Java-like pseudocode in a .java file. It may contain Smali comments and is intended for review.
+- Collapse **Imports** or enable **Full type names** to see the package of an imported type. **Appearance** controls the font, size, line spacing and monochrome display.
+- **Export Java** saves the current class. **Export all Java** writes one file per class and a `classes.jsonl` index with DEX names, descriptors and method reports. Both include saved Smali edits.
+- Java search ignores case and includes saved edits. Smali search is case-sensitive. Smali search, symbol navigation and **APK Diff** use the APK on disk. Results show the first 10,000 matches in pages of 50. Use **Cancel** to stop a long search or comparison.
 
-Drag the vertical divider to resize the class panel. Click or drag on the minimap to move through the file. In split view the minimap tracks the Smali pane.
+### Edit and compare
 
-Choose **Compact** to see the original spacing or **Formatted** to add space between instructions. Use **Hide .line** to hide Smali debug line directives. Click the arrow beside a method to collapse its body or use **Fold all**. Search opens the matching method. The editor always shows the complete Smali source. These display options leave the APK unchanged.
+Opening a class reuses the active tab. Use **+** to keep another class open, then drag the tabs to reorder them. Click a line number to bookmark it. Bookmarks and recent classes are saved per APK.
 
-- Use the top search box for a case-sensitive search across all DEX files. Choose all Smali lines, classes, methods or string literals. The lower search box filters the open class. Results show up to 10,000 matches in pages of 50.
-- Click a line to select a symbol, or type a class name or a full signature such as `Ldemo/Z;->run()V`. Choose **Go to definition** or **Find references**. Click a result to open its Smali line. Close the results with **×** to return to the class list.
-- Click **APK Diff** and choose the previous APK. The sidebar APK is the current version. The report lists added (+), removed (−) and changed (~) classes and methods. It compares DEX code only.
-- Search, navigation and comparison read the APK on disk. Open the rebuilt APK to include edits. Progress counts restart per DEX or phase. **Cancel** stops at the next processing boundary.
+Switch to **Smali** and click **Edit**. Preview replacements, review the **Local diff**, then **Save**. **Rebuild & sign** produces a separate APK. Use **APK Diff** to compare the selected APK with a previous version. It lists added, removed and changed DEX classes and methods.
+
+| [APK Overview](images/desktop/overview.png) | [Smali editor](images/desktop/editor.png) |
+| --- | --- |
+| ![Calculator package, SDK levels, ABIs, DEX counts, hash and certificate](images/desktop/overview.png) | ![Editing MainActivity in Smali with syntax highlighting and undo controls](images/desktop/editor.png) |
 
 ## Rebuild an APK
 
@@ -160,7 +172,7 @@ On macOS, replace **Ctrl** with **⌘**.
 
 ## Development
 
-The desktop app uses Iced and Tokio. The [desktop guide](RUST_DESKTOP.md) covers supported formats, package builds and verification. See the [release checklist](RUST_RELEASE.md) for outstanding platform work and the [desktop CI workflow](.github/workflows/rust-desktop.yml) for the exact commands used on each runner.
+The desktop app uses Iced and Tokio. The [desktop guide](RUST_DESKTOP.md) covers supported formats, package builds and verification. See the [benchmarks](benchmarks/apk-2.0.6/README.md), the [release checklist](RUST_RELEASE.md) for outstanding platform work and the [desktop CI workflow](.github/workflows/rust-desktop.yml) for the exact commands used on each runner.
 
 ```sh
 cargo fmt --all -- --check

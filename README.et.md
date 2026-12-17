@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Uuri, muuda, koosta ja allkirjasta APK-faile Windowsis, macOS-is ja Linuxis.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Juhend (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Juhend (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Muudatused
+
+### 3.1.0
+
+- PulseDEX 1.1.0 abil saab vaates Explore Code kuvada Java pseudokoodi ja Smalit kõrvuti ning otsida kõigist DEX-failidest.
+- Enne salvestamist saab Smali asendused üle vaadata. APK Diff võrdleb kahe versiooni klasse ja meetodeid.
 
 ## Alustamine
 
 Laadi õnnestunud järgust alla oma süsteemile sobiv pakett. Lähtekoodist koostamiseks paigalda stabiilne Rust koos Cargoga ning macOS-is ka Python 3. Käivita skript hoidla juurkaustas.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Lohista APK aknasse. Valik säilib vahekaartide vahetamisel. Filtreeri klasse paketi nime järgi, ava klass, muuda seda ja salvesta. **Rebuild & sign** loob allkirjastatud koopia.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+Vali üldotsingus **Java** ja otsi rakendusest Fossify Calculator teksti `internal_storage_path`. Ava klassi `MainActivity` vaste ja vali **Split view**, et võrrelda Java pseudokoodi Smali käskudega. Java otsing arvestab salvestatud Smali muudatusi. Nupp **+** avab uue vahekaardi. **APK Diff** võrdleb kahe versiooni klasse ja meetodeid.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Dekompileerimine ja koostamine
 

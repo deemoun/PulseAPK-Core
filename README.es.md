@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Analiza, edita, recompila y firma APK en Windows, macOS y Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Guía (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Guía (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Cambios
+
+### 3.1.0
+
+- Con PulseDEX 1.1.0, Explore Code muestra el pseudocódigo Java junto al código Smali y permite buscar en todos los archivos DEX.
+- Revisa los reemplazos en Smali antes de guardar. APK Diff compara las clases y los métodos de dos compilaciones.
 
 ## Primeros pasos
 
 Descarga el paquete para tu plataforma de una compilación correcta. Para compilar desde el código fuente, instala Rust estable con Cargo y, en macOS, Python 3. Ejecuta el script correspondiente desde la raíz del repositorio.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Arrastra un APK a la ventana. La selección se conserva al cambiar de pestaña. Filtra las clases por paquete, abre una, edítala y guarda los cambios. **Rebuild & sign** crea una copia firmada.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+Elige **Java** en la búsqueda global y busca `internal_storage_path` en Fossify Calculator. Abre el resultado de `MainActivity` y usa **Split view** para comparar el pseudocódigo Java con las instrucciones Smali. La búsqueda en Java incluye los cambios guardados en Smali. Abre otra pestaña con **+** y compara las clases y los métodos de dos versiones con **APK Diff**.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Descompilar y recompilar
 

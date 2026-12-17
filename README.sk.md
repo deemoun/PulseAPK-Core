@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Prezerajte, upravujte, zostavujte a podpisujte APK vo Windows, macOS a Linuxe.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Príručka (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Príručka (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Zmeny
+
+### 3.1.0
+
+- Vďaka PulseDEX 1.1.0 zobrazuje Explore Code pseudokód Java vedľa Smali a umožňuje vyhľadávať vo všetkých súboroch DEX.
+- Pred uložením skontrolujte náhľad zmien v Smali. APK Diff porovná triedy a metódy dvoch zostáv.
 
 ## Začíname
 
 Stiahnite si balík pre svoj systém z úspešného zostavenia. Na zostavenie zo zdrojového kódu potrebujete stabilný Rust s nástrojom Cargo a na macOS aj Python 3. Spustite skript v koreňovom priečinku repozitára.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Presuňte APK do okna. Výber sa pri prepínaní kariet zachová. Filtrujte triedy podľa balíka, otvorte triedu, upravte ju a uložte zmeny. **Rebuild & sign** vytvorí podpísanú kópiu.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+V globálnom vyhľadávaní vyberte **Java** a v aplikácii Fossify Calculator vyhľadajte `internal_storage_path`. Otvorte výsledok v triede `MainActivity` a pomocou **Split view** porovnajte pseudokód Java s inštrukciami Smali. Vyhľadávanie v Jave zahŕňa uložené úpravy Smali. Tlačidlo **+** otvorí novú kartu. **APK Diff** porovná triedy a metódy dvoch verzií.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Dekompilácia a zostavenie
 

@@ -19,9 +19,20 @@
 
 <p align="center"><strong>בדיקה, עריכה, בנייה מחדש וחתימה על קובצי APK ב־Windows, ב־macOS וב־Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [מדריך (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [מדריך (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## שינויים
+
+### 3.1.0
+
+<div dir="rtl">
+
+- שילוב PulseDEX 1.1.0 מאפשר להציג ב־Explore Code פסאודו־קוד Java לצד Smali ולחפש בכל קובצי DEX.
+- אפשר לצפות בתוצאות ההחלפה ב־Smali לפני השמירה. הכלי APK Diff משווה מחלקות ומתודות בין שתי גרסאות.
+
+</div>
 
 ## צעדים ראשונים
 
@@ -31,7 +42,7 @@
 
 </div>
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -50,13 +61,27 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 <div dir="rtl">
 
 גררו קובץ APK לחלון. הבחירה נשמרת במעבר בין לשוניות. סננו מחלקות לפי שם החבילה, פתחו מחלקה, ערכו ושמרו. לחיצה על **Rebuild & sign** יוצרת עותק חתום.
 
 </div>
+
+<div dir="rtl">
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+בחרו **Java** בחיפוש הכללי וחפשו `internal_storage_path` ביישום Fossify Calculator. פתחו את התוצאה במחלקה `MainActivity` ובחרו **Split view** כדי להשוות בין פסאודו־קוד Java להוראות Smali. החיפוש ב־Java כולל שינויי Smali שנשמרו. לחצו על **+** לפתיחת לשונית נוספת. **APK Diff** משווה מחלקות ומתודות בין שתי גרסאות.
+
+</div>
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## פירוק ובנייה מחדש
 

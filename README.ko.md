@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Windows, macOS, Linux에서 APK를 분석하고 편집한 뒤 다시 빌드하고 서명하세요.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [사용 설명서 (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [사용 설명서 (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## 변경 사항
+
+### 3.1.0
+
+- PulseDEX 1.1.0을 통합해 Explore Code에서 Java 의사 코드와 Smali를 나란히 보고 모든 DEX 파일을 검색할 수 있습니다.
+- 저장 전에 Smali 바꾸기 결과를 미리 볼 수 있습니다. APK Diff로 두 빌드의 클래스와 메서드를 비교할 수 있습니다.
 
 ## 시작하기
 
 빌드에 성공한 실행 기록에서 운영체제에 맞는 패키지를 내려받으세요. 소스에서 빌드하려면 안정 버전의 Rust와 Cargo를 설치하세요. macOS에서는 Python 3도 필요합니다. 저장소 최상위 폴더에서 해당 스크립트를 실행하세요.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 APK를 창에 끌어다 놓으세요. 탭을 전환해도 선택한 파일이 유지됩니다. 패키지 이름으로 클래스를 필터링하고 원하는 클래스를 열어 편집한 뒤 저장하세요. **Rebuild & sign**을 누르면 서명된 사본이 생성됩니다.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+전체 검색에서 **Java**를 선택하고 Fossify Calculator에서 `internal_storage_path`를 검색하세요. `MainActivity`의 검색 결과를 열고 **Split view**에서 Java 의사 코드와 Smali 명령어를 비교하세요. Java 검색에는 저장된 Smali 변경 사항이 반영됩니다. **+**로 새 탭을 열고 **APK Diff**로 두 버전의 클래스와 메서드를 비교할 수 있습니다.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## 디컴파일 및 다시 빌드
 

@@ -19,15 +19,22 @@
 
 <p align="center"><strong>Tutki, muokkaa, kokoa ja allekirjoita APK-tiedostoja Windowsissa, macOS:ssä ja Linuxissa.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Opas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Opas (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## Muutokset
+
+### 3.1.0
+
+- PulseDEX 1.1.0 tuo Explore Code -näkymään Java-pseudokoodin ja Smalin rinnakkain sekä haun kaikista DEX-tiedostoista.
+- Esikatsele Smali-korvauksia ennen tallennusta. APK Diff vertaa kahden koontiversion luokkia ja metodeja.
 
 ## Aloittaminen
 
 Lataa käyttöjärjestelmällesi sopiva paketti onnistuneesta koonnista. Jos käännät ohjelman lähdekoodista, asenna vakaa Rust ja Cargo sekä macOS:ssä Python 3. Suorita komentosarja tietovaraston juuresta.
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -46,9 +53,19 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 Vedä APK ikkunaan. Valinta säilyy välilehteä vaihdettaessa. Rajaa luokat paketin nimellä, avaa luokka, muokkaa sitä ja tallenna muutokset. **Rebuild & sign** luo allekirjoitetun kopion.
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+Valitse yleishaussa **Java** ja hae merkkijonoa `internal_storage_path` Fossify Calculatorista. Avaa luokan `MainActivity` hakutulos ja vertaa Java-pseudokoodia Smali-käskyihin valitsemalla **Split view**. Java-haku huomioi tallennetut Smali-muutokset. Avaa uusi välilehti painikkeella **+**. **APK Diff** vertaa kahden version luokkia ja metodeja.
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## Purkaminen ja kokoaminen
 

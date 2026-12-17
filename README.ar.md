@@ -19,9 +19,20 @@
 
 <p align="center"><strong>افحص ملفات APK وعدّلها وأعد بناءها ووقّعها على Windows وmacOS وLinux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [الدليل (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [الدليل (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.1.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+
+## التغييرات
+
+### 3.1.0
+
+<div dir="rtl">
+
+- بفضل PulseDEX 1.1.0، يعرض Explore Code الكود التقريبي بلغة Java بجانب Smali ويتيح البحث في جميع ملفات DEX.
+- يمكنك معاينة الاستبدالات في Smali قبل الحفظ. تقارن أداة APK Diff الأصناف والدوال بين إصدارين.
+
+</div>
 
 ## بدء الاستخدام
 
@@ -31,7 +42,7 @@
 
 </div>
 
-| Windows x64 | macOS arm64 | Linux x64 |
+| Windows x64 | macOS arm64 | Linux x64 / ARM64 |
 | --- | --- | --- |
 | ZIP · `PulseAPK.exe` | ZIP · `PulseAPK.app` | AppImage |
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
@@ -50,13 +61,27 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+## Explore Code
 
 <div dir="rtl">
 
 اسحب ملف APK إلى النافذة. يظل الملف محددًا عند التنقل بين علامات التبويب. رشّح الأصناف حسب اسم الحزمة، وافتح الصنف المطلوب ثم عدّله واحفظه. ينشئ **Rebuild & sign** نسخة موقّعة.
 
 </div>
+
+<div dir="rtl">
+
+[PulseDEX 1.1.0](https://github.com/deemoun/pulse-dex)
+
+اختر **Java** في البحث العام وابحث عن `internal_storage_path` في Fossify Calculator. افتح النتيجة في `MainActivity` ثم اختر **Split view** لمقارنة كود Java التقريبي بتعليمات Smali. يراعي البحث في Java تعديلات Smali المحفوظة. استخدم **+** لفتح علامة تبويب أخرى و**APK Diff** لمقارنة الأصناف والدوال بين إصدارين.
+
+</div>
+
+![MainActivity.onCreate · Java ↔ Smali](images/desktop/explore.png)
+
+| [APK Overview](images/desktop/overview.png) | [Java · Method reports](images/desktop/java.png) | [Smali](images/desktop/editor.png) |
+| --- | --- | --- |
+| ![APK Overview](images/desktop/overview.png) | ![Java · Method reports](images/desktop/java.png) | ![Smali · MainActivity](images/desktop/editor.png) |
 
 ## فك الترجمة وإعادة البناء
 
