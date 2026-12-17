@@ -24,19 +24,19 @@ impl Kind {
     fn color(self, t: &Theme) -> Color {
         use Kind::*;
         let (light, dark) = match self {
-            Invalid => return t.palette().danger,
-            Plain => return t.palette().text,
-            Directive => return design::directive(t),
-            Keyword => (color!(0x88309b), color!(0xe4a6ff)),
+            Invalid => (color!(0xb02239), color!(0xffacb5)),
+            Plain => (t.palette().text, color!(0xdde4ef)),
+            Directive => (design::directive(t), color!(0xd0baff)),
+            Keyword => (color!(0x88309b), color!(0xecbaff)),
             Opcode => (color!(0x035d9a), color!(0x79dbff)),
             Register => (color!(0x9c3b0c), color!(0xffb688)),
             Label => (color!(0x926307), color!(0xffda85)),
             Type => (color!(0x006c68), color!(0x74dfd2)),
-            Number => (color!(0x8843bc), color!(0xc9abff)),
+            Number => (color!(0x8843bc), color!(0xdbc1ff)),
             Literal => (color!(0x247338), color!(0xa4df90)),
-            Comment => (color!(0x586775), color!(0xa1afc1)),
-            Method => (color!(0x244fba), color!(0x95baff)),
-            Field => (color!(0xa22055), color!(0xff9dc4)),
+            Comment => (color!(0x586775), color!(0xbbcadb)),
+            Method => (color!(0x244fba), color!(0xa9cdff)),
+            Field => (color!(0xa22055), color!(0xffb7d3)),
         };
         if t.extended_palette().is_dark {
             dark
@@ -44,6 +44,32 @@ impl Kind {
             light
         }
     }
+}
+#[test]
+fn syntax_contrast_on_each_editor_surface() {
+    use Kind::*;
+    let mut failures = Vec::new();
+    for name in design::THEMES {
+        let theme = design::selected(name);
+        let Some(iced::Background::Color(bg)) = design::panel(&theme).background else {
+            panic!()
+        };
+        for kind in [
+            Invalid, Plain, Directive, Keyword, Opcode, Register, Label, Type, Number, Literal,
+            Comment, Method, Field,
+        ] {
+            let fg = kind.color(&theme).relative_luminance();
+            for surface in [bg, theme.palette().background] {
+                let lum = surface.relative_luminance();
+                let ratio = (fg.max(lum) + 0.05) / (fg.min(lum) + 0.05);
+                if ratio < 4.5 {
+                    failures.push(format!("{name} {kind:?} {ratio:.2}"));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
 }
 pub(super) type Token = (Range<usize>, Kind);
 fn lex(line: &str, java: bool) -> Vec<Token> {
@@ -320,7 +346,7 @@ pub(super) fn line<'a>(
                 Color::BLACK
             } else {
                 if links.prefs.mono {
-                    t.palette().text
+                    Kind::Plain.color(t)
                 } else {
                     k.color(t)
                 }

@@ -195,7 +195,7 @@ impl App {
             design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail)),
             design::tool(
                 design::OPEN_FILE,
-                self.tr("OpenApk"),
+                self.command_hint("OpenApk"),
                 idle.then_some(Msg::Browse(Field::Apk))
             ),
             design::tool(
@@ -220,7 +220,7 @@ impl App {
                     Some(Msg::Archive(Action::Code)),
                 ));
         }
-        for (page, key, glyph) in navigation::PAGES {
+        for (i, (page, key, glyph)) in navigation::PAGES.into_iter().enumerate() {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
             }
@@ -238,9 +238,16 @@ impl App {
                 .style(move |t, status| design::nav(t, status, active))
                 .padding(if height < 660. { 6 } else { 10 })
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
-                container(text(self.tr(key)).size(14))
-                    .padding(7)
-                    .style(design::panel),
+                container(
+                    text(format!(
+                        "{}   {}",
+                        self.tr(key),
+                        self.keys.chord(&(i + 1).to_string())
+                    ))
+                    .size(14),
+                )
+                .padding(7)
+                .style(design::panel),
                 iced::widget::tooltip::Position::FollowCursor,
             ));
         }

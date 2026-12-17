@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Draft {
+    #[serde(skip)]
+    pub fallback: bool,
     pub id: usize,
     name: String,
     dex: usize,
@@ -10,11 +12,25 @@ pub(super) struct Draft {
     column: usize,
     text: String,
 }
-fn file(dir: &Path, index: &Index) -> PathBuf {
+pub(super) fn file(dir: &Path, index: &Index) -> PathBuf {
     dir.join("drafts").join(format!("{}.json", index.digest))
 }
 pub(super) fn load(dir: &Path, index: &Index) -> io::Result<Option<Arc<Draft>>> {
-    let draft: Option<Draft> = session::read(&file(dir, index))?;
+    let path = file(dir, index);
+    let draft: Option<Draft> = match session::read(&path) {
+        Ok(value) => value,
+        Err(error) => {
+            // A missing primary means a deliberate discard. Only fall back on corruption.
+            let backup = path.with_extension("previous.json");
+            if !backup.is_file() {
+                return Err(error);
+            }
+            session::read::<Option<Draft>>(&backup)?.map(|mut d| {
+                d.fallback = true;
+                d
+            })
+        }
+    };
     Ok(draft
         .filter(|d| {
             index.editable(d.id)
@@ -29,9 +45,12 @@ impl Explorer {
             return Ok(());
         }
         if let Some(index) = &self.index {
-            match fs::remove_file(file(dir, index)) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => (),
+            let path = file(dir, index);
+            for target in [path.with_extension("previous.json"), path] {
+                match fs::remove_file(target) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => (),
+                }
             }
         }
         self.draft_version = None;
@@ -53,6 +72,7 @@ impl Explorer {
         let c = &index.classes[id];
         let pos = ed.cursor().position;
         let draft = Draft {
+            fallback: false,
             id,
             name: c.name.clone(),
             dex: c.dex,
@@ -60,7 +80,16 @@ impl Explorer {
             column: pos.column,
             text: ed.text(),
         };
-        session::save(&file(dir, index), &draft)?;
+        let path = file(dir, index);
+        if self.draft_version.is_some()
+            && let Ok(Some(previous)) = session::read::<Option<Draft>>(&path)
+            && previous.id == id
+            && previous.dex == c.dex
+            && previous.name == c.name
+        {
+            session::save(&path.with_extension("previous.json"), &previous)?;
+        }
+        session::save(&path, &draft)?;
         self.draft_version = Some(self.review.version);
         Ok(())
     }

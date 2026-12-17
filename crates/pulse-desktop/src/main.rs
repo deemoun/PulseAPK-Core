@@ -507,7 +507,16 @@ impl App {
             } else {
                 Subscription::none()
             },
-            iced::time::every(Duration::from_secs(3)).map(|_| Msg::Checkpoint),
+            iced::time::every(Duration::from_secs(if self.explorer.is_editing() {
+                1
+            } else {
+                3
+            }))
+            .map(|_| Msg::Checkpoint),
+            iced::event::listen_with(|ev, _, _| {
+                matches!(ev, iced::Event::Window(iced::window::Event::Unfocused))
+                    .then_some(Msg::Checkpoint)
+            }),
             iced::window::close_requests().map(|_| Msg::Close),
         ])
     }
@@ -1365,33 +1374,39 @@ impl App {
     fn report_view(&self) -> Column<'_, Msg> {
         let idle = self.running.is_none();
         let folder = idle && !self.project.is_empty();
-        let mut body = column![
-            text(self.tr("ScanHint")).size(14),
-            self.field("DecodedFolder", Field::Project, &self.project),
-            checkbox(self.exclude)
-                .style(design::checkbox)
-                .label(self.tr("Exclude"))
-                .on_toggle_maybe(idle.then_some(Msg::Exclude)),
-            row![
-                button(self.tr("ScanApk"))
-                    .on_press_maybe((idle && !self.apk.is_empty()).then_some(Msg::ScanApk)),
-                button(self.tr("ScanFolder")).on_press_maybe(folder.then_some(Msg::ScanFolder)),
-                button(text(format!("{} JSON", self.tr("Open"))))
-                    .style(design::secondary)
-                    .on_press_maybe(idle.then_some(Msg::OpenReport))
+        let mut body = column![].spacing(10);
+        if self.apk.is_empty() && !folder && self.report.is_none() {
+            body = body.push(self.open_apk_prompt());
+        }
+        body = body.push(
+            column![
+                text(self.tr("ScanHint")).size(14),
+                self.field("DecodedFolder", Field::Project, &self.project),
+                checkbox(self.exclude)
+                    .style(design::checkbox)
+                    .label(self.tr("Exclude"))
+                    .on_toggle_maybe(idle.then_some(Msg::Exclude)),
+                row![
+                    button(self.tr("ScanApk"))
+                        .on_press_maybe((idle && !self.apk.is_empty()).then_some(Msg::ScanApk)),
+                    button(self.tr("ScanFolder")).on_press_maybe(folder.then_some(Msg::ScanFolder)),
+                    button(text(format!("{} JSON", self.tr("Open"))))
+                        .style(design::secondary)
+                        .on_press_maybe(idle.then_some(Msg::OpenReport))
+                ]
+                .spacing(10),
+                row![
+                    button(self.tr("Structure"))
+                        .style(design::secondary)
+                        .on_press_maybe(folder.then_some(Msg::Project)),
+                    button(self.tr("Resources"))
+                        .style(design::secondary)
+                        .on_press_maybe(folder.then_some(Msg::Review))
+                ]
+                .spacing(10)
             ]
             .spacing(10),
-            row![
-                button(self.tr("Structure"))
-                    .style(design::secondary)
-                    .on_press_maybe(folder.then_some(Msg::Project)),
-                button(self.tr("Resources"))
-                    .style(design::secondary)
-                    .on_press_maybe(folder.then_some(Msg::Review))
-            ]
-            .spacing(10)
-        ]
-        .spacing(10);
+        );
         if !self.project.is_empty() {
             body = body.push(
                 row![
@@ -1860,7 +1875,12 @@ impl App {
                 if job == Job::Build {
                     body = body.push(self.project_input());
                 }
-                if job != Job::Build {
+                if job != Job::Build
+                    && self.apk.is_empty()
+                    && (job != Job::Sign || self.unsigned.is_empty())
+                {
+                    body = body.push(self.open_apk_prompt());
+                } else if job != Job::Build {
                     let mut source = row![
                         text(if self.apk.is_empty() {
                             self.tr("DropApk")
@@ -2172,6 +2192,67 @@ mod tests {
         }
     }
 
+    #[test]
+    fn layout_all_pages_in_all_languages() {
+        use iced::{
+            Pixels, Renderer, Size,
+            advanced::{
+                layout::{Limits, Node},
+                widget::Tree,
+            },
+        };
+        fn check(node: &Node) {
+            let b = node.bounds();
+            assert!(
+                b.width >= 0.
+                    && b.height >= 0.
+                    && [b.x, b.y, b.width, b.height].iter().all(|v| v.is_finite()),
+                "{b:?}"
+            );
+            for child in node.children() {
+                check(child)
+            }
+        }
+        let renderer = Renderer::new(design::UI, Pixels(16.));
+        let mut app = App::new();
+        app.session = None;
+        app.settings.is_device_tools_enabled = true;
+        for (locale, _) in i18n::LANGUAGES {
+            app.settings.selected_language = locale.into();
+            for (width, height, rail) in [
+                (1024., 600., false),
+                (1280., 800., true),
+                (1600., 900., false),
+            ] {
+                let _ = app.update(Msg::WindowWidth(width));
+                app.rail = rail;
+                let size = Size::new(width, height);
+                for apk in [
+                    String::new(),
+                    format!("{}.apk", "ДлинноеИмя文件".repeat(24)),
+                ] {
+                    app.apk = apk;
+                    for (page, ..) in navigation::PAGES {
+                        app.page = page;
+                        let mut view = app.view();
+                        let mut tree = Tree::new(view.as_widget());
+                        let layout = view.as_widget_mut().layout(
+                            &mut tree,
+                            &renderer,
+                            &Limits::new(Size::ZERO, size),
+                        );
+                        check(&layout);
+                        assert!(
+                            layout.size().width <= width + 1.
+                                && layout.size().height <= height + 1.,
+                            "{locale} {page:?} {:?}",
+                            layout.size()
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn folder_name_and_console_follow_tab() {
         let mut app = App::new();

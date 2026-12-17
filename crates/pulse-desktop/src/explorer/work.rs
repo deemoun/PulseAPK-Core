@@ -622,7 +622,11 @@ impl App {
                     ),
                     design::tool(
                         design::CLOSE,
-                        self.tr("CloseTab"),
+                        if active {
+                            self.command_hint("CloseTab")
+                        } else {
+                            self.tr("CloseTab").into()
+                        },
                         Some(msg(Action::Close(id)))
                     )
                 ]
@@ -674,12 +678,12 @@ impl App {
                 history,
                 design::tool(
                     design::REPLACE,
-                    self.tr("ReplaceText"),
+                    self.command_hint("ReplaceText"),
                     (e.java.is_none() && e.source.is_some()).then_some(msg(Action::Replace))
                 ),
                 design::tool(
                     design::LINE_ICON,
-                    self.tr("GoLine"),
+                    self.command_hint("GoLine"),
                     e.source.is_some().then_some(msg(Action::Go))
                 ),
                 design::tool(

@@ -239,7 +239,7 @@ pub const OPEN_FILE: &str = "M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z";
 pub const SUMMARY: &str = "M12 2L2 7v10l10 5 10-5V7L12 2zM2 7l10 5 10-5M12 12v10M7 5l10 5";
 pub fn tool(
     d: &'static str,
-    label: &'static str,
+    label: impl Into<String>,
     action: Option<super::Msg>,
 ) -> iced::Element<'static, super::Msg> {
     iced::widget::tooltip(
@@ -247,7 +247,7 @@ pub fn tool(
             .padding(5)
             .style(button::text)
             .on_press_maybe(action),
-        container(iced::widget::text(label).size(13))
+        container(iced::widget::text(label.into()).size(13))
             .style(panel)
             .padding(7),
         iced::widget::tooltip::Position::Bottom,

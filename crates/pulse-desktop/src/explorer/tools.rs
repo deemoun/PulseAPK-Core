@@ -1161,8 +1161,174 @@ mod tests {
         assert!(app.explorer.index.is_some(), "{:?}", app.explorer.error);
         app
     }
+    #[tokio::test]
+    #[ignore = "set PULSE_STRESS_APKS to a platform-separated list of different APK paths"]
+    async fn repeated_apk_switch() {
+        let input = std::env::var_os("PULSE_STRESS_APKS").unwrap();
+        let paths: Vec<_> = std::env::split_paths(&input).collect();
+        assert!(paths.len() > 1);
+        let mut app = App::new();
+        app.session = None;
+        app.page = Explore;
+        for pass in 1..=4 {
+            for path in &paths {
+                let previous = app.explorer.index.as_ref().map(Arc::downgrade);
+                let task = app.select_apk(path.display().to_string());
+                finish(&mut app, task).await;
+                let idx = app.explorer.index.as_ref().expect("APK index");
+                let id = idx
+                    .classes
+                    .iter()
+                    .position(|c| c.name.ends_with(".MainActivity"))
+                    .unwrap_or(idx.classes.len() / 2);
+                let task = app.explorer_event(Event::Select(id));
+                finish(&mut app, task).await;
+                assert!(app.explorer.source.is_some());
+                let task = app.browse(browser::Action::Split);
+                finish(&mut app, task).await;
+                assert!(app.explorer.browser.other.is_some());
+                for i in (0..=100).chain((0..100).rev()) {
+                    let _ = app.extra_event(extra::Action::Map(i as f32 / 100., 560.));
+                    let _ = app.view();
+                }
+                if let Some(old) = previous {
+                    assert!(old.upgrade().is_none(), "previous APK index retained");
+                }
+                #[cfg(unix)]
+                if let Ok(result) = std::process::Command::new("ps")
+                    .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                    .output()
+                {
+                    eprintln!(
+                        "pass {pass} {:?} RSS {} KiB",
+                        path.file_name(),
+                        String::from_utf8_lossy(&result.stdout).trim()
+                    );
+                }
+                #[cfg(not(unix))]
+                eprintln!("pass {pass}");
+            }
+        }
+    }
+    #[tokio::test]
+    #[ignore = "headless frame timing with PULSE_TEST_APK"]
+    async fn render_minimap_frames() {
+        use iced::{Pixels, Renderer, Size};
+        use iced_runtime::{
+            UserInterface,
+            core::{
+                mouse::Cursor,
+                renderer::{Headless, Style},
+                widget::operation::scrollable::scroll_to,
+            },
+        };
+        let mut app = open(Path::new(&std::env::var_os("PULSE_TEST_APK").unwrap())).await;
+        let index = app.explorer.index.as_ref().unwrap();
+        let id = index
+            .classes
+            .iter()
+            .position(|c| c.name.ends_with(".MainActivity"))
+            .unwrap();
+        let task = app.explorer_event(Event::Select(id));
+        finish(&mut app, task).await;
+        let mut renderer = Renderer::new(design::UI, Pixels(16.));
+        let mut cache = Default::default();
+        for (mode, width) in [("Smali", 1024.), ("Java", 1280.), ("Split", 1440.)] {
+            let _ = app.update(Msg::WindowWidth(width));
+            if mode != "Smali" {
+                let task = app.explorer_event(Event::SwitchView);
+                finish(&mut app, task).await;
+            }
+            if mode == "Split" {
+                let task = app.browse(browser::Action::Split);
+                finish(&mut app, task).await;
+                assert!(app.explorer.browser.other.is_some());
+            }
+            assert_eq!(app.explorer.java.is_some(), mode == "Java");
+            let theme = design::selected(&app.settings.theme_mode);
+            let mut times = Vec::new();
+            for i in (0..=20).chain((0..20).rev()) {
+                let start = std::time::Instant::now();
+                let _ = app.extra_event(extra::Action::Map(i as f32 / 20., 510.));
+                let mut ui =
+                    UserInterface::build(app.view(), Size::new(width, 800.), cache, &mut renderer);
+                for (id, pos) in [
+                    (SOURCE, &app.explorer.code),
+                    (browser::SECOND, &app.explorer.browser.second),
+                ] {
+                    ui.operate(
+                        &renderer,
+                        &mut scroll_to(
+                            id.into(),
+                            AbsoluteOffset {
+                                x: Some(0.),
+                                y: Some(pos.offset.y),
+                            },
+                        ),
+                    );
+                }
+                ui.draw(
+                    &mut renderer,
+                    &theme,
+                    &Style {
+                        text_color: theme.palette().text,
+                    },
+                    Cursor::Unavailable,
+                );
+                times.push(start.elapsed());
+                if i == 20 {
+                    let data = renderer.screenshot(
+                        Size::new(width as u32, 800),
+                        1.,
+                        theme.palette().background,
+                    );
+                    assert_eq!(data.len(), width as usize * 800 * 4);
+                }
+                cache = ui.into_cache();
+            }
+            times.sort();
+            eprintln!(
+                "{mode} layout + draw commands (no presentation) p50 {:?}, p95 {:?}",
+                times[20], times[38]
+            );
+        }
+    }
     fn selected(e: &Explorer) -> &str {
         e.source.as_ref().unwrap().line(e.matches[e.hit])
+    }
+    #[tokio::test]
+    async fn class_menu_and_corrupt_draft_leave_apk_usable() {
+        use crate::palette::{self, Mode};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("demo.apk");
+        fixture(&path, "demo");
+        let mut app = open(&path).await;
+        let index = app.explorer.index.as_ref().unwrap();
+        std::fs::create_dir_all(tmp.path().join("drafts")).unwrap();
+        let draft = recovery::file(tmp.path(), index);
+        std::fs::write(&draft, b"{").unwrap();
+        drop(app);
+        app = App::new();
+        app.page = Explore;
+        app.session = Some(tmp.path().into());
+        let task = app.select_apk(path.display().to_string());
+        finish(&mut app, task).await;
+        assert!(app.explorer.source.is_some());
+        assert_eq!(std::fs::read(draft).unwrap(), b"{");
+        let id = 1 - app.explorer.selected.unwrap();
+        let _ = app.update(palette::open(Mode::Class(id)));
+        let _ = app.view();
+        let task = app.palette_event(palette::Action::Choose(0));
+        finish(&mut app, task).await;
+        assert_eq!(app.explorer.selected, Some(id));
+        let task = app.archive_event(archive::Action::Show);
+        finish(&mut app, task).await;
+        assert!(app.explorer.in_archive());
+        let _ = app.update(palette::open(Mode::Class(1 - id)));
+        let task = app.palette_event(palette::Action::Choose(1));
+        finish(&mut app, task).await;
+        assert!(!app.explorer.in_archive());
+        assert_eq!(app.explorer.selected, Some(1 - id));
     }
     #[tokio::test]
     async fn crash_restores_only_unsaved_editor_and_discard_is_final() {
@@ -1189,6 +1355,10 @@ mod tests {
         let text = app.explorer.editor.as_ref().unwrap().text();
         app.checkpoint().unwrap();
         assert!(app.explorer.edits.is_empty());
+        let path_draft = recovery::file(&dir, app.explorer.index.as_ref().unwrap());
+        let _ = app.explorer_event(Event::Edit(A::Edit(Edit::Insert('x'))));
+        app.checkpoint().unwrap();
+        std::fs::write(&path_draft, b"{").unwrap();
         drop(app);
         let mut app = App::new();
         let task = app.restore(dir.clone());

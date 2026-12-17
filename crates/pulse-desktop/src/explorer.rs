@@ -77,6 +77,7 @@ impl Source {
 }
 #[derive(Debug)]
 pub(super) struct Snapshot {
+    draft_error: Option<String>,
     draft: Option<Arc<recovery::Draft>>,
     index: Arc<Index>,
     edits: Arc<Edits>,
@@ -126,9 +127,12 @@ struct Position {
 }
 impl Position {
     fn visible(&self, total: usize, h: f32) -> Range<usize> {
+        self.window(total, h, self.height.max(1200.))
+    }
+    fn window(&self, total: usize, h: f32, viewport: f32) -> Range<usize> {
         // Iced clamps scroll requests at EOF. Shift the virtual window back
         // as well, even before the first viewport notification arrives.
-        let window = (self.height.max(1200.) / h).ceil() as usize + 10;
+        let window = (viewport / h).ceil() as usize + 10;
         let start = ((self.offset.y / h) as usize)
             .saturating_sub(4)
             .min(total.saturating_sub(window));
@@ -351,10 +355,13 @@ impl App {
                     } else {
                         extra::Library::default()
                     };
-                    let draft = if let Some(dir) = &dir {
-                        recovery::load(dir, &index).map_err(|e| e.to_string())?
-                    } else {
-                        None
+                    let (draft, draft_error) = match dir
+                        .as_ref()
+                        .map(|dir| recovery::load(dir, &index))
+                        .transpose()
+                    {
+                        Ok(draft) => (draft.flatten(), None),
+                        Err(err) => (None, Some(err.to_string())),
                     };
                     let edits = if let Some(dir) = dir {
                         session::read(&edit::changes(&dir, &index)).map_err(|e| e.to_string())?
@@ -362,6 +369,7 @@ impl App {
                         Edits::default()
                     };
                     Ok(Arc::new(Snapshot {
+                        draft_error,
                         draft,
                         index: Arc::new(index),
                         edits: Arc::new(edits),
@@ -376,6 +384,7 @@ impl App {
     }
 
     pub(super) fn explorer_event(&mut self, event: Event) -> Task<Msg> {
+        let draft_error_label = self.tr("DraftReadError");
         if let Event::Selection(a) = event {
             return self.selection_event(a);
         }
@@ -553,6 +562,9 @@ impl App {
                             r.digest == index.digest
                                 && r.selected.is_some_and(|id| id < index.classes.len())
                         });
+                        if let Some(reason) = &snapshot.draft_error {
+                            self.status = format!("{} · {reason}", draft_error_label);
+                        }
                         e.pending_draft = snapshot.draft.clone();
                         if let Some(draft) = &e.pending_draft {
                             let r = e.resume.get_or_insert_with(|| session::Bookmark {
@@ -773,9 +785,11 @@ impl App {
                                 e.position_editor(line, r.column)
                             }
                             if let Some(draft) = e.pending_draft.take()
-                                && e.recover(draft)
+                                && e.recover(draft.clone())
                             {
-                                if let Some(line) = r.editing {
+                                if !draft.fallback
+                                    && let Some(line) = r.editing
+                                {
                                     e.position_editor(line, r.column)
                                 }
                                 self.toast = Some(crate::feedback::Toast::new("RecoveredDraft"));
@@ -944,8 +958,10 @@ impl App {
             .on_press(Msg::Archive(archive::Action::Class(id)));
             files = files.push(
                 iced::widget::tooltip(
-                    entry,
+                    iced::widget::mouse_area(container(entry).clip(true))
+                        .on_right_press(crate::palette::open(crate::palette::Mode::Class(id))),
                     container(text(&class.name).size(13))
+                        .max_width(480)
                         .padding(8)
                         .style(design::panel),
                     iced::widget::tooltip::Position::Right,
@@ -1193,12 +1209,18 @@ impl App {
                         )
                     })
                     .size(13),
-                    button("↑")
-                        .style(design::secondary)
-                        .on_press_maybe(hit.map(|_| action(Event::Next(true)))),
-                    button("↓")
-                        .style(design::secondary)
-                        .on_press_maybe(hit.map(|_| action(Event::Next(false))))
+                    archive::tip(
+                        button("↑")
+                            .style(design::secondary)
+                            .on_press_maybe(hit.map(|_| action(Event::Next(true)))),
+                        self.tr("PreviousMatch")
+                    ),
+                    archive::tip(
+                        button("↓")
+                            .style(design::secondary)
+                            .on_press_maybe(hit.map(|_| action(Event::Next(false)))),
+                        self.tr("NextMatchKey")
+                    )
                 ]
                 .spacing(8)
                 .align_y(iced::Center),
@@ -1216,15 +1238,28 @@ impl App {
                         } else {
                             e.ratio.clamp(0.18, 0.82)
                         };
-                        let w = total * ratio;
+                        let min_width = 240_f32.min(total / 2.);
+                        let w = (total * ratio).clamp(min_width, total - min_width);
                         row![
-                            column![text("Java").size(12), e.pane(&other.src, true, &theme)]
-                                .width(w)
-                                .height(Fill),
+                            column![
+                                text("Java").size(12),
+                                e.pane(
+                                    &other.src,
+                                    true,
+                                    &theme,
+                                    self.tr("CopyMethod"),
+                                    size.height
+                                )
+                            ]
+                            .width(w)
+                            .height(Fill),
                             Element::new(strip::Strip::Split(w, total)),
-                            column![text("Smali").size(12), e.pane(code, false, &theme)]
-                                .width(Fill)
-                                .height(Fill)
+                            column![
+                                text("Smali").size(12),
+                                e.pane(code, false, &theme, self.tr("CopyMethod"), size.height)
+                            ]
+                            .width(Fill)
+                            .height(Fill)
                         ]
                         .height(Fill)
                         .into()
@@ -1233,7 +1268,13 @@ impl App {
                     .width(Fill),
                 );
             } else {
-                right = right.push(e.pane(code, false, &theme))
+                right = right.push(
+                    iced::widget::responsive(move |size| {
+                        e.pane(code, false, &theme, self.tr("CopyMethod"), size.height)
+                    })
+                    .width(Fill)
+                    .height(Fill),
+                )
             }
         } else if e.selected.is_none() {
             right = right.push(text(self.tr("DexChoose")));
@@ -1302,7 +1343,14 @@ impl App {
 }
 
 impl Explorer {
-    fn pane<'a>(&'a self, code: &'a Source, second: bool, theme: &Theme) -> Element<'a, Msg> {
+    fn pane<'a>(
+        &'a self,
+        code: &'a Source,
+        second: bool,
+        theme: &Theme,
+        copy_hint: &'static str,
+        available_height: f32,
+    ) -> Element<'a, Msg> {
         let e = self;
         let height = e.height();
         let zoom = e.browser.zoom as f32;
@@ -1330,7 +1378,8 @@ impl Explorer {
                 .filter(|(_, end)| *n <= **end)
                 .map(|(&a, &b)| a..=b)
         });
-        let range = pos.visible(layout.rows.len(), height);
+        // Use current layout bounds even before Iced sends its next scroll notification.
+        let range = pos.window(layout.rows.len(), height, available_height);
         let mut lines = column![space().height(range.start as f32 * height)]
             .width((code.width * (CODE_SIZE + zoom) / CODE_SIZE).max(350.) + 110.);
         for row_index in range.clone() {
@@ -1394,19 +1443,20 @@ impl Explorer {
             } else {
                 Some(e.smali_row(i))
             };
-            let copy: Element<'_, Msg> =
-                if layout.methods.contains_key(&i) {
+            let copy: Element<'_, Msg> = if layout.methods.contains_key(&i) {
+                archive::tip(
                     button(design::icon(design::DUP).width(14).height(14))
                         .padding(1)
                         .width(20)
                         .style(button::text)
                         .on_press_maybe(if second { n } else { Some(i) }.map(|n| {
                             extra::msg(extra::Action::CopyAt(n, second || e.java.is_some()))
-                        }))
-                        .into()
-                } else {
-                    space().width(20).into()
-                };
+                        })),
+                    copy_hint,
+                )
+            } else {
+                space().width(20).into()
+            };
             let mark = n.and_then(|n| e.markers.get(&n)).copied();
             let marker = container(space().width(3).height(height - 2.)).style(move |t: &Theme| {
                 let palette = t.palette();
@@ -1602,7 +1652,8 @@ mod tests {
                     let max_y = (total as f32 * h - viewport).max(0.);
                     let y = e.code.offset.y;
                     assert!(y <= max_y);
-                    let range = e.code.visible(total, h);
+                    let range = e.code.window(total, h, viewport);
+                    assert!(range.len() <= (viewport / h).ceil() as usize + 10);
                     assert!(range.start as f32 * h <= y);
                     assert!(range.end == total || range.end as f32 * h >= y + viewport);
                     assert!(range.contains(&e.matches[0]));

@@ -2,12 +2,28 @@ use super::*;
 use iced::widget::{column, row, tooltip};
 
 impl App {
+    pub(super) fn open_apk_prompt(&self) -> Element<'_, Msg> {
+        button(
+            row![
+                design::icon(design::OPEN_FILE),
+                text(self.tr("DropApk")).width(Fill),
+                text(self.command_hint("OpenApk")).font(MEDIUM)
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding(15)
+        .style(design::secondary)
+        .on_press_maybe(
+            self.running
+                .is_none()
+                .then_some(Msg::Shortcut(navigation::Action::Open)),
+        )
+        .into()
+    }
     pub(super) fn welcome(&self) -> Element<'_, Msg> {
-        let key = if cfg!(target_os = "macos") {
-            "⌘O"
-        } else {
-            "Ctrl+O"
-        };
+        let key = self.keys.chord("O");
         let open = Msg::Shortcut(navigation::Action::Open);
         let hero = button(
             container(

@@ -23,6 +23,7 @@ pub(super) enum Action {
     Find,
     Code,
     Next,
+    Previous,
 }
 pub(super) const PAGES: [(Page, &str, &str); 9] = [
     (Tool(Job::Decode), "MenuDecompile", design::DECODE),
@@ -49,7 +50,11 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
         return Some(palette::open(palette::Mode::Shortcuts));
     }
     if key == Key::Named(Named::F3) {
-        return Some(Msg::Shortcut(Action::Next));
+        return Some(Msg::Shortcut(if mods.shift() {
+            Action::Previous
+        } else {
+            Action::Next
+        }));
     }
     if key == Key::Named(Named::F10) {
         return Some(Msg::Menu(Some(0)));
@@ -126,6 +131,7 @@ impl App {
                 ));
                 return iced::widget::operation::focus("classes-filter");
             }
+            Action::Previous if self.page == Explore => Msg::Explorer(explorer::Event::Next(true)),
             Action::Next if self.page == Explore => Msg::Explorer(explorer::Event::Next(false)),
             _ => return Task::none(),
         };
@@ -241,12 +247,7 @@ impl App {
                     icon(design::OPEN_FILE),
                     text(self.tr("OpenApk")).size(15).font(MEDIUM),
                     space().width(Fill),
-                    text(if cfg!(target_os = "macos") {
-                        "⌘O"
-                    } else {
-                        "Ctrl+O"
-                    })
-                    .size(12)
+                    text(self.keys.chord("O")).size(12)
                 ]
                 .spacing(9)
                 .align_y(iced::Center),

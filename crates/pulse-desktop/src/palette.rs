@@ -11,6 +11,7 @@ pub(super) enum Mode {
     Edited,
     File,
     Tab(usize),
+    Class(usize),
 }
 #[derive(Debug, Clone)]
 pub(super) enum Action {
@@ -182,6 +183,22 @@ impl App {
                     .collect();
             }
             Mode::File => return self.archive_menu(),
+            Mode::Class(id) => {
+                out.push((
+                    self.tr("Open").into(),
+                    Msg::Archive(explorer::archive::Action::OpenClass(id, false)),
+                ));
+                out.push((
+                    self.tr("NewClassTab").into(),
+                    Msg::Archive(explorer::archive::Action::OpenClass(id, true)),
+                ));
+                out.push((
+                    self.tr("CopyClassName").into(),
+                    Msg::Archive(explorer::archive::Action::Copy(
+                        self.explorer.tab_name(id).to_owned(),
+                    )),
+                ));
+            }
             Mode::Tab(id) => {
                 out.push((
                     self.tr("CopyPath").into(),
@@ -286,7 +303,7 @@ impl App {
     }
     pub(super) fn palette_view<'a>(&'a self, base: Element<'a, Msg>) -> Element<'a, Msg> {
         let p = self.palette.as_ref().unwrap();
-        let tab = matches!(p.mode, Mode::Tab(_) | Mode::File);
+        let tab = matches!(p.mode, Mode::Class(_) | Mode::Tab(_) | Mode::File);
         let title = match p.mode {
             Mode::Shortcuts => self.tr("Shortcuts"),
             Mode::Edited => self.tr("EditedClasses"),
@@ -295,11 +312,13 @@ impl App {
             Mode::Commands => self.tr("CommandPalette"),
             Mode::Recent => self.tr("RecentApks"),
             Mode::File => self.tr("ArchiveFiles"),
-            Mode::Tab(id) => self.explorer.tab_name(id),
+            Mode::Class(id) | Mode::Tab(id) => self.explorer.tab_name(id),
         };
         let mut body = column![
             row![
-                text(title).font(BOLD).size(17).width(Fill),
+                container(text(explorer::short(title, 54)).font(BOLD).size(17))
+                    .width(Fill)
+                    .clip(true),
                 button("×")
                     .style(button::text)
                     .on_press(Msg::Palette(Action::Cancel))
@@ -358,9 +377,13 @@ impl App {
                 continue;
             }
             let b = button(
-                text(explorer::short(&name, 76))
-                    .size(14)
-                    .wrapping(iced::widget::text::Wrapping::None),
+                container(
+                    text(explorer::short(&name, 76))
+                        .size(14)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .clip(true)
+                .width(Fill),
             )
             .width(Fill)
             .height(36)

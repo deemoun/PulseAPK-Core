@@ -32,6 +32,7 @@ pub(crate) enum Action {
     Activate(String),
     CloseActive,
     Class(usize),
+    OpenClass(usize, bool),
     Variant(usize),
     Menu(String, Option<String>),
     Pin(String),
@@ -677,7 +678,7 @@ impl App {
         }
         if matches!(
             a,
-            Show | Open(..) | Preview(_) | Jump(_) | Resource(_) | Refs(_) | Code | Class(_)
+            Show | Open(..) | Preview(_) | Jump(_) | Resource(_) | Refs(_) | Code | OpenClass(..)
         ) {
             self.explorer.remember()
         }
@@ -752,6 +753,9 @@ impl App {
                 if double && !self.explorer.pinned(id) {
                     return self.work_event(work::Action::Pin(id));
                 }
+                return self.archive_event(OpenClass(id, false));
+            }
+            OpenClass(id, separate) => {
                 if !self.save_editor() {
                     return Task::none();
                 }
@@ -762,6 +766,9 @@ impl App {
                 self.explorer.dock.hidden = false;
                 if self.explorer.selected == Some(id) {
                     return self.explorer.reveal_class(id);
+                }
+                if separate {
+                    return self.work_event(work::Action::Separate(id));
                 }
                 return self.explorer_event(Event::Select(id));
             }
@@ -1297,7 +1304,18 @@ impl App {
                     .into()
                 };
                 if f.starts_with('\0') {
-                    list = list.push(container(tip(entry, f_label)).height(32).width(Fill));
+                    let item = container(tip(entry, f_label))
+                        .height(32)
+                        .width(Fill)
+                        .clip(true);
+                    list = if let Some(&id) = s.classes.get(f) {
+                        list.push(
+                            mouse_area(item)
+                                .on_right_press(palette::open(palette::Mode::Class(id))),
+                        )
+                    } else {
+                        list.push(item)
+                    };
                     continue;
                 }
                 list = list.push(
@@ -1405,10 +1423,15 @@ impl App {
                     mouse_area(tip(tab, f))
                         .on_right_press(msg(Menu(f.clone(), None)))
                         .on_release(msg(Drop(f.clone()))),
-                    button(design::icon(design::CLOSE).width(16).height(16))
-                        .padding(6)
-                        .style(button::text)
-                        .on_press(msg(Close(f.clone())))
+                    design::tool(
+                        design::CLOSE,
+                        if s.selected == *f {
+                            self.command_hint("CloseTab")
+                        } else {
+                            self.tr("CloseTab").into()
+                        },
+                        Some(msg(Close(f.clone())))
+                    )
                 ]
                 .align_y(iced::Center),
             );
@@ -2135,6 +2158,39 @@ mod tests {
         assert_eq!(
             actions::reference("android:text=\"@string/title\"").as_deref(),
             Some("string/title")
+        );
+    }
+    #[test]
+    fn broken_archive_dex_and_resources_do_not_block_other_entries() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.apk");
+        std::fs::write(&path, b"PK\x03\x04").unwrap();
+        assert!(scan(&path, ReadJob::Names, Default::default()).is_err());
+        assert!(Index::open(&path).is_err());
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for (name, content) in [
+            ("classes.dex", b"dex\n035\0".as_slice()),
+            ("resources.arsc", b"bad"),
+            ("AndroidManifest.xml", &[3, 0, 8, 0]),
+            ("assets/help.txt", b"help"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap();
+        assert!(Index::open(&path).is_err());
+        assert!(
+            detail::code_references(&path, &["x".into()], &mut vec![], &Default::default())
+                .unwrap()
+        );
+        for name in ["resources.arsc", "AndroidManifest.xml"] {
+            let data = scan(&path, ReadJob::File(name.into()), Default::default()).unwrap();
+            assert!(matches!(data, Data::File { note: Some(_), .. }), "{name}");
+        }
+        assert!(
+            matches!(scan(&path,ReadJob::File("assets/help.txt".into()),Default::default()).unwrap(),Data::File{lines,..} if lines==["help"])
         );
     }
     #[test]

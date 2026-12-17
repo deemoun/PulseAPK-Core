@@ -27,6 +27,10 @@ missed. A partial-results notice means some entries were skipped or a
 limit was reached. Large entries over 64 MiB open in blocks. Extraction
 keeps existing files intact, so choose an empty destination if names clash.
 
+Right-click a class in the class list or package tree to open it in the
+current tab, open a separate tab or copy its full name. In code search,
+use F3 for the next match and Shift+F3 for the previous one.
+
 **Settings** lets you remap shortcuts. A readable session is backed up
 on startup in `rust/previous.json` beside `session.json`. Recovery restores
 navigation state. Save pending edits separately before upgrading.
@@ -480,7 +484,16 @@ Session metadata lives in `rust/session.json` under the PulseAPK local data
 directory. Saved class text lives in `rust/smali/<APK SHA-256>.json` in plain
 text, up to 64 MiB per APK. Identical copies share edits. If the APK changes
 on disk, reload it before building. To clear this history, close PulseAPK
-and remove the session file and the desired edit files.
+and remove the session file, its backup and the desired edit and draft files.
+
+While the Smali editor is open, PulseAPK checks for unsaved edits every
+second and when the window loses focus. Drafts are stored locally in plain
+text in `rust/drafts/<APK SHA-256>.json`. The previous revision is kept
+beside the draft as `<APK SHA-256>.previous.json`. If the latest draft is
+unreadable, PulseAPK tries the previous revision for that class. If both
+fail, the APK can still open. Changes since the last successful checkpoint
+can be lost. Saving or explicitly discarding a recovered draft clears both
+copies.
 
 The [top menu bar](images/rust-menu-bar.png) groups commands under File,
 Edit, View, Tools and Help. F10 opens File. Navigate with the arrow keys,

@@ -233,6 +233,9 @@ impl App {
         Ok(())
     }
     pub(crate) fn checkpoint(&mut self) -> io::Result<()> {
+        if let Some(dir) = &self.session {
+            self.explorer.checkpoint_draft(dir)?;
+        }
         self.save_library()?;
         let Some(dir) = &self.session else {
             return Ok(());
@@ -298,7 +301,7 @@ impl App {
             save(&dir.join("session.json"), &state)?;
             self.last_session = bytes;
         }
-        self.explorer.checkpoint_draft(dir)
+        Ok(())
     }
 }
 

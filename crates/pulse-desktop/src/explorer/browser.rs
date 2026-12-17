@@ -490,12 +490,28 @@ impl App {
             ),
             design::tool(
                 "M20 12H4M11 5l-7 7 7 7",
-                self.tr("BackCode"),
+                format!(
+                    "{}   {}←",
+                    self.tr("BackCode"),
+                    if cfg!(target_os = "macos") {
+                        "⌥"
+                    } else {
+                        "Alt+"
+                    }
+                ),
                 (!b.back.is_empty()).then_some(msg(Action::History(true)))
             ),
             design::tool(
                 "M4 12h16M13 5l7 7-7 7",
-                self.tr("ForwardCode"),
+                format!(
+                    "{}   {}→",
+                    self.tr("ForwardCode"),
+                    if cfg!(target_os = "macos") {
+                        "⌥"
+                    } else {
+                        "Alt+"
+                    }
+                ),
                 (!b.forward.is_empty()).then_some(msg(Action::History(false)))
             )
         ]
@@ -615,6 +631,10 @@ impl App {
                     Node::Class(id) => class_icon(index.classes[*id].is_interface),
                 }
             };
+            let class_menu = match &event {
+                Msg::Explorer(Event::Select(id)) => Some(*id),
+                _ => None,
+            };
             let button = button(
                 row![
                     design::icon(glyph).width(15).height(15),
@@ -627,11 +647,20 @@ impl App {
             .width(Fill)
             .style(button::text)
             .on_press(event);
+            let clipped = container(button).width(Fill).clip(true);
+            let button: Element<Msg> = if let Some(id) = class_menu {
+                iced::widget::mouse_area(clipped)
+                    .on_right_press(crate::palette::open(crate::palette::Mode::Class(id)))
+                    .into()
+            } else {
+                clipped.into()
+            };
             list = list.push(iced::widget::row![
                 space().width((depth.min(8) * 10) as f32),
                 iced::widget::tooltip(
                     button,
                     container(text(label).size(13))
+                        .max_width(480)
                         .style(design::panel)
                         .padding(6),
                     iced::widget::tooltip::Position::Right

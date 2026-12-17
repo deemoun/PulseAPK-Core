@@ -116,6 +116,17 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 }
                 *last = Some(point.x);
             }
+            if let Self::Map(e) = self {
+                // Coalesce drag events that point at the same displayed row.
+                let row = ((point.y - bounds.y) / bounds.height.max(1.)
+                    * e.layout.rows.len() as f32)
+                    .floor();
+                if *last == Some(row) {
+                    shell.capture_event();
+                    return;
+                }
+                *last = Some(row);
+            }
             let a = match self {
                 Self::Split(_, width) => {
                     Action::Ratio((point.x - drag.unwrap_or_default()) / width.max(1.))

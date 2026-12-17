@@ -38,6 +38,14 @@ impl Keys {
             .position(|s| *s == key)
             .map_or(key, |i| KEYS[self.0[i]])
     }
+    pub fn chord(&self, key: &str) -> String {
+        let prefix = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        format!("{prefix}{}", self.label(key))
+    }
     fn assign(&mut self, i: usize, key: &str) {
         let Some(k) = KEYS.iter().position(|v| *v == key) else {
             return;
@@ -67,6 +75,12 @@ pub(super) fn shortcut(
     navigation::shortcut(key, mods)
 }
 impl App {
+    pub fn command_hint(&self, key: &'static str) -> String {
+        let Some(i) = COMMANDS.iter().position(|k| *k == key) else {
+            return self.tr(key).into();
+        };
+        format!("{}   {}", self.tr(key), self.keys.chord(KEYS[i]))
+    }
     pub fn bindings(&self) -> Column<'_, Msg> {
         let prefix = if cfg!(target_os = "macos") {
             "⌘"
@@ -135,6 +149,7 @@ fn persisted_shortcuts() {
     let mut next = App::new();
     let _ = next.restore(tmp.path().into());
     assert_eq!(next.keys.label("P"), "K");
+    assert!(next.command_hint("QuickOpen").ends_with("K"));
     next.page = Explore;
     let _ = next.bound(KEYS.iter().position(|k| *k == "P").unwrap());
     assert!(next.palette.is_none());

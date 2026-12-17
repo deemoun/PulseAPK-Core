@@ -68,6 +68,24 @@ other supported signing identities and Android versions. Before deleting
 Apktool, document migration for edited legacy projects. Re-decoding an original
 APK with Rust creates a new project and does not transfer existing edits.
 
+## Local Explore Code checks
+
+Run `cargo test --locked -p pulse-desktop` for layout, theme contrast,
+draft recovery and malformed archive tests. Two additional tests use local
+APKs without modifying them. Use APKs containing a MainActivity for the
+frame test and different multidex APKs for the repeated-open test.
+
+```sh
+PULSE_TEST_APK=/path/to/Calculator.apk cargo test --release --locked -p pulse-desktop render_minimap_frames -- --ignored --nocapture
+PULSE_STRESS_APKS=/path/to/a.apk:/path/to/b.apk:/path/to/c.apk cargo test --release --locked -p pulse-desktop repeated_apk_switch -- --ignored --nocapture
+```
+
+Use the system path separator for the list (semicolon on Windows). The
+frame test times layout and draw command generation without window
+presentation. The repeated-open test checks that previous indexes are
+released and logs process RSS on Unix. Neither substitutes for testing
+the packaged UI on each supported OS.
+
 ## Evidence and outstanding release work
 
 - [Local performance and Android emulator results](benchmarks/apk-2.0.6/README.md)
