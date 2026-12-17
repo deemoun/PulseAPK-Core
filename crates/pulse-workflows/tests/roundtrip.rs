@@ -247,7 +247,7 @@ fn only_online_devices_are_selectable() {
 }
 
 #[tokio::test]
-#[ignore = "requires Preview 3 small fixture and pulse-dex"]
+#[ignore = "requires Preview 3 small fixture"]
 async fn native_signed_roundtrip() {
     let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
     let folder = tempfile::tempdir().unwrap();
@@ -391,7 +391,7 @@ async fn decoded_folder_build() {
 }
 
 #[tokio::test]
-#[ignore = "requires the four local APKs, pulse-dex and a fresh output directory"]
+#[ignore = "requires the four local APKs and a fresh output directory"]
 async fn folder_emulator_builds() {
     let inputs = PathBuf::from(std::env::var_os("PULSE_REAL_APKS").unwrap());
     let root = PathBuf::from(std::env::var_os("PULSE_FOLDER_OUT").unwrap());

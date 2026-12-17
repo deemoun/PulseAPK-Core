@@ -6,5 +6,12 @@ Maintainer / Organization
 
 Attribution and contribution records
 - Contributor attribution is tracked through the Git commit history and pull request metadata.
-- All contributions are additionally documented through the Contributor License Agreement process in CLA.md.
-- Individual contributors retain copyright in their own contributions, while licensing contributions under Apache License 2.0 terms as described in LICENSE.md and CLA.md.
+- Contributors retain copyright in their contributions. Earlier contributions under Apache License 2.0 retain their original terms. See LICENSE-APACHE and the applicable contributor agreements.
+
+PulseAPK Core 3.1.0 and later
+- On 2026-12-16 PulseAPK incorporated PulseDEX directly into its desktop application. The combined application is distributed under GNU GPL version 3 only (LICENSE.md).
+- This change does not alter the terms of earlier releases or third-party code.
+- PulseDEX 1.1.0 (GPL-3.0-only) contains a fork of smali 0.7.0 by azw413 and contributors.
+  https://github.com/deemoun/pulse-dex
+  https://github.com/azw413/smali
+- The corresponding source, including build scripts, is distributed alongside release binaries at https://github.com/deemoun/PulseAPK-Core/releases.

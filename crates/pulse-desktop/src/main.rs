@@ -1,15 +1,20 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod clearable;
 mod debugger;
 mod design;
 mod devices;
 mod explorer;
+mod feedback;
 mod fixture;
 mod menubar;
 mod navigation;
+mod overview_ui;
+mod palette;
 mod patch_ui;
 mod scan_details;
 mod settings_ui;
 mod source_debug;
+mod welcome;
 use design::{BOLD, MEDIUM, icon};
 use settings_ui::Signing;
 mod i18n;
@@ -28,7 +33,7 @@ enum Page {
 use Page::{About, Explore, Reports, Tool};
 use iced::{
     Element, Fill, Font, Subscription, Task, Theme,
-    widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
+    widget::{button, checkbox, column, container, row, scrollable, space, text},
 };
 use pulse_core::{Job, Settings};
 use pulse_platform::{Website, profile, tools::Tool as Download};
@@ -64,7 +69,34 @@ fn set_dock_icon() {
     }
 }
 
+// Exercise the linked engine in the shipped binary without starting a GUI,
+// network access or a device. Only create new files in the caller's directory.
+fn check_embedded_dex() -> Result<(), Box<dyn std::error::Error>> {
+    for (class, file) in [("Example", "classes.dex"), ("Other", "classes2.dex")] {
+        let descriptor = format!("Lorg/pulse/ci/{class};");
+        let source = format!(".class public {descriptor}\n.super Ljava/lang/Object;\n");
+        let bytes = pulse_dex::assemble(&[source])?;
+        if pulse_dex::DexFile::index(&bytes)? != [descriptor.as_str()]
+            || !pulse_dex::DexFile::from_bytes(&bytes)?
+                .smali_at(0)?
+                .contains(&descriptor)
+        {
+            return Err("Unexpected DEX class".into());
+        }
+        use std::io::Write;
+        std::fs::File::create_new(file)?.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
 fn main() -> iced::Result {
+    if std::env::args_os().skip(1).eq(["--check-embedded-dex"]) {
+        if let Err(error) = check_embedded_dex() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     iced::application(
         || {
             #[cfg(target_os = "macos")]
@@ -80,7 +112,7 @@ fn main() -> iced::Result {
     .subscription(App::subscription)
     .exit_on_close_request(false)
     .window(window_settings())
-    .window_size((1280., 800.))
+    .window_size((1296., 800.))
     .run()
 }
 
@@ -98,17 +130,27 @@ enum Field {
 }
 #[derive(Clone, Debug)]
 enum Msg {
+    CopyNotice(String),
+    WindowWidth(f32),
+    Notice(&'static str),
+    Expire,
+    Dismiss,
     ReleaseChecked(Option<pulse_platform::updates::Update>),
     PromptAnswer(bool),
     Blocked,
 
     Menu(Option<usize>),
+    Palette(palette::Action),
     MenuKey(iced::keyboard::key::Named),
     ToggleConsole,
     Website(Website),
     OpenLicense,
     Close,
     Checkpoint,
+    Rail,
+    Overview,
+    OverviewReady(u64, Result<Arc<overview_ui::Info>, String>),
+    CopyInfo(String),
     Page(Page),
     Explorer(explorer::Event),
     Shortcut(navigation::Action),
@@ -190,7 +232,14 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 struct App {
+    toast: Option<feedback::Toast>,
+    compact: bool,
+    wide_override: bool,
+    rail: bool,
+    overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
+    palette: Option<palette::Panel>,
+    recent_apks: Vec<String>,
     session: Option<PathBuf>,
     last_session: Vec<u8>,
     settings: Settings,
@@ -246,7 +295,14 @@ impl App {
         Self {
             settings,
             status,
+            toast: None,
+            palette: None,
+            recent_apks: vec![],
             session: None,
+            compact: false,
+            wide_override: false,
+            rail: false,
+            overview: Default::default(),
             prompt: None,
             last_session: vec![],
             page: Tool(Job::Decode),
@@ -293,7 +349,17 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.show_prompt() {
+        let events = if self.palette.is_some() {
+            iced::event::listen_with(palette::keys)
+        } else if self.work_prompt() {
+            iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) => Some(explorer::work::msg(explorer::work::Action::Escape)),
+                _ => None,
+            })
+        } else if self.show_prompt() {
             Subscription::none()
         } else if self.running.is_some() {
             iced::time::every(Duration::from_millis(80)).map(|_| Msg::Tick)
@@ -336,7 +402,54 @@ impl App {
         };
         Subscription::batch([
             events,
+            iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Window(iced::window::Event::Resized(size)) => {
+                    Some(Msg::WindowWidth(size.width))
+                }
+                _ => None,
+            }),
             menu_keys,
+            if self.toast.is_some() {
+                iced::time::every(Duration::from_millis(300)).map(|_| Msg::Expire)
+            } else {
+                Subscription::none()
+            },
+            if self.page == Explore && self.explorer.check_due() && self.running.is_none() {
+                iced::time::every(Duration::from_millis(250))
+                    .map(|_| explorer::review::msg(explorer::review::Action::Tick))
+            } else {
+                Subscription::none()
+            },
+            if self.explorer.dragging_tab() {
+                iced::event::listen_with(|event, _, _| match event {
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    ))
+                    | iced::Event::Window(iced::window::Event::Unfocused) => {
+                        Some(explorer::work::msg(explorer::work::Action::CancelDrag))
+                    }
+                    _ => None,
+                })
+            } else {
+                Subscription::none()
+            },
+            if self.page == Explore
+                && !self.overview.visible
+                && self.menu.is_none()
+                && !self.show_prompt()
+                && !self.work_prompt()
+                && self.palette.is_none()
+                && self.running.is_none()
+            {
+                iced::event::listen_with(explorer::browser::keys)
+            } else {
+                Subscription::none()
+            },
+            if self.explorer.working() {
+                iced::time::every(Duration::from_millis(120)).map(|_| Msg::Tick)
+            } else {
+                Subscription::none()
+            },
             iced::time::every(Duration::from_secs(3)).map(|_| Msg::Checkpoint),
             iced::window::close_requests().map(|_| Msg::Close),
         ])
@@ -372,11 +485,19 @@ impl App {
         if !matches!(
             &msg,
             Msg::Tick
+                | Msg::OverviewReady(..)
                 | Msg::ReleaseChecked(_)
                 | Msg::ScriptSupport(..)
+                | Msg::Expire
+                | Msg::Notice(_)
+                | Msg::Dismiss
                 | Msg::Checkpoint
                 | Msg::Explorer(
-                    explorer::Event::Scroll(..)
+                    explorer::Event::Review(
+                        explorer::review::Action::Tick
+                            | explorer::review::Action::Checked(..)
+                            | explorer::review::Action::Ready(..)
+                    ) | explorer::Event::Scroll(..)
                         | explorer::Event::Loaded(..)
                         | explorer::Event::Indexed(..)
                 )
@@ -386,6 +507,25 @@ impl App {
             self.menu = None;
         }
         match msg {
+            Msg::Palette(a) => return self.palette_event(a),
+            Msg::CopyNotice(label) => {
+                self.toast = Some(feedback::Toast::copied(label));
+                return Task::none();
+            }
+            Msg::Notice(label) => {
+                self.toast = Some(feedback::Toast::new(label));
+                return Task::none();
+            }
+            Msg::Dismiss => {
+                self.toast = None;
+                return Task::none();
+            }
+            Msg::Expire => {
+                if self.toast.as_ref().is_some_and(feedback::Toast::expired) {
+                    self.toast = None;
+                }
+                return Task::none();
+            }
             Msg::Blocked => return Task::none(),
             Msg::ReleaseChecked(update) => {
                 self.choose_prompt(update);
@@ -403,6 +543,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Msg::Close if self.work_prompt() => return Task::none(),
             Msg::Close => {
                 if !self.save_editor() {
                     return Task::none();
@@ -468,7 +609,7 @@ impl App {
             }
             Msg::ToggleConsole => self.console_open = Some(!self.console_visible()),
             Msg::ConsoleFilter(value) => self.console_filter = value,
-            Msg::Copy => return iced::clipboard::write(self.visible_log()),
+            Msg::Copy => return crate::feedback::copy(self.visible_log()),
             Msg::Cancel => {
                 if let Some(stop) = self.running.as_mut().and_then(|r| r.stop.take()) {
                     let _ = stop.send(());
@@ -557,7 +698,10 @@ impl App {
                         if job == Some(Job::Decode) {
                             self.select_folder(value.clone());
                         }
-                        format!("{} • {value}", self.tr("Saved"))
+                        {
+                            self.toast = Some(feedback::Toast::new("Saved"));
+                            format!("{} • {value}", self.tr("Saved"))
+                        }
                     }
                     Ok(None) if job.is_none() => String::new(),
                     Ok(None) => self.tr("Complete").into(),
@@ -577,7 +721,7 @@ impl App {
                     Err(e) => self.status = self.tr_error(&e),
                 }
             }
-            Msg::Explorer(event) => return self.explorer_event(event),
+            Msg::Explorer(event) => return self.dispatch_explorer(event),
             _ if self.running.is_some() => (),
             Msg::Shortcut(action) => return self.shortcut(action),
             Msg::ExtractBeside(value) => self.settings.extract_to_apk_folder = value,
@@ -626,7 +770,7 @@ impl App {
                 }
             }
             Msg::CopySample => {
-                return iced::clipboard::write(pulse_workflows::patch::SAMPLE.to_owned());
+                return crate::feedback::copy(pulse_workflows::patch::SAMPLE.to_owned());
             }
             Msg::PickScript => {
                 if self.script_support == Some(true) && self.settings.fixture_scripts {
@@ -667,6 +811,24 @@ impl App {
                     && let Err(e) = pulse_platform::show_folder(dir)
                 {
                     self.status = self.tr_error(&e.to_string());
+                }
+            }
+            Msg::WindowWidth(width) => {
+                let compact = width < 1100.;
+                if self.compact != compact {
+                    self.wide_override = false;
+                    self.compact = compact;
+                }
+                return Task::none();
+            }
+            Msg::Rail if self.compact => self.wide_override = !self.wide_override,
+            Msg::Rail => self.rail = !self.rail,
+            Msg::Overview => return self.overview_task(),
+            Msg::CopyInfo(value) => return crate::feedback::copy(value),
+            Msg::OverviewReady(id, result) => {
+                if id == self.overview.generation {
+                    self.overview.loading = false;
+                    self.overview.result = Some(result)
                 }
             }
             Msg::Page(page) => return self.navigate(page),
@@ -747,7 +909,7 @@ impl App {
             Msg::ExploreDex(dex) => return self.explore_scan(Some(dex), None),
             Msg::ExploreLine(location) => return self.explore_scan(None, Some(location)),
             Msg::ToggleSignal(index) => self.table.toggle_signal(index),
-            Msg::CopyLocation(path) => return iced::clipboard::write(path),
+            Msg::CopyLocation(path) => return crate::feedback::copy(path),
             Msg::Offset(start) => self.table.offset = start,
             Msg::Exclude(value) => self.exclude = value,
             Msg::SearchText(t) => self.search.query = t,
@@ -878,7 +1040,10 @@ impl App {
             Msg::Save => {
                 self.status =
                     match profile::root().and_then(|root| profile::save(&root, &self.settings)) {
-                        Ok(()) => self.tr("SettingsSaved").into(),
+                        Ok(()) => {
+                            self.toast = Some(feedback::Toast::new("SettingsSaved"));
+                            self.tr("SettingsSaved").into()
+                        }
                         Err(e) => self.tr_error(&e.to_string()),
                     }
             }
@@ -1084,7 +1249,7 @@ impl App {
         };
         row![
             text(self.tr(label)).width(128).size(14),
-            text_input(&hint, value)
+            self.clearable(&hint, value)
                 .style(design::input)
                 .padding(9)
                 .on_input_maybe(enabled.then_some(move |v| Msg::Edit(field, v))),
@@ -1141,9 +1306,9 @@ impl App {
         if !self.project.is_empty() {
             body = body.push(
                 row![
-                    text_input(self.tr("SearchFolder"), &self.search.query)
+                    self.clearable(self.tr("SearchFolder"), &self.search.query)
                         .on_input(Msg::SearchText),
-                    text_input(".xml", &self.search.extension)
+                    self.clearable(".xml", &self.search.extension)
                         .on_input(Msg::SearchExtension)
                         .width(94),
                     checkbox(self.search.match_case)
@@ -1294,7 +1459,7 @@ impl App {
             )
             .push(
                 row![
-                    text_input(self.tr("Filter"), &table.query)
+                    self.clearable(self.tr("Filter"), &table.query)
                         .style(design::input)
                         .on_input(Msg::Filter)
                         .padding(8),
@@ -1370,30 +1535,62 @@ impl App {
         ]
         .spacing(7)
     }
-    fn view(&self) -> Element<'_, Msg> {
+    fn narrow_rail(&self) -> bool {
+        if self.compact {
+            !self.wide_override
+        } else {
+            self.rail
+        }
+    }
+    fn sidebar(&self, height: f32) -> Element<'_, Msg> {
+        if self.narrow_rail() {
+            return self.small_rail(height);
+        }
         let idle = self.running.is_none();
         let theme = design::theme(self.settings.theme_mode == "light_mode");
         let accent = theme.palette().primary;
+        // Height here excludes the menu. Allow for the APK overview and all nine tools.
+        let (gap, pad): (u16, u16) = if height >= 830. {
+            (9, 10)
+        } else if height >= 750. {
+            (6, 8)
+        } else if height >= 600. {
+            (4, 5)
+        } else {
+            (2, 2)
+        };
+        let tight = height < 750.;
         let mut nav = column![
             column![
-                text("PulseAPK").font(BOLD).size(30).color(accent),
-                text(self.tr("RailSubtitle"))
+                row![
+                    text("PulseAPK")
+                        .font(BOLD)
+                        .size(if tight { 22 } else { 28 })
+                        .color(accent)
+                        .width(Fill)
+                        .center(),
+                    design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail))
+                ]
+                .align_y(iced::Center),
+                (!tight).then(|| text(self.tr("RailSubtitle"))
                     .font(MEDIUM)
                     .size(12)
-                    .color(design::highlight(&theme)),
+                    .color(design::highlight(&theme))),
             ]
             .spacing(4)
             .width(Fill)
             .align_x(iced::Center)
-            .padding([8, 0]),
+            .padding([gap - 1, 0]),
             container(space().width(Fill).height(1))
                 .style(move |_| container::Style::default().background(accent)),
             space().height(2)
         ]
-        .spacing(9);
-        nav = nav.push(self.apk_picker()).push(space().height(4));
+        .spacing(f32::from(gap));
+        nav = nav.push(self.apk_picker(tight)).push(space().height(4));
+        if !self.apk.is_empty() {
+            nav = nav.push(self.overview_button(tight))
+        }
         let pages = navigation::PAGES;
-        let mut title = "";
         for (page, key, glyph) in pages {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
@@ -1401,15 +1598,6 @@ impl App {
             let active = page == self.page
                 || (page == Tool(Job::Devices) && self.page == Tool(Job::DeviceInfo));
             let name = self.tr(key);
-            if active {
-                title = self.tr(match page {
-                    Tool(Job::Decode) => "DecompileHeader",
-                    Tool(Job::Build) => "MenuBuild",
-                    Tool(Job::Check) => "SettingsHeader",
-                    Reports => "AnalyserHeader",
-                    _ => key,
-                });
-            }
             nav = nav.push(
                 button(
                     row![
@@ -1431,29 +1619,114 @@ impl App {
                     .spacing(12)
                     .align_y(iced::Center),
                 )
-                .padding([10, 9])
+                .padding([pad, 9])
                 .width(Fill)
                 .style(move |t, status| design::nav(t, status, active))
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
             );
         }
-        let heading = row![text(title).size(27).font(BOLD).width(Fill)]
-            .spacing(10)
-            .align_y(iced::Center);
+        container(
+            column![
+                scrollable(nav).spacing(6).height(Fill),
+                column![
+                    text(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .size(13)
+                        .font(MEDIUM)
+                        .style(design::muted),
+                    button(
+                        text(self.tr("SupportWork"))
+                            .size(14)
+                            .font(MEDIUM)
+                            .width(Fill)
+                            .center()
+                    )
+                    .style(design::support)
+                    .padding(9)
+                    .width(Fill)
+                    .on_press(Msg::Website(Website::Support))
+                ]
+                .align_x(iced::Center)
+                .spacing(f32::from(gap))
+            ]
+            .spacing(f32::from(gap)),
+        )
+        .style(design::rail)
+        .padding([if tight { 6 } else { 12 }, 16])
+        .width(Fill)
+        .height(Fill)
+        .into()
+    }
+    fn view(&self) -> Element<'_, Msg> {
+        let idle = self.running.is_none();
+        let theme = design::theme(self.settings.theme_mode == "light_mode");
+        let accent = theme.palette().primary;
+        if self.page == Explore
+            && self.explorer.fullscreen()
+            && !self.overview.visible
+            && self.explorer.has_code()
+        {
+            return self.with_startup_dialog(
+                container(self.explorer_view())
+                    .padding(10)
+                    .width(Fill)
+                    .height(Fill)
+                    .into(),
+            );
+        }
+        let pages = navigation::PAGES;
+        let mut title = "";
+        for (page, key, _) in pages {
+            if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
+                continue;
+            }
+            let active = page == self.page
+                || (page == Tool(Job::Devices) && self.page == Tool(Job::DeviceInfo));
+            if active {
+                title = self.tr(match page {
+                    Tool(Job::Decode) => "DecompileHeader",
+                    Tool(Job::Build) => "MenuBuild",
+                    Tool(Job::Check) => "SettingsHeader",
+                    Reports => "AnalyserHeader",
+                    _ => key,
+                });
+            }
+        }
+        let welcome = self.apk.is_empty()
+            && matches!(self.page, Tool(Job::Decode) | Explore)
+            && self.running.is_none();
+        let heading = row![
+            text(if welcome { self.tr("Welcome") } else { title })
+                .size(if self.page == Explore { 21 } else { 27 })
+                .font(BOLD)
+                .width(Fill)
+        ]
+        .spacing(10)
+        .align_y(iced::Center);
         let mut body = column![heading]
-            .spacing(18)
+            .spacing(if self.page == Explore { 7 } else { 18 })
             .padding(iced::Padding::default().right(10));
         if self.page == Tool(Job::Patch) {
             body = body.push(self.patch_tabs());
         }
         let s = &self.settings;
         match self.page {
+            _ if welcome => body = body.push(self.welcome()),
             About => {
                 body = body.push(
                     container(
                         column![
-                            text("PulseAPK").font(BOLD).size(30).color(accent),
+                            row![
+                                text("PulseAPK")
+                                    .font(BOLD)
+                                    .size(28)
+                                    .color(accent)
+                                    .width(Fill)
+                                    .center(),
+                                design::tool(design::RAIL, self.tr("ToggleRail"), Some(Msg::Rail))
+                            ]
+                            .align_y(iced::Center),
                             text(self.tr("About_Subtitle")),
+                            text(format!("PulseDEX {}  •  GPL-3.0-only", pulse_dex::VERSION)),
                             text(
                                 self.tr("About_Version")
                                     .replace("{0}", env!("CARGO_PKG_VERSION"))
@@ -1533,7 +1806,7 @@ impl App {
                             .push(
                                 row![
                                     text(self.tr("ApkName")).width(128).size(14),
-                                    text_input(
+                                    self.clearable(
                                         if job == Job::Patch {
                                             "patched.apk"
                                         } else {
@@ -1610,7 +1883,7 @@ impl App {
                         if !s.extract_to_apk_folder {
                             destination = destination.push(
                                 row![
-                                    text_input(self.tr("OutputFolder"), &self.folder)
+                                    self.clearable(self.tr("OutputFolder"), &self.folder)
                                         .style(design::input)
                                         .padding(10)
                                         .on_input_maybe(
@@ -1639,7 +1912,7 @@ impl App {
                 }
             }
         }
-        let mut content = if self.page == Explore {
+        let mut content = if self.page == Explore && !welcome {
             column![body.height(Fill)]
         } else {
             column![scrollable(body).height(Fill)]
@@ -1708,7 +1981,7 @@ impl App {
                     icon(design::TERMINAL),
                     text(self.tr("ConsoleLog")).font(MEDIUM).size(15),
                     space().width(Fill),
-                    text_input(self.tr("Filter"), &self.console_filter)
+                    self.clearable(self.tr("Filter"), &self.console_filter)
                         .style(design::input)
                         .on_input(Msg::ConsoleFilter)
                         .width(180)
@@ -1727,7 +2000,7 @@ impl App {
                         } else {
                             text(self.visible_log())
                         })
-                        .font(Font::MONOSPACE)
+                        .font(design::CODE)
                         .size(13)
                         .width(Fill)
                     )
@@ -1748,36 +2021,23 @@ impl App {
                 },
             ))
         }
-        let sidebar = container(
-            column![
-                scrollable(nav).height(Fill),
-                column![
-                    text(concat!("v", env!("CARGO_PKG_VERSION")))
-                        .size(13)
-                        .font(MEDIUM)
-                        .style(design::muted),
-                    button(
-                        text(self.tr("SupportWork"))
-                            .size(14)
-                            .font(MEDIUM)
-                            .width(Fill)
-                            .center()
-                    )
-                    .style(design::support)
-                    .padding(9)
-                    .width(Fill)
-                    .on_press(Msg::Website(Website::Support))
-                ]
-                .align_x(iced::Center)
-                .spacing(12)
-            ]
-            .spacing(12),
-        )
-        .style(design::rail)
-        .padding(16)
-        .width(290)
-        .height(Fill);
-        let main = content.padding(28).width(Fill);
+        let sidebar = iced::widget::responsive(|size| self.sidebar(size.height))
+            .width(if self.narrow_rail() { 72 } else { 306 })
+            .height(Fill);
+        let main: Element<Msg> = if self.overview.visible {
+            self.overview_view()
+        } else {
+            content
+                .padding(if self.compact {
+                    8
+                } else if self.page == Explore {
+                    14
+                } else {
+                    28
+                })
+                .width(Fill)
+                .into()
+        };
         let body = if self.lang() == 8 {
             row![main, sidebar]
         } else {

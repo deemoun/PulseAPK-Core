@@ -9,7 +9,7 @@ const WIDTH: f32 = 94.;
 use iced::keyboard::key::Named;
 
 impl App {
-    fn commands(&self, menu: usize) -> Vec<(&'static str, String, Option<Msg>)> {
+    pub(super) fn commands(&self, menu: usize) -> Vec<(&'static str, String, Option<Msg>)> {
         let modifier = if cfg!(target_os = "macos") {
             "⌘"
         } else {
@@ -19,16 +19,38 @@ impl App {
         let mut add = |key: &'static str, keys: &str, msg: Option<Msg>| {
             let shortcut = if keys.is_empty() {
                 String::new()
+            } else if matches!(keys, "F3" | "F1") {
+                keys.into()
             } else {
                 format!("{modifier}{keys}").replace("⌘Shift+", "⇧⌘")
             };
             commands.push((key, shortcut, msg))
         };
         let shortcut = |a| Some(Msg::Shortcut(a));
-        let explore = self.page == Explore;
+        let explore = self.page == Explore && !self.overview.visible;
+        use explorer::work::{Action as Code, msg as code};
         match menu {
             0 => {
                 add("OpenApk", "O", shortcut(Action::Open));
+                add("RecentApks", "", Some(palette::open(palette::Mode::Recent)));
+                add(
+                    "CommandPalette",
+                    "Shift+P",
+                    Some(palette::open(palette::Mode::Commands)),
+                );
+                if explore {
+                    add(
+                        "NewClassTab",
+                        "",
+                        Some(palette::open(palette::Mode::Classes)),
+                    );
+                }
+                add(
+                    "OverviewApk",
+                    "",
+                    (!self.apk.is_empty()).then_some(Msg::Overview),
+                );
+                add("CloseTab", "W", explore.then_some(code(Code::CloseCurrent)));
                 add("OpenDecoded", "Shift+O", shortcut(Action::Folder));
                 add(
                     "Save",
@@ -42,19 +64,21 @@ impl App {
             1 => {
                 add(
                     "ClassFilter",
-                    "F",
+                    "Shift+F",
                     explore.then_some(Msg::Shortcut(Action::Find)),
                 );
                 add(
                     "FindCode",
-                    "Shift+F",
+                    "F",
                     explore.then_some(Msg::Shortcut(Action::Code)),
                 );
                 add(
                     "NextMatch",
-                    "G",
+                    "F3",
                     explore.then_some(Msg::Shortcut(Action::Next)),
                 );
+                add("GoLine", "G", explore.then_some(code(Code::Go)));
+                add("ReplaceText", "H", explore.then_some(code(Code::Replace)));
                 add(
                     "CopyLog",
                     "",
@@ -67,6 +91,8 @@ impl App {
                         add(key, &(i + 1).to_string(), Some(Msg::Page(page)))
                     }
                 }
+                add("ToggleRail", "", Some(Msg::Rail));
+                add("FullCode", "", explore.then_some(code(Code::Full)));
                 add("ConsoleLog", "`", Some(Msg::ToggleConsole));
             }
             3 => {
@@ -108,6 +134,11 @@ impl App {
                 add("MenuSettings", "8", Some(Msg::Page(Tool(Job::Check))));
             }
             _ => {
+                add(
+                    "Shortcuts",
+                    "F1",
+                    Some(palette::open(palette::Mode::Shortcuts)),
+                );
                 add("MenuAbout", "9", Some(Msg::Page(About)));
                 add(
                     "About_ProjectPage",
@@ -213,7 +244,7 @@ impl App {
                 ))
                 .push(row![
                     space().width(8. + WIDTH * menu as f32),
-                    opaque(container(list).style(design::panel))
+                    opaque(container(scrollable(list)).style(design::panel))
                 ]);
         }
         column![bar, layers].height(Fill).into()

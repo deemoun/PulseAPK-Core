@@ -45,6 +45,12 @@ pub(super) const PAGES: [(Page, &str, &str); 9] = [
 ];
 
 pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Option<Msg> {
+    if key == Key::Named(Named::F1) {
+        return Some(palette::open(palette::Mode::Shortcuts));
+    }
+    if key == Key::Named(Named::F3) {
+        return Some(Msg::Shortcut(Action::Next));
+    }
     if key == Key::Named(Named::F10) {
         return Some(Msg::Menu(Some(0)));
     }
@@ -54,12 +60,15 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
     if !mods.command() || mods.alt() {
         return None;
     }
+    if mods.shift() && matches!(key,Key::Character(c) if c.eq_ignore_ascii_case("p")) {
+        return Some(palette::open(palette::Mode::Commands));
+    }
     let action = match key {
         Key::Character(s) if s.eq_ignore_ascii_case("f") => {
             if mods.shift() {
-                Action::Code
-            } else {
                 Action::Find
+            } else {
+                Action::Code
             }
         }
         Key::Character(s) if mods.shift() && s.eq_ignore_ascii_case("o") => Action::Folder,
@@ -67,7 +76,7 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
         Key::Character("`") => Action::Console,
         Key::Character("s") => Action::SaveEdit,
         Key::Character("o") => Action::Open,
-        Key::Character("g") => Action::Next,
+
         Key::Character(",") => Action::Page(Tool(Job::Check)),
         Key::Named(Named::Enter) => Action::Run,
         Key::Character(s) => Action::Page(PAGES.get(s.parse::<usize>().ok()?.checked_sub(1)?)?.0),
@@ -106,19 +115,13 @@ impl App {
                 Some(m) => m,
                 None => return Task::none(),
             },
-            Action::Find | Action::Code if self.page == Explore => {
-                if action == Action::Code && self.explorer.is_editing() {
-                    if !self.save_editor() {
-                        return Task::none();
-                    }
-                    let task = self.explorer_event(explorer::Event::Toggle);
-                    return Task::batch([task, iced::widget::operation::focus("source-filter")]);
-                }
-                return iced::widget::operation::focus(if action == Action::Find {
-                    "classes-filter"
-                } else {
-                    "source-filter"
-                });
+            Action::Code if self.page == Explore => {
+                return self.explorer_event(explorer::Event::Selection(
+                    explorer::selection::Action::Find,
+                ));
+            }
+            Action::Find if self.page == Explore => {
+                return iced::widget::operation::focus("classes-filter");
             }
             Action::Next if self.page == Explore => Msg::Explorer(explorer::Event::Next(false)),
             _ => return Task::none(),
@@ -126,6 +129,7 @@ impl App {
         self.update(msg)
     }
     pub(super) fn navigate(&mut self, page: Page) -> Task<Msg> {
+        self.overview.visible = false;
         if page == self.page
             || (page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled)
         {
@@ -156,6 +160,7 @@ impl App {
                 folder: std::mem::replace(&mut self.folder, next.folder),
             },
         ));
+        self.explorer.reset_modifier();
         self.page = page;
         if page == Tool(Job::Patch) && self.script_support.is_none() {
             return self.check_script_support();
@@ -187,6 +192,13 @@ impl App {
             if !self.save_editor() {
                 return Task::none();
             }
+            if let Err(err) = self.save_library() {
+                self.status = err.to_string();
+            }
+            self.overview = overview_ui::State {
+                generation: self.overview.generation.wrapping_add(1),
+                ..Default::default()
+            };
             self.apk = value;
             self.report = None;
             self.patch = Default::default();
@@ -195,18 +207,21 @@ impl App {
             self.device.pending = None;
             self.explorer.reset();
         }
+        self.remember_apk();
         self.patch.mode = PatchMode::Version;
         self.script_check += 1;
         self.script_support = None;
-        if self.page == Tool(Job::Patch) {
-            return self.check_script_support();
-        }
-        if self.page == Explore {
-            return self.explore();
-        }
-        Task::none()
+        let summary = self.load_overview();
+        let page = if self.page == Tool(Job::Patch) {
+            self.check_script_support()
+        } else if self.page == Explore {
+            self.explore()
+        } else {
+            Task::none()
+        };
+        Task::batch([summary, page])
     }
-    pub(super) fn apk_picker(&self) -> Element<'_, Msg> {
+    pub(super) fn apk_picker(&self, tight: bool) -> Element<'_, Msg> {
         let idle = self.running.is_none();
         let name = std::path::Path::new(&self.apk)
             .file_name()
@@ -220,7 +235,7 @@ impl App {
         let open = button(
             column![
                 row![
-                    icon(design::DECODE),
+                    icon(design::OPEN_FILE),
                     text(self.tr("OpenApk")).size(15).font(MEDIUM),
                     space().width(Fill),
                     text(if cfg!(target_os = "macos") {
@@ -237,7 +252,7 @@ impl App {
             .spacing(7),
         )
         .width(Fill)
-        .padding(12)
+        .padding(if tight { 6 } else { 12 })
         .style(design::secondary)
         .on_press_maybe(idle.then_some(Msg::Browse(Field::Apk)));
         if name.is_empty() {

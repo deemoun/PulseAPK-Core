@@ -18,7 +18,7 @@ fn source(root: &Path) -> PathBuf {
     fs::create_dir_all(dir.join("assets")).unwrap();
     fs::write(dir.join("AndroidManifest.xml"), r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pulse.demo" android:versionCode="7" android:versionName="1.0"><uses-sdk android:minSdkVersion="23"/><application android:label="Demo"/></manifest>"#).unwrap();
     fs::write(dir.join("assets/message.txt"), "original").unwrap();
-    // Opaque payloads exercise the keep-DEX path without needing the helper.
+    // Opaque payloads exercise the keep-DEX path without parsing DEX.
     fs::write(dir.join("classes.dex"), b"primary").unwrap();
     fs::write(dir.join("classes2.dex"), b"secondary").unwrap();
     dir

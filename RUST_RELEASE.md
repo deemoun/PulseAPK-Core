@@ -7,14 +7,14 @@ In GitHub Actions, choose a manual workflow and select **Run workflow**.
 - **Rust desktop** includes Java and Android SDK integration checks with generated APKs.
 - **Rust-desktop-no-emulator** skips Java, Android SDK setup and APK integration
   checks. It keeps formatting, Clippy, Rust tests, package and checksum checks,
-  and a build and index test using the bundled DEX helper.
+  and a build and index test using embedded PulseDEX.
 
 Neither workflow starts an emulator. Both build the same four packages
 and offer the same draft release options.
 
 Both Linux packages build on native runners in Debian 12 containers. CI checks
 the executable architectures and glibc requirements, launches the desktop on
-a virtual display and exercises the packaged DEX helper. Linux ARM64 uses the
+a virtual display and exercises the packaged DEX engine. Linux ARM64 uses the
 SDK-free package check in both workflows. The full workflow runs Android SDK
 integration checks on Linux x64, Windows and macOS.
 
@@ -28,7 +28,15 @@ Select **Create draft release after all builds pass** to also create an
 unpublished GitHub release targeting the selected commit. The workflow
 checks all four packages against their SHA-256 files and refuses an existing
 tag or release for the same version. It attaches the Windows x64 ZIP,
-Linux x64 and ARM64 AppImages, macOS ARM64 ZIP and four individual checksums.
+Linux x64 and ARM64 AppImages, macOS ARM64 ZIP, corresponding source archive and five individual checksums.
+
+For GPL-3.0-only desktop releases, distribute the matching source archive
+alongside the binaries. The draft job runs `python3 scripts/package-rust-source.py`
+after applying the same version override as the binaries. It collects the
+workspace, resources, build scripts, license notices and locked Cargo sources.
+Unpack the source archive and run `cargo build --release --offline --locked -p pulse-desktop`
+with the platform build prerequisites installed. Keep LICENSE-APACHE and NOTICE
+for the original Apache-licensed work.
 
 Review the generated notes and assets under **Releases** before publishing
 manually. The separate **Build draft release** workflow builds the legacy
@@ -39,7 +47,7 @@ C# app.
 Rust is the default for decode, rebuild, alignment and debug signing. A
 fresh install requires no JVM, SDK, ADB or JAR for those operations. Existing
 profiles keep their paths and key files. Only explicit UseApktool, UseUberSigner
-and UseAdb preferences turn on external tools. The helper ships by default.
+and UseAdb preferences turn on external tools. PulseDEX is linked into the desktop.
 
 The [upgrade test](benchmarks/apk-2.0.6/upgrades/README.md) showed why the
 legacy signer remains available. The local SDK debug certificate differed
@@ -49,7 +57,7 @@ engines when both used the same key. Selecting the wrong key failed safely.
 | Dependency | Current use | Proposed removal gate |
 |---|---|---|
 | Uber APK Signer | Optional compatibility path. Native debug signing and alignment are already the defaults. | Verify certificate continuity for existing installs, including upgrades signed with previously used keys. Validate supported signing schemes and alignment independently on the Android versions we support. Provide a migration path for users whose signer identity cannot yet be loaded. |
-| Apktool | Optional decode and required for existing apktool.yml projects. Native projects use pulse-project.json even after switching the decode preference. | Ship and test pulse-dex on every platform. Verify edited manifests, resources, complex XML, framework references, multi-DEX, exceptions, annotations and debug metadata on a broader corpus. Exercise original and edited builds on multiple API levels, page sizes and hardware. Provide a supported workflow for old projects before removing compatibility. |
+| Apktool | Optional decode and required for existing apktool.yml projects. Native projects use pulse-project.json even after switching the decode preference. | Test the embedded engine on every platform. Verify edited manifests, resources, complex XML, framework references, multi-DEX, exceptions, annotations and debug metadata on a broader corpus. Exercise original and edited builds on multiple API levels, page sizes and hardware. Provide a supported workflow for old projects before removing compatibility. |
 | Java launcher and JAR downloads | Only used by compatible external engines. | Remove from runtime settings, downloads, checks and command construction after both compatibility paths retire. Keep independent reference tools in development and CI. |
 | SDK android.jar resource archive | Optional source for resolving Android framework attributes. | Use the existing framework-res.apk option and validate framework coverage on supported API levels. Removing the JVM does not require removing this data archive. |
 
@@ -70,9 +78,7 @@ APK with Rust creates a new project and does not transfer existing edits.
   identity, sign and notarize before public distribution. The app uses the
   original bundle identifier and name, so test it from an isolated location.
 - Build and launch the Linux and Windows packages on their target runners.
-  Their bundled helper layouts have only been checked with fixture files
-  on this host. Confirm the helper, its sources and licenses are present for
-  distributions offering native Smali support.
+  Check the embedded DEX self-test, license files and matching source archive.
 - Check upgrades from existing settings, saved tool paths and debug keys.
   Test localization, accessibility, small screens and right-to-left layouts.
   Review the [remaining parity limits](RUST_DESKTOP.md#parity-limits).

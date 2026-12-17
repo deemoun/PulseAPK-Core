@@ -1,4 +1,4 @@
-"""Check the host package and run the native folder test with its shipped helper."""
+"""Check the host package and run the native folder test with the embedded PulseDEX engine."""
 import argparse
 import hashlib
 import os
@@ -110,37 +110,28 @@ def unpack(work):
         ):
             raise ValueError("Invalid Linux launcher icon")
 
-    helper = executable.with_name("pulse-dex" + executable.suffix)
-    sources = resources / ("pulse-dex" if host == "Darwin" else "sources/pulse-dex")
-    for path in (executable, helper, resources / "LICENSE.md", resources / "NOTICE",
-                 sources / "COPYING", sources / "src/main.rs", sources / "vendor/smali/Cargo.toml"):
+    if executable.with_name("pulse-dex" + executable.suffix).exists():
+        raise ValueError("Unexpected external DEX tool")
+    for path in (executable, resources / "LICENSE.md", resources / "NOTICE",
+                 resources / "LICENSE-APACHE"):
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing or empty package file: {path}")
     if host == "Windows":
         check_windows_runtime(executable)
-        check_windows_runtime(helper)
     elif host == "Linux":
-        for binary in (package, executable, helper):
+        for binary in (package, executable):
             check_linux_runtime(binary)
-    return package, helper
+    return package, executable
 
 
-def test_helper(work, helper):
-    """Smoke-test the packaged binary without the SDK or a device."""
-    source = work / "smali"
-    source.mkdir()
-    (source / "Example.smali").write_text(
-        ".class public Lorg/pulse/ci/Example;\n.super Ljava/lang/Object;\n", encoding="ascii"
-    )
-    dex = work / "classes.dex"
-    index = work / "classes.txt"
-    subprocess.run([helper, "build", source, dex], check=True)
-    subprocess.run([helper, "index", dex, index], check=True)
-    if index.read_text(encoding="utf-8").splitlines() != ["Lorg/pulse/ci/Example;"]:
-        raise ValueError("Unexpected class index from packaged helper")
+def test_engine(work, executable):
+    subprocess.run([executable, "--check-embedded-dex"], cwd=work, check=True, timeout=60)
+    for name in ("classes.dex", "classes2.dex"):
+        if not (work / name).read_bytes().startswith(b"dex\n"):
+            raise ValueError(f"Invalid embedded PulseDEX output {name}")
 
 
-def test_folder(work, helper):
+def test_folder(work):
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     tools = sdk / "build-tools" / os.environ.get("PULSE_BUILD_TOOLS", "35.0.0")
     android = sdk / "platforms" / os.environ.get("PULSE_ANDROID_PLATFORM", "android-35") / "android.jar"
@@ -150,21 +141,14 @@ def test_folder(work, helper):
                         'package="org.pulse.ci"><application android:label="Test"/></manifest>')
     apk = work / "fixture.apk"
     subprocess.run([aapt, "link", "-I", android, "--manifest", manifest, "-o", apk], check=True)
-    source = work / "smali"
-    source.mkdir()
     with zipfile.ZipFile(apk, "a") as archive:
-        for classname, filename in (("Example", "classes.dex"), ("Other", "classes2.dex")):
-            (source / "Example.smali").write_text(
-                f".class public Lorg/pulse/ci/{classname};\n.super Ljava/lang/Object;\n"
-            )
-            dex = work / filename
-            subprocess.run([helper, "build", source, dex], check=True)
-            archive.write(dex, filename)
+        for name in ("classes.dex", "classes2.dex"):
+            archive.write(work / name, name)
     editor = subprocess.run(
         ["cargo", "test", "--locked", "-p", "pulse-desktop", "--", "--ignored",
          "--exact", "explorer::tests::packaged_editor_roundtrip"],
         cwd=ROOT, stdout=subprocess.PIPE, text=True,
-        env=dict(os.environ, PULSE_DEX_TOOL=str(helper), PULSE_TEST_APK=str(apk)),
+        env=dict(os.environ, PULSE_TEST_APK=str(apk)),
     )
     print(editor.stdout)
     editor.check_returncode()
@@ -174,7 +158,7 @@ def test_folder(work, helper):
         ["cargo", "test", "--locked", "-p", "pulse-workflows", "--test", "roundtrip",
          "--", "--ignored", "--exact", "decoded_folder_build", "patch_folder_modes"],
         cwd=ROOT, stdout=subprocess.PIPE, text=True,
-        env=dict(os.environ, PULSE_DEX_TOOL=str(helper), PULSE_TEST_APK=str(apk),
+        env=dict(os.environ, PULSE_TEST_APK=str(apk),
                  PULSE_PATCH_TEST_OUT=str(work)),
     )
     print(test.stdout)
@@ -200,15 +184,14 @@ def test_folder(work, helper):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-android", action="store_true",
-                        help="Check the bundled DEX helper without Android SDK integration tests")
+                        help="Check the embedded PulseDEX engine without Android SDK integration tests")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
-        artifact, tool = unpack(folder)
-        if args.no_android:
-            test_helper(folder, tool)
-        else:
-            test_folder(folder, tool)
+        artifact, executable = unpack(folder)
+        test_engine(folder, executable)
+        if not args.no_android:
+            test_folder(folder)
         print(f"Verified {artifact.name}")
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

@@ -104,7 +104,7 @@ pub const SETTINGS: &str = "M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0
 pub const INFO: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.5";
 pub const TERMINAL: &str = "M4 6l6 6-6 6 M12 18h8";
 
-pub fn icon(d: &'static str) -> svg::Svg<'static> {
+pub fn icon<'a>(d: &'static str) -> svg::Svg<'a> {
     let bytes = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{d}" stroke="black" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"/></svg>"#
     );
@@ -114,6 +114,21 @@ pub fn icon(d: &'static str) -> svg::Svg<'static> {
         .style(|t: &Theme, _| svg::Style {
             color: Some(t.palette().text),
         })
+}
+
+// The generic monospace family can resolve to thin Courier New on Windows.
+pub const CODE: Font = if cfg!(windows) {
+    Font::with_name("Consolas")
+} else {
+    Font::MONOSPACE
+};
+
+pub fn directive(t: &Theme) -> Color {
+    if cfg!(windows) && t.extended_palette().is_dark {
+        color!(0xd0baff)
+    } else {
+        highlight(t)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -176,6 +191,82 @@ pub fn checkbox(
     let mut style = checkbox::primary(t, status);
     if matches!(status, checkbox::Status::Active { is_checked: false }) {
         style.border.color = surface(t, color!(0x687c90), color!(0x7489a6));
+    }
+    style
+}
+
+pub const CLOSE: &str = "M6 6l12 12M18 6L6 18";
+pub const FULL: &str = "M3 9V3h6M15 3h6v6M3 15v6h6M15 21h6v-6";
+pub const EXIT: &str = "M3 9h6V3M15 3v6h6M3 15h6v6M15 21v-6h6";
+pub const LINE_ICON: &str = "M4 5h16M4 19h16M12 12h8M3 12h6M6 9l3 3-3 3";
+pub const REPLACE: &str = "M4 7h15M16 4l3 3-3 3M20 17H5M8 14l-3 3 3 3";
+pub const RAIL: &str = "M4 3h16a1 1 0 011 1v16a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1M9 3v18";
+pub const OPEN_FILE: &str = "M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z";
+pub const SUMMARY: &str = "M12 2L2 7v10l10 5 10-5V7L12 2zM2 7l10 5 10-5M12 12v10M7 5l10 5";
+pub fn tool(
+    d: &'static str,
+    label: &'static str,
+    action: Option<super::Msg>,
+) -> iced::Element<'static, super::Msg> {
+    iced::widget::tooltip(
+        button(icon(d))
+            .padding(5)
+            .style(button::text)
+            .on_press_maybe(action),
+        container(iced::widget::text(label).size(13))
+            .style(panel)
+            .padding(7),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .into()
+}
+pub const DUP: &str = "M8 8h13v13H8zM16 5V3H3v13h2";
+
+pub fn code_tab(
+    t: &Theme,
+    active: bool,
+    hover: bool,
+    dragging: bool,
+    target: bool,
+) -> container::Style {
+    let accent = t.palette().primary;
+    let mut style = container::Style::default()
+        .background(if active {
+            surface(t, Color::WHITE, color!(0x1c2535))
+        } else if hover || target {
+            surface(t, color!(0xe9f0fa), color!(0x151d2b))
+        } else {
+            surface(t, color!(0xf2f5fa), color!(0x0b101a))
+        })
+        .border(
+            Border::default()
+                .rounded(7)
+                .width(if target { 2. } else { 1. })
+                .color(if target {
+                    accent
+                } else if active {
+                    accent.scale_alpha(0.48)
+                } else {
+                    t.palette().text.scale_alpha(0.12)
+                }),
+        )
+        .color(t.palette().text.scale_alpha(if dragging {
+            0.52
+        } else if hover || active {
+            1.
+        } else {
+            0.76
+        }));
+    if active {
+        style = style.shadow(iced::Shadow {
+            color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                0.38
+            } else {
+                0.13
+            }),
+            offset: iced::Vector::new(0., 2.),
+            blur_radius: 4.,
+        });
     }
     style
 }

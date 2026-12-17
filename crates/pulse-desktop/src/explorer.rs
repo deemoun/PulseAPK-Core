@@ -1,6 +1,19 @@
 use super::*;
+mod appearance;
+pub(crate) mod browser;
 mod edit;
+mod extra;
+mod java;
+mod layout;
+mod recovery;
+mod render;
+pub(crate) mod review;
+pub(crate) mod selection;
 mod session;
+mod strip;
+mod syntax;
+mod tools;
+pub(crate) mod work;
 use iced::widget::text_editor;
 use iced::widget::{
     column, operation, row,
@@ -14,7 +27,12 @@ use std::ops::Range;
 const FILES: &str = "explore-files";
 const SOURCE: &str = "explore-source";
 const CLASS_HEIGHT: f32 = 51.;
-const LINE: f32 = 21.;
+// Logical pixels. Virtual scrolling and source jumps use the same row height.
+const LINE: f32 = if cfg!(windows) { 24. } else { 21. };
+const CODE_SIZE: f32 = if cfg!(windows) { 16. } else { 13. };
+const EDIT_SIZE: f32 = if cfg!(windows) { CODE_SIZE } else { 14. };
+const GUTTER_SIZE: f32 = if cfg!(windows) { 14. } else { 12. };
+const CELL_WIDTH: f32 = if cfg!(windows) { 10. } else { 9. };
 
 #[derive(Debug)]
 pub(super) struct Source {
@@ -39,17 +57,40 @@ impl Source {
         Ok(Self {
             text,
             rows,
-            width: width as f32 * 9. + 96.,
+            width: width as f32 * CELL_WIDTH + 96.,
         })
     }
     fn line(&self, i: usize) -> &str {
         &self.text[self.rows[i].clone()]
     }
 }
+#[derive(Debug)]
+pub(super) struct Snapshot {
+    draft: Option<Arc<recovery::Draft>>,
+    index: Arc<Index>,
+    edits: Arc<Edits>,
+    library: extra::Library,
+}
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    Rendered(
+        u64,
+        u64,
+        usize,
+        pulse_dex::JavaStyle,
+        Result<Arc<pulse_dex::JavaView>, String>,
+    ),
+    Appearance(appearance::Action),
+    Selection(selection::Action),
+    SwitchView,
+    Tools(tools::Action),
+    Layout(layout::Change),
+    Browse(browser::Action),
+    Extra(extra::Action),
+    Work(work::Action),
+    Review(review::Action),
     Reload,
-    Indexed(u64, Result<(Arc<Index>, Arc<Edits>), String>),
+    Indexed(u64, Result<Arc<Snapshot>, String>),
     Toggle,
     Save,
     Restore,
@@ -78,15 +119,40 @@ impl Position {
 
 #[derive(Default)]
 pub(super) struct Explorer {
+    renderer: render::Renderer,
+    prefs: appearance::Prefs,
+    appearance: bool,
+    selection: selection::State,
+    options: selection::Options,
+    markers: std::collections::BTreeMap<usize, u8>,
+    browser: browser::Browser,
+    work: work::Workspace,
+    review: review::State,
+    library: extra::Library,
+    library_dirty: bool,
+    panel: f32,
+    no_map: bool,
+    ratio: f32,
+    occurrence: String,
+    token_column: Option<(usize, usize)>,
+    layout: layout::Layout,
+    tools: tools::Tools,
+    java: Option<tools::Java>,
     epoch: u64,
     resume: Option<session::Bookmark>,
     original: Option<Arc<Source>>,
+    draft_version: Option<u64>,
+    pending_draft: Option<Arc<recovery::Draft>>,
     editor: Option<text_editor::Content>,
     dirty: bool,
     confirm: bool,
     edits: Arc<Edits>,
     index: Option<Arc<Index>>,
     indexing: bool,
+    index_progress: Arc<std::sync::Mutex<(usize, usize)>>,
+    index_cancel: pulse_dex::CancellationToken,
+    prefer_java: bool,
+    java_style: pulse_dex::JavaStyle,
     scan_target: Option<(String, Option<String>)>,
     scan_line: Option<Location>,
     error: Option<String>,
@@ -119,6 +185,7 @@ impl Explorer {
         self.editor.is_some()
     }
     pub fn reset(&mut self) {
+        self.index_cancel.cancel();
         *self = Self {
             epoch: self.epoch.wrapping_add(1),
             ..Default::default()
@@ -147,29 +214,44 @@ impl Explorer {
                 })
                 .collect();
             self.files.offset = AbsoluteOffset::default();
+            self.filtered_tree();
+            self.browser.side.offset = AbsoluteOffset::default();
         }
     }
     fn search(&mut self) {
         self.matches.clear();
         self.hit = 0;
-        if !self.find.is_empty()
-            && let Some(code) = &self.source
-        {
-            let q = self.find.to_lowercase();
-            self.matches = (0..code.rows.len())
-                .filter(|i| code.line(*i).to_lowercase().contains(&q))
-                .collect();
+        self.options.compile(&self.find);
+        if let (Some(pattern), Some(code)) = (&self.options.pattern, self.visible_source()) {
+            self.matches = if self.find.contains('\n') {
+                pattern
+                    .find_iter(&code.text)
+                    .map(|m| {
+                        code.rows
+                            .partition_point(|r| r.start <= m.start())
+                            .saturating_sub(1)
+                    })
+                    .collect()
+            } else {
+                (0..code.rows.len())
+                    .filter(|i| pattern.is_match(code.line(*i)))
+                    .collect()
+            };
         }
     }
     fn jump(&mut self) -> Task<Msg> {
-        if let Some(n) = self.matches.get(self.hit) {
-            self.code.offset = AbsoluteOffset {
-                x: 0.,
-                y: n.saturating_sub(4) as f32 * LINE,
-            };
-            return operation::scroll_to(SOURCE, self.code.offset);
+        if let Some(&n) = self.matches.get(self.hit) {
+            return Task::batch([self.scroll_primary(n), self.sync_java(n)]);
         }
         Task::none()
+    }
+    fn scroll_primary(&mut self, n: usize) -> Task<Msg> {
+        self.reveal(n);
+        self.code.offset = AbsoluteOffset {
+            x: 0.,
+            y: self.layout.position(n).saturating_sub(4) as f32 * self.height(),
+        };
+        operation::scroll_to(SOURCE, self.code.offset)
     }
 }
 
@@ -207,23 +289,49 @@ impl App {
             return Task::batch([
                 operation::scroll_to(FILES, e.files.offset),
                 operation::scroll_to(SOURCE, e.code.offset),
+                operation::scroll_to(browser::SECOND, e.browser.second.offset),
+                operation::scroll_to(browser::SIDE, e.browser.side.offset),
             ]);
         }
         let path = PathBuf::from(&self.apk);
         let dir = self.session.clone();
         e.indexing = true;
+        let progress = e.index_progress.clone();
+        let cancel = e.index_cancel.clone();
         e.error = None;
         let epoch = e.epoch;
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let index = Index::open(&path).map_err(|e| e.to_string())?;
+                    let index = Index::open_with_progress(&path, move |done, total| {
+                        if done % 64 == 0 || done == total {
+                            *progress.lock().unwrap() = (done, total)
+                        }
+                        !cancel.is_cancelled()
+                    })
+                    .map_err(|e| e.to_string())?;
+                    let library = if let Some(dir) = &dir {
+                        session::read(&extra::Library::path(dir, &index))
+                            .map_err(|e| e.to_string())?
+                    } else {
+                        extra::Library::default()
+                    };
+                    let draft = if let Some(dir) = &dir {
+                        recovery::load(dir, &index).map_err(|e| e.to_string())?
+                    } else {
+                        None
+                    };
                     let edits = if let Some(dir) = dir {
                         session::read(&edit::changes(&dir, &index)).map_err(|e| e.to_string())?
                     } else {
                         Edits::default()
                     };
-                    Ok((Arc::new(index), Arc::new(edits)))
+                    Ok(Arc::new(Snapshot {
+                        draft,
+                        index: Arc::new(index),
+                        edits: Arc::new(edits),
+                        library,
+                    }))
                 })
                 .await
                 .map_err(|e| e.to_string())?
@@ -233,6 +341,37 @@ impl App {
     }
 
     pub(super) fn explorer_event(&mut self, event: Event) -> Task<Msg> {
+        if let Event::Selection(a) = event {
+            return self.selection_event(a);
+        }
+        if self.context_open() && matches!(event, Event::Work(work::Action::Escape)) {
+            return self.selection_event(selection::Action::Dismiss);
+        }
+        if !matches!(
+            event,
+            Event::Scroll(..) | Event::Browse(browser::Action::Control(_))
+        ) {
+            self.explorer.selection.menu = None
+        }
+        if matches!(
+            event,
+            Event::Find(_)
+                | Event::Next(_)
+                | Event::Toggle
+                | Event::SwitchView
+                | Event::Select(_)
+                | Event::Loaded(..)
+                | Event::Reload
+                | Event::Restore
+        ) {
+            self.explorer.selection.clear()
+        }
+        if let Event::Review(a) = event {
+            return self.review_event(a);
+        }
+        if let Event::Tools(a) = event {
+            return self.tools_event(a);
+        }
         if !matches!(
             event,
             Event::Loaded(..) | Event::Indexed(..) | Event::Select(_)
@@ -242,10 +381,27 @@ impl App {
         }
         if matches!(
             event,
-            Event::Select(_) | Event::Reload | Event::Save | Event::Toggle
+            Event::Select(_) | Event::Reload | Event::Save | Event::Toggle | Event::SwitchView
         ) && !self.save_editor()
         {
             return Task::none();
+        }
+        if matches!(
+            event,
+            Event::Toggle
+                | Event::SwitchView
+                | Event::Work(work::Action::Replace | work::Action::Go)
+        ) {
+            self.explorer.review.diff = None;
+            self.explorer.review.loading = false;
+        }
+        if matches!(event, Event::Work(work::Action::Escape))
+            && self.explorer.review.diff.take().is_some()
+        {
+            return Task::none();
+        }
+        if matches!(event, Event::Save) {
+            self.toast = Some(crate::feedback::Toast::new("Saved"));
         }
         let language = self.lang();
         let e = &mut self.explorer;
@@ -253,27 +409,38 @@ impl App {
             e.confirm = false
         }
         match event {
-            Event::Edit(action) if let Some(content) = &mut e.editor => {
-                e.dirty |= action.is_edit();
-                content.perform(action);
+            Event::Appearance(a) => return self.appearance_event(a),
+            Event::Work(a) => return self.work_event(a),
+            Event::Extra(a) => return self.extra_event(a),
+            Event::Browse(a) => return self.browse(a),
+            Event::Layout(change) if e.editor.is_none() => return e.layout_event(change),
+            Event::Edit(action) => e.editor_action(action),
+            Event::SwitchView if e.source.is_some() => {
+                e.browser.split = false;
+                return e.switch_view();
             }
-            Event::Toggle => {
+            Event::Toggle if e.java.is_none() => {
                 if let Some(content) = e.editor.take() {
-                    e.code.offset.y =
-                        content.cursor().position.line.saturating_sub(4) as f32 * LINE;
+                    e.work.reset_panel();
+                    let n = content.cursor().position.line;
+                    e.reveal(n);
+                    e.code.offset.y = e.layout.position(n).saturating_sub(4) as f32 * e.height();
                     return operation::scroll_to(SOURCE, e.code.offset);
                 }
+                e.browser.split = false;
+                e.browser.other = None;
                 e.edit(
-                    e.matches
-                        .get(e.hit)
-                        .copied()
-                        .unwrap_or((e.code.offset.y / LINE) as usize),
+                    e.matches.get(e.hit).copied().unwrap_or_else(|| {
+                        e.layout.original((e.code.offset.y / e.height()) as usize)
+                    }),
                 );
             }
             Event::Restore => {
                 if !e.confirm {
                     e.confirm = true
                 } else if self.store_edit(true) {
+                    self.explorer.review.invalidate(false);
+                    self.explorer.forget_history();
                     self.explorer.editor = None;
                     self.explorer.confirm = false;
                 }
@@ -285,9 +452,17 @@ impl App {
             }
             Event::Indexed(epoch, result) if epoch == e.epoch => {
                 e.indexing = false;
+                if e.index_cancel.is_cancelled() {
+                    e.error = Some(i18n::label(language, "Cancelled").into());
+                    return Task::none();
+                }
                 match result {
                     Err(err) => e.error = Some(err),
-                    Ok((index, edits)) => {
+                    Ok(snapshot) => {
+                        e.renderer = render::Renderer::default();
+                        let index = snapshot.index.clone();
+                        let edits = snapshot.edits.clone();
+                        e.library = snapshot.library.clone();
                         if let Some((digest, dex)) = e.scan_target.take() {
                             if digest != index.digest
                                 || dex.as_ref().is_some_and(|d| !index.dex_names.contains(d))
@@ -315,13 +490,40 @@ impl App {
                             e.edits = edits;
                             e.index = Some(index);
                             e.filter();
-                            return operation::scroll_to(FILES, e.files.offset);
+                            return Task::batch([
+                                operation::scroll_to(FILES, e.files.offset),
+                                operation::scroll_to(browser::SIDE, e.browser.side.offset),
+                            ]);
                         }
                         e.edits = edits;
                         e.resume = e.resume.take().filter(|r| {
                             r.digest == index.digest
                                 && r.selected.is_some_and(|id| id < index.classes.len())
                         });
+                        e.pending_draft = snapshot.draft.clone();
+                        if let Some(draft) = &e.pending_draft {
+                            let r = e.resume.get_or_insert_with(|| session::Bookmark {
+                                digest: index.digest.clone(),
+                                ..Default::default()
+                            });
+                            if r.selected != Some(draft.id) {
+                                r.editing = None;
+                                r.folded.clear();
+                                r.find.clear();
+                                r.filter.clear();
+                            }
+                            r.selected = Some(draft.id);
+                            r.java = false;
+                            r.split = false;
+                        }
+                        if let Some(r) = &e.resume {
+                            e.work.tabs = r
+                                .tabs
+                                .iter()
+                                .filter(|t| t.id < index.classes.len())
+                                .cloned()
+                                .collect();
+                        }
                         let first = index
                             .classes
                             .iter()
@@ -357,6 +559,21 @@ impl App {
                 if id >= index.classes.len() || (e.selected == Some(id) && e.error.is_none()) {
                     return Task::none();
                 }
+                if e.browser.pending.is_some_and(|p| p.id != id) {
+                    e.browser.pending = None;
+                }
+                if e.tools.target.is_none() {
+                    e.remember()
+                }
+                e.review.invalidate(false);
+                e.token_column = None;
+                e.occurrence.clear();
+                e.renderer.pending = None;
+                e.open_tab(id);
+                let scroll = e.tab_scroll(id);
+                e.browser.other = None;
+                e.browser.outline.clear();
+                e.browser.second.offset = AbsoluteOffset::default();
                 if e.selected.is_some() {
                     e.scan_line = None;
                 }
@@ -364,29 +581,42 @@ impl App {
                 e.resume = e.resume.take().filter(|r| r.selected == Some(id));
                 e.editor = None;
                 e.original = None;
+                e.java = None;
+                e.tools.target = e.tools.target.take().filter(|v| v.0 == id);
+                if e.tools.target.is_none() {
+                    e.tools.symbol.clear();
+                    e.tools.choices.clear();
+                }
                 e.selected = Some(id);
+                let warm = e.warmup(id);
                 e.source = None;
                 e.code.offset = AbsoluteOffset::default();
                 e.matches.clear();
                 let epoch = e.epoch;
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            index
-                                .source(id)
-                                .map_err(|e| e.to_string())
-                                .and_then(Source::new)
-                                .map(Arc::new)
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?
-                    },
-                    move |r| Msg::Explorer(Event::Loaded(epoch, id, r)),
-                );
+                return Task::batch([
+                    scroll,
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                warm(&index);
+                                index
+                                    .source(id)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(Source::new)
+                                    .map(Arc::new)
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                        },
+                        move |r| Msg::Explorer(Event::Loaded(epoch, id, r)),
+                    ),
+                ]);
             }
             Event::Loaded(epoch, id, result) if epoch == e.epoch && e.selected == Some(id) => {
                 match result {
                     Ok(code) => {
+                        e.library.opened(id);
+                        e.library_dirty = true;
                         e.original = Some(code.clone());
                         e.source = if let Some(text) = e.edits.get(&id) {
                             match Source::new(text.clone()) {
@@ -399,7 +629,45 @@ impl App {
                         } else {
                             Some(code)
                         };
+                        e.refresh_markers();
+                        if let Some(r) = &e.resume {
+                            e.prefs = r.prefs;
+                            e.layout.formatted = r.formatted;
+                            e.java_style = if r.conservative {
+                                pulse_dex::JavaStyle::Conservative
+                            } else {
+                                pulse_dex::JavaStyle::Readable
+                            };
+                            e.layout.hide = r.hide;
+                            e.panel = r.panel;
+                            e.no_map = r.no_map;
+                            e.ratio = r.ratio;
+                            e.browser.zoom = r.zoom.clamp(-3, 12);
+                            e.browser.split = r.split && !r.java && r.editing.is_none();
+                        }
+                        if e.resume.is_none()
+                            && e.tools.target.is_none()
+                            && e.browser.pending.is_none()
+                            && e.scan_line.is_none()
+                            && let Some(tab) = e.work.tabs.iter().find(|t| t.id == id)
+                        {
+                            e.prefer_java = tab.java;
+                            e.browser.split = tab.split;
+                        }
+                        e.relayout(true);
+                        e.rebuild_members();
+                        e.rebuild_split();
+                        if let Some(p) = e.browser.pending.take().filter(|p| p.id == id) {
+                            return e.visit(p);
+                        }
+                        if e.tools.target.is_some() {
+                            return e.land(id, i18n::label(language, "LineChanged"));
+                        }
                         e.search();
+                        if std::mem::take(&mut e.review.open_on_load) {
+                            let resume = e.resume_tab(id).unwrap_or_else(Task::none);
+                            return Task::batch([resume, self.review_event(review::Action::Diff)]);
+                        }
                         if let Some(loc) = e.scan_line.take() {
                             if e.source.as_ref().is_some_and(|s| {
                                 loc.line <= s.rows.len() && loc.matches_source(&s.text)
@@ -411,14 +679,49 @@ impl App {
                             e.error = Some(i18n::label(language, "LineChanged").into());
                             return Task::none();
                         }
+                        if e.prefer_java || e.resume.as_ref().is_some_and(|r| r.java) {
+                            let find = e.find.clone();
+                            let _ = e.switch_view();
+                            e.find = find;
+                            e.search();
+                        }
+                        if e.resume.is_none()
+                            && let Some(task) = e.resume_tab(id)
+                        {
+                            return task;
+                        }
                         if let Some(r) = e.resume.take() {
+                            if !r.folded.is_empty() && r.java == e.java.is_some() {
+                                e.layout.folded = r
+                                    .folded
+                                    .into_iter()
+                                    .filter(|i| e.layout.methods.contains_key(i))
+                                    .collect();
+                                e.relayout(false);
+                            }
                             e.hit = r.hit.min(e.matches.len().saturating_sub(1));
                             e.code.offset = AbsoluteOffset { x: r.x, y: r.y };
-                            if let Some(line) = r.editing {
-                                e.edit(line)
+                            if let Some(line) = r.editing
+                                && e.java.is_none()
+                            {
+                                e.edit(line);
+                                e.position_editor(line, r.column)
+                            }
+                            if let Some(draft) = e.pending_draft.take()
+                                && e.recover(draft)
+                            {
+                                if let Some(line) = r.editing {
+                                    e.position_editor(line, r.column)
+                                }
+                                self.toast = Some(crate::feedback::Toast::new("RecoveredDraft"));
                             }
                             if self.page == Explore {
-                                return operation::scroll_to(SOURCE, e.code.offset);
+                                let first =
+                                    e.layout.original((e.code.offset.y / e.height()) as usize);
+                                return Task::batch([
+                                    operation::scroll_to(SOURCE, e.code.offset),
+                                    e.sync_java(first),
+                                ]);
                             }
                         }
                         if self.page == Explore {
@@ -429,11 +732,18 @@ impl App {
                             };
                         }
                     }
-                    Err(err) => e.error = Some(err),
+                    Err(err) => {
+                        e.browser.pending = None;
+                        e.error = Some(err)
+                    }
                 }
             }
             Event::Scroll(id, offset, height) => {
-                let pos = if id == FILES {
+                let pos = if id == browser::SIDE {
+                    &mut e.browser.side
+                } else if id == browser::SECOND {
+                    &mut e.browser.second
+                } else if id == FILES {
                     &mut e.files
                 } else {
                     &mut e.code
@@ -444,23 +754,30 @@ impl App {
             Event::Filter(s) => {
                 e.filter = s;
                 e.filter();
-                return operation::scroll_to(FILES, e.files.offset);
+                return Task::batch([
+                    operation::scroll_to(FILES, e.files.offset),
+                    operation::scroll_to(browser::SIDE, e.browser.side.offset),
+                ]);
             }
             Event::Find(s) => {
+                if e.find.is_empty() && !s.is_empty() {
+                    e.remember()
+                }
                 e.find = s;
                 e.search();
                 return e.jump();
             }
             Event::Next(back) if !e.matches.is_empty() && e.editor.is_none() => {
                 let size = e.matches.len();
+                e.remember();
                 e.hit = (e.hit + if back { size - 1 } else { 1 }) % size;
                 return e.jump();
             }
             Event::Copy if let Some(editor) = &e.editor => {
-                return iced::clipboard::write(editor.text());
+                return crate::feedback::copy(editor.text());
             }
-            Event::Copy if let Some(src) = &e.source => {
-                return iced::clipboard::write(src.text.clone());
+            Event::Copy if let Some(src) = e.visible_source() => {
+                return crate::feedback::copy(src.text.clone());
             }
             _ => (),
         }
@@ -476,7 +793,21 @@ impl App {
                 return text(self.tr("DropApk")).into();
             }
             let mut body = column![error()].spacing(12);
-            if !e.indexing {
+            if e.indexing {
+                let (done, total) = *e.index_progress.lock().unwrap();
+                body = body.push(
+                    row![
+                        text(format!("{done} / {total}")),
+                        iced::widget::progress_bar(0.0..=total.max(1) as f32, done as f32).girth(8),
+                        button(self.tr("Cancel")).on_press_maybe(
+                            (!e.index_cancel.is_cancelled())
+                                .then_some(action(Event::Tools(tools::Action::Cancel)))
+                        )
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                );
+            } else {
                 body = body.push(button(self.tr("Rescan")).on_press(action(Event::Reload)));
             }
             return body.into();
@@ -484,7 +815,11 @@ impl App {
         if index.classes.is_empty() {
             return text(self.tr("NoDex")).into();
         }
-        let range = e.files.visible(e.filtered.len(), CLASS_HEIGHT);
+        let range = if e.browser.tab == browser::Tab::Classes && e.tools.report.is_none() {
+            e.files.visible(e.filtered.len(), CLASS_HEIGHT)
+        } else {
+            0..0
+        };
         let mut files = column![space().height(range.start as f32 * CLASS_HEIGHT)].width(Fill);
         for i in range.clone() {
             let id = e.filtered[i];
@@ -550,7 +885,7 @@ impl App {
                     .on_press(action(Event::Reload))
             ]
             .align_y(iced::Center),
-            text_input(self.tr("ClassFilter"), &e.filter)
+            self.clearable(self.tr("ClassFilter"), &e.filter)
                 .id("classes-filter")
                 .style(design::input)
                 .padding(8)
@@ -566,35 +901,83 @@ impl App {
                 )))
         ]
         .spacing(10)
-        .width(iced::Length::FillPortion(3));
-        let mut right = column![].spacing(10).width(iced::Length::FillPortion(7));
+        .width(e.side_width());
+        let left = self.code_results().unwrap_or_else(|| {
+            if e.browser.tab == browser::Tab::Classes {
+                left.into()
+            } else {
+                self.side_view()
+            }
+        });
+        let mut right = column![].spacing(6).width(iced::Length::FillPortion(7));
         if let Some(n) = e.selected {
-            let c = &index.classes[n];
+            let segment = |label: &'static str, java: bool| {
+                let active = e.java.is_some() == java;
+                button(
+                    text(label)
+                        .size(14)
+                        .font(if active { MEDIUM } else { Font::DEFAULT })
+                        .center()
+                        .width(Fill),
+                )
+                .width(62)
+                .padding([5, 4])
+                .style(move |theme: &Theme, status| {
+                    if active {
+                        let mut style = button::primary(theme, button::Status::Active);
+                        style.border = iced::Border::default().rounded(6);
+                        style
+                    } else {
+                        button::text(theme, status)
+                    }
+                })
+                .on_press_maybe(
+                    (!active && e.source.is_some()).then_some(action(Event::SwitchView)),
+                )
+            };
             right = right.push(
                 row![
-                    text(format!("{} • {}", index.dex_names[c.dex], c.name))
-                        .size(14)
-                        .font(MEDIUM)
-                        .width(Fill),
+                    self.breadcrumb(n),
+                    container(row![segment("Smali", false), segment("Java", true)].spacing(2))
+                        .padding(3)
+                        .style(design::panel),
                     button(self.tr(if e.editor.is_some() {
                         "ViewSmali"
                     } else {
                         "EditSmali"
                     }))
                     .on_press_maybe(
-                        (e.source.is_some() && index.editable(n)).then_some(action(Event::Toggle))
+                        (e.java.is_none() && e.source.is_some() && index.editable(n))
+                            .then_some(action(Event::Toggle))
                     ),
-                    button(self.tr("Copy"))
-                        .style(design::secondary)
-                        .on_press_maybe(e.source.is_some().then_some(action(Event::Copy)))
+                    design::tool(
+                        design::DUP,
+                        self.tr("Copy"),
+                        e.source.is_some().then_some(action(Event::Copy))
+                    )
                 ]
                 .align_y(iced::Center)
                 .spacing(8),
             );
         }
+        if let Some(id) = e.selected
+            && e.source.is_some()
+            && e.editor.is_none()
+        {
+            right = right.push(self.extra_bar(id))
+        }
         let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
         let idle = self.running.is_none();
-        if e.editor.is_some() || changed {
+        if e.source.is_some() {
+            right = right.push(self.appearance_bar());
+            if !e.tools.choices.is_empty() {
+                right = right.push(self.candidates())
+            }
+        }
+        if e.java.is_some() || e.browser.other.is_some() {
+            right = right.push(self.java_bar());
+        }
+        if e.java.is_none() && (e.editor.is_some() || changed) {
             let mut tools = row![
                 button(self.tr("Save"))
                     .on_press_maybe((idle && e.dirty).then_some(action(Event::Save)))
@@ -613,29 +996,66 @@ impl App {
                 );
             }
             if e.dirty {
-                tools = tools.push(text(self.tr("UnsavedSmali")).size(13))
+                tools = tools.push(text(self.tr("UnsavedSmali")).style(text::danger).size(13))
             }
-            right = right.push(tools);
+            right = right.push(tools.wrap());
         }
-        if let Some(content) = &e.editor {
+        if let Some(d) = &e.review.diff {
+            right = right.push(d.view(self, e.review.page));
+        } else if let Some(content) = &e.editor {
             right = right.push(
-                text_editor(content)
-                    .height(Fill)
-                    .font(Font::MONOSPACE)
-                    .size(14)
-                    .padding(12)
-                    .on_action(|a| Msg::Explorer(Event::Edit(a))),
+                e.zoom_area(
+                    text_editor(content)
+                        .id("smali-editor")
+                        .key_binding(work::binding)
+                        .height(Fill)
+                        .font(e.prefs.font())
+                        .line_height(iced::advanced::text::LineHeight::Absolute(
+                            e.height().into(),
+                        ))
+                        .highlight_with::<syntax::Editor>(
+                            (
+                                self.settings.theme_mode == "light_mode",
+                                e.review.error_line(),
+                                e.prefs.mono,
+                            ),
+                            syntax::format,
+                        )
+                        .size(EDIT_SIZE + e.browser.zoom as f32)
+                        .padding(12)
+                        .on_action(|a| Msg::Explorer(Event::Edit(a)))
+                        .into(),
+                ),
             );
-        } else if let Some(code) = &e.source {
+        } else if let Some(code) = e.visible_source() {
+            right = right.push(self.layout_bar());
             let hit = e.matches.get(e.hit);
             right = right.push(
                 row![
-                    text_input(self.tr("FindCode"), &e.find)
+                    self.clearable(self.tr("FindCode"), &e.find)
                         .id("source-filter")
                         .padding(8)
                         .style(design::input)
                         .on_input(|s| Msg::Explorer(Event::Find(s)))
                         .on_submit(action(Event::Next(false))),
+                    self.find_option(
+                        "Aa",
+                        "CaseSensitive",
+                        selection::OptionKey::Case,
+                        e.options.case
+                    ),
+                    self.find_option(
+                        "Ab|",
+                        "WholeWord",
+                        selection::OptionKey::Word,
+                        e.options.word
+                    ),
+                    self.find_option(
+                        ".*",
+                        "RegexSearch",
+                        selection::OptionKey::Regex,
+                        e.options.regex
+                    ),
                     text(if e.find.is_empty() {
                         hit.map(|n| format!("L{} / {}", n + 1, code.rows.len()))
                             .unwrap_or_else(|| format!("{} L", code.rows.len()))
@@ -657,73 +1077,45 @@ impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
-            let range = e.code.visible(code.rows.len(), LINE);
-            let mut lines =
-                column![space().height(range.start as f32 * LINE)].width(code.width.max(600.));
-            for i in range.clone() {
-                let raw = code.line(i);
-                let line = raw.trim_start();
-                let mut token = text(raw)
-                    .font(Font::MONOSPACE)
-                    .size(13)
-                    .wrapping(iced::widget::text::Wrapping::None);
-                if hit == Some(&i) {
-                    token = token.color(iced::Color::BLACK);
-                } else if line.starts_with('.') {
-                    token = token.style(|t| iced::widget::text::Style {
-                        color: Some(design::highlight(t)),
-                    });
-                } else if line.starts_with('#') {
-                    token = token.style(design::muted);
-                } else if line.starts_with("invoke-") {
-                    token = token.style(|t: &Theme| iced::widget::text::Style {
-                        color: Some(t.palette().primary),
-                    });
-                }
-                let row = row![
-                    text((i + 1).to_string())
-                        .size(12)
-                        .font(Font::MONOSPACE)
-                        .style(design::muted)
-                        .width(55),
-                    token
-                ]
-                .height(LINE)
-                .width(Fill);
-                let mut bar = container(row);
-                if hit == Some(&i) {
-                    bar = bar.style(|_: &Theme| {
-                        container::Style::default().background(iced::color!(0xffda76))
-                    });
-                }
-                lines = lines.push(bar);
+            if e.options.invalid {
+                right = right.push(text(self.tr("BadRegex")).size(13));
             }
-            lines = lines.push(space().height((code.rows.len() - range.end) as f32 * LINE));
-            right = right.push(
-                container(
-                    scrollable(lines)
-                        .direction(Direction::Both {
-                            vertical: Default::default(),
-                            horizontal: Default::default(),
-                        })
-                        .id(SOURCE)
+            let light = self.settings.theme_mode == "light_mode";
+            if let Some(other) = &e.browser.other {
+                right = right.push(
+                    iced::widget::responsive(move |size| {
+                        let total = (size.width - 12.).max(1.);
+                        let ratio = if e.ratio == 0. {
+                            0.5
+                        } else {
+                            e.ratio.clamp(0.18, 0.82)
+                        };
+                        let w = total * ratio;
+                        row![
+                            column![text("Java").size(12), e.pane(&other.src, true, light)]
+                                .width(w)
+                                .height(Fill),
+                            Element::new(strip::Strip::Split(w, total)),
+                            column![text("Smali").size(12), e.pane(code, false, light)]
+                                .width(Fill)
+                                .height(Fill)
+                        ]
                         .height(Fill)
-                        .width(Fill)
-                        .on_scroll(|v| {
-                            Msg::Explorer(Event::Scroll(
-                                SOURCE,
-                                v.absolute_offset(),
-                                v.bounds().height,
-                            ))
-                        }),
-                )
-                .style(design::panel)
-                .padding(12),
-            );
-        } else if e.selected.is_none() && e.filter.starts_with("dex:") {
+                        .into()
+                    })
+                    .height(Fill)
+                    .width(Fill),
+                );
+            } else {
+                right = right.push(e.pane(code, false, light))
+            }
+        } else if e.selected.is_none() {
             right = right.push(text(self.tr("DexChoose")));
         } else {
             right = right.push(error());
+        }
+        if e.source.is_some() {
+            right = right.push(self.review_bar())
         }
         let can_build = idle && e.has_changes();
         let signer = if self.settings.custom_keystore.is_some() {
@@ -735,16 +1127,35 @@ impl App {
         } else {
             self.tr("NativeSigning")
         };
+        if e.work.full {
+            return column![self.work_bar(), right]
+                .spacing(6)
+                .height(Fill)
+                .into();
+        }
         column![
-            row![left, right].spacing(16).height(Fill),
+            self.code_toolbar(),
+            self.browse_bar(),
+            self.work_bar(),
+            row![
+                left,
+                Element::new(strip::Strip::Divider(e.panel_width())),
+                right
+            ]
+            .height(Fill),
             row![
                 column![
-                    text(format!(
-                        "{} • {}",
-                        self.tr("EditedClasses"),
-                        e.edits.len() + usize::from(e.dirty && !changed)
-                    ))
-                    .size(14),
+                    button(
+                        text(format!(
+                            "{} • {}  ›",
+                            self.tr("EditedClasses"),
+                            e.edits.len() + usize::from(e.dirty && !changed)
+                        ))
+                        .size(14)
+                    )
+                    .style(button::text)
+                    .padding(1)
+                    .on_press_maybe(can_build.then_some(palette::open(palette::Mode::Edited))),
                     text(if let Some(k) = &self.settings.custom_keystore {
                         format!("{signer} • {}", short(&k.alias, 26))
                     } else {
@@ -763,9 +1174,202 @@ impl App {
             .align_y(iced::Center)
             .spacing(8)
         ]
-        .spacing(12)
+        .spacing(6)
         .height(Fill)
         .into()
+    }
+}
+
+impl Explorer {
+    fn pane<'a>(&'a self, code: &'a Source, second: bool, light: bool) -> Element<'a, Msg> {
+        let e = self;
+        let height = e.height();
+        let zoom = e.browser.zoom as f32;
+        let (layout, pos, hit, id) = if second {
+            let other = e.browser.other.as_ref().unwrap();
+            (
+                &other.layout,
+                &e.browser.second,
+                other.highlight.as_ref(),
+                browser::SECOND,
+            )
+        } else {
+            (&e.layout, &e.code, e.matches.get(e.hit), SOURCE)
+        };
+        let theme = design::theme(light);
+        let method = hit.and_then(|n| {
+            layout
+                .methods
+                .range(..=*n)
+                .next_back()
+                .filter(|(_, end)| *n <= **end)
+                .map(|(&a, &b)| a..=b)
+        });
+        let range = pos.visible(layout.rows.len(), height);
+        let mut lines = column![space().height(range.start as f32 * height)]
+            .width((code.width * (CODE_SIZE + zoom) / CODE_SIZE).max(350.) + 110.);
+        for row_index in range.clone() {
+            let (i, blank) = layout.rows[row_index];
+            if blank {
+                lines = lines.push(space().height(height));
+                continue;
+            }
+            let folded = layout.folded.contains(&i);
+            let selected = hit == Some(&i);
+            let arrow: Element<'_, Msg> =
+                if !second && layout.methods.get(&i).is_some_and(|end| *end > i) {
+                    button(if folded { "▸" } else { "▾" })
+                        .padding(0)
+                        .width(22)
+                        .style(button::text)
+                        .on_press(layout::msg(layout::Change::Fold(i)))
+                        .into()
+                } else {
+                    space().width(22).into()
+                };
+            let token = syntax::line(
+                code.line(i),
+                second || e.java.is_some(),
+                selected,
+                folded,
+                &theme,
+                CODE_SIZE + zoom,
+                syntax::Links {
+                    prefs: e.prefs,
+                    selection: e.selection.span(second, i, code.line(i).len()),
+                    word: &e.occurrence,
+                },
+            );
+            let mut bar = container(token).width(Fill).height(height).center_y(height);
+            if selected {
+                bar = bar.style(|_: &Theme| {
+                    container::Style::default().background(iced::color!(0xffda76))
+                });
+            } else if e
+                .browser
+                .other
+                .as_ref()
+                .is_some_and(|o| o.linked(i, second))
+            {
+                bar = bar.style(|t: &Theme| {
+                    container::Style::default().background(t.palette().primary.scale_alpha(0.25))
+                });
+            } else if method.as_ref().is_some_and(|r| r.contains(&i)) {
+                bar = bar.style(|t: &Theme| {
+                    container::Style::default().background(t.palette().primary.scale_alpha(0.10))
+                });
+            }
+            let n = if second {
+                e.browser
+                    .other
+                    .as_ref()
+                    .and_then(|o| o.map.smali_line(i + 1))
+                    .and_then(|n| n.checked_sub(1))
+            } else {
+                Some(e.smali_row(i))
+            };
+            let copy: Element<'_, Msg> =
+                if layout.methods.contains_key(&i) {
+                    button(design::icon(design::DUP).width(14).height(14))
+                        .padding(1)
+                        .width(20)
+                        .style(button::text)
+                        .on_press_maybe(if second { n } else { Some(i) }.map(|n| {
+                            extra::msg(extra::Action::CopyAt(n, second || e.java.is_some()))
+                        }))
+                        .into()
+                } else {
+                    space().width(20).into()
+                };
+            let mark = n.and_then(|n| e.markers.get(&n)).copied();
+            let marker = container(space().width(3).height(height - 2.)).style(move |t: &Theme| {
+                let palette = t.palette();
+                let style = container::Style::default();
+                match mark {
+                    Some(1) => style.background(palette.success),
+                    Some(2) => style.background(palette.danger),
+                    Some(_) => style.background(palette.primary),
+                    None => style,
+                }
+            });
+            lines = lines.push(
+                row![
+                    if second {
+                        Element::from(
+                            text((i + 1).to_string())
+                                .size(GUTTER_SIZE + zoom)
+                                .font(design::CODE)
+                                .style(design::muted)
+                                .width(55),
+                        )
+                    } else {
+                        let id = e.selected.unwrap();
+                        let n = e.smali_row(i);
+                        let marked = e.library.marks.contains(&(id, n));
+                        let number = text(format!("{}{}", if marked { "★ " } else { "" }, i + 1))
+                            .size(GUTTER_SIZE + zoom)
+                            .font(design::CODE)
+                            .wrapping(iced::widget::text::Wrapping::None);
+                        Element::from(
+                            button(if marked {
+                                number.color(theme.palette().primary)
+                            } else {
+                                number.style(design::muted)
+                            })
+                            .width(66)
+                            .padding(0)
+                            .style(button::text)
+                            .on_press(extra::msg(extra::Action::Mark(id, n))),
+                        )
+                    },
+                    marker,
+                    arrow,
+                    copy,
+                    iced::widget::stack![
+                        bar,
+                        Element::new(selection::Hit {
+                            font: e.prefs.font(),
+                            line: code.line(i),
+                            row: i,
+                            second,
+                            size: CODE_SIZE + zoom,
+                            dragging: e.selection.dragging,
+                            offset: pos.offset
+                        })
+                    ]
+                    .width(Fill)
+                    .height(height)
+                ]
+                .height(height)
+                .align_y(iced::Center)
+                .width(Fill),
+            );
+        }
+        lines = lines.push(space().height((layout.rows.len() - range.end) as f32 * height));
+        let pane: Element<Msg> = (container(
+            scrollable(lines)
+                .direction(Direction::Both {
+                    vertical: Default::default(),
+                    horizontal: Default::default(),
+                })
+                .id(id)
+                .height(Fill)
+                .width(Fill)
+                .on_scroll(move |v| {
+                    Msg::Explorer(Event::Scroll(id, v.absolute_offset(), v.bounds().height))
+                }),
+        )
+        .style(design::panel)
+        .padding(12))
+        .into();
+        if !second && !e.no_map {
+            row![e.zoom_area(pane), Element::new(strip::Strip::Map(e))]
+                .spacing(4)
+                .height(Fill)
+                .into()
+        } else {
+            e.zoom_area(pane)
+        }
     }
 }
 
@@ -773,7 +1377,7 @@ impl App {
 mod tests {
     use super::*;
     use iced::futures::StreamExt;
-    async fn finish(app: &mut App, task: Task<Msg>) {
+    pub(super) async fn finish(app: &mut App, task: Task<Msg>) {
         let mut queue = vec![task];
         while let Some(task) = queue.pop() {
             if let Some(mut events) = iced_runtime::task::into_stream(task) {
@@ -904,7 +1508,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires a multi-DEX PULSE_TEST_APK and pulse-dex"]
+    #[ignore = "requires a multi-DEX PULSE_TEST_APK"]
     async fn scan_to_explorer() {
         let mut app = App::new();
         app.session = None;
@@ -958,7 +1562,7 @@ mod tests {
         assert!(app.explorer.index.is_none() && app.explorer.error.is_some());
     }
     #[tokio::test]
-    #[ignore = "requires PulseDebugFixture, pulse-dex and an empty output folder"]
+    #[ignore = "requires PulseDebugFixture and an empty output folder"]
     async fn edit_restart_build() {
         let apk = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
         let out = PathBuf::from(std::env::var_os("PULSE_EDIT_OUT").unwrap());

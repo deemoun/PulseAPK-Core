@@ -1,10 +1,10 @@
 # PulseAPK desktop
 
-On branch `codex/rust-gui-migration`, run from the repository root with a
+Run from the repository root with a
 recent stable Rust toolchain and a desktop session.
 
 Run `./run.sh` on macOS or Linux, or `.\run.cmd` on Windows. Both scripts
-build the release desktop and matching Smali helper, then launch the GUI.
+build the release desktop with PulseDEX, then launch the GUI.
 On macOS, the script uses Python 3 to launch a local signed app bundle with the PulseAPK Dock icon.
 Optionally pass an APK path, for example `./run.sh "/path/to/my app.apk"`.
 
@@ -52,16 +52,22 @@ or use the original Apktool folder with Apktool enabled.
   Decode the APK again to use the new compiler.
 - `smali/` and `smali_classesN/` hold indexed class files. Preserve their
   numeric prefixes and dex-version files. Disabling source decoding keeps DEX
-  files intact and removes the helper requirement. Disabling resource decoding
+  files intact. Disabling resource decoding
   keeps binary XML and resource tables intact.
 - Previous signatures are removed. Enable signing on Build for a debug APK.
   Cancelling discards staged results after the worker finishes.
 
-Source decoding uses [pulse-dex](tools/pulse-dex/README.md), a bundled
-GPL-3.0-only executable with a separate Cargo workspace. For development run
-`cargo build --release --locked --manifest-path tools/pulse-dex/Cargo.toml`
-and set PULSE_DEX_TOOL to the absolute path of the resulting executable.
-Local and CI packages include the helper and its source by default. On Windows include the .exe extension in PULSE_DEX_TOOL.
+PulseAPK links [PulseDEX](https://crates.io/crates/pulse-dex/1.1.0) directly
+with default features disabled. Indexing reads class descriptors from each DEX.
+Explore Code caches the last parsed DEX in the open APK snapshot. The About
+page displays the linked version. No separate DEX executable is required.
+
+For untouched classes the Java view uses the cached DEX and original class
+ordinal. Saved edits use the current Smali buffer. Both rendering styles
+support split view, method reports and copying. Bulk Java export streams
+numbered files with a JSON Lines index into a fresh directory. It shares
+the progress and cancellation controls used by APK search.
+
 
 ### Native resource editing
 
@@ -147,7 +153,7 @@ See [2.0.6 disassembly results](benchmarks/apk-2.0.6/README.md),
 [Build APK](images/desktop/build.png) share the decoded folder selection.
 Drop an APK or decoded directory onto the window to fill the input.
 The sidebar and **About** display the Cargo workspace version. **Open license**
-opens a local text copy of the Apache license and NOTICE in the system viewer.
+opens a local text copy of the GPL, NOTICE and preserved Apache license in the system viewer.
 Choose language and theme in **Settings → Appearance**. The console retains filtering
 and copying. New file hints and console text use the nine desktop locales.
 
@@ -226,7 +232,7 @@ signing identity.
   localized label reference. An activity with its own label keeps that label.
 - By default the built-in builder edits the manifest and copies DEX and resource
   payloads unchanged. **Decode Resources** recompiles resource XML and tables.
-- **Decode Sources** rebuilds DEX from Smali using the bundled pulse-dex helper.
+- **Decode Sources** rebuilds DEX from Smali using the linked PulseDEX library.
   Select **Preserve unmodified secondary dex** to rebuild only classes.dex.
   Leave source decoding off for metadata-only changes.
 - Patch fields persist with the selected APK across tabs and restarts. Selecting
@@ -281,7 +287,7 @@ has been verified on the APK tab. They are independent of source builds.
    [Step counter](tests/tools/PulseDebugFixture/scripts/step-counter.js) show
    how to provide a title using `PulseFixture.onStep`.
 3. Choose a fresh output name, leave signing on and select **Run**. Script mode
-   rebuilds the test activity with pulse-dex and uses the selected version options.
+   rebuilds the test activity with PulseDEX and uses the selected version options.
    The script runs inside the test app with its permissions when launched.
    The desktop checks the file format but does not evaluate the script.
 4. On a dedicated ARM64 emulator, launch the signed fixture's MainActivity.
@@ -565,13 +571,12 @@ Run `python3 scripts/package-rust.py` on the target host with stable
 Rust and Python 3. Linux requires appimagetool. The script writes a Windows
 x64 ZIP, Linux x64 or ARM64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
 under `target/packages/`. The macOS build uses ad-hoc signing for local tests.
-Packages include the separate pulse-dex executable and source. Setting
-PULSE_LOCAL_DEX=0 omits that helper and disables out-of-box source decoding.
+The desktop includes the PulseDEX engine, GPL text, Apache license and notices.
 The Rust desktop workflow runs only on manual dispatch. After packaging, it verifies
-the checksum and tests the extracted helper against a generated APK using
+the checksum and tests the extracted app against a generated APK using
 the native folder workflow. Each runner uploads its verified package and checksum
 to the run. Select the [draft release option](RUST_RELEASE.md#build-packages-or-prepare-a-draft)
-to attach all four packages and checksums to an unpublished GitHub release.
+to attach all four packages, corresponding source and checksums to an unpublished GitHub release.
 
 ## Verification
 

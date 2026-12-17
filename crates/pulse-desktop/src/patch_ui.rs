@@ -21,7 +21,7 @@ impl App {
                      msg: fn(String) -> Msg| {
             column![
                 text(title).size(13).font(MEDIUM),
-                text_input(hint, value)
+                self.clearable(hint, value)
                     .style(design::input)
                     .padding(8)
                     .on_input_maybe((idle && available).then_some(msg))
@@ -118,7 +118,7 @@ impl App {
                 container(
                     row![
                         text(pulse_workflows::patch::SAMPLE.trim())
-                            .font(Font::MONOSPACE)
+                            .font(design::CODE)
                             .size(13)
                             .width(Fill),
                         button(self.tr("Copy"))
@@ -132,11 +132,7 @@ impl App {
             );
         }
         if let PatchMode::File(path) = &self.patch.mode {
-            panel = panel.push(
-                text(path.display().to_string())
-                    .font(Font::MONOSPACE)
-                    .size(13),
-            );
+            panel = panel.push(text(path.display().to_string()).font(design::CODE).size(13));
         }
         if scripted {
             panel = panel.push(text(self.tr("ScriptHint")).size(13));

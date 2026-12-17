@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.0</h1>
+<h1 align="center">PulseAPK 3.1</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,7 +19,7 @@
 
 <p align="center"><strong>Inspectez, modifiez, recompilez et signez des APK sous Windows, macOS et Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Guide (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Guide (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
 ![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
 
@@ -33,7 +33,7 @@ Téléchargez le paquet de votre plateforme depuis une compilation réussie. Pou
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
 
 ```sh
-git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+git clone https://github.com/deemoun/PulseAPK-Core.git
 cd PulseAPK-Core
 ```
 
@@ -96,11 +96,16 @@ La signature intégrée utilise par défaut une clé de test locale. Pour mettre
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |
-| Ctrl+G | ⌘G | Next match |
+| Ctrl+G | ⌘G | Go to line |
+| F3 | F3 | Next match |
+| Ctrl+H | ⌘H | Search and replace in Smali |
+| Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous class |
+| Ctrl+W | ⌘W | Close tab |
+| F11 / Esc | F11 / Esc | Fullscreen code / exit |
 | Ctrl+S | ⌘S | Save |
 | Ctrl+Enter | ⌘Enter | Run |
 | Ctrl+, | ⌘, | Settings |
 
 ---
 
-[Guide (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)
+[Guide (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [GPL-3.0-only](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

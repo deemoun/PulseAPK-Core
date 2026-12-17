@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.0</h1>
+<h1 align="center">PulseAPK 3.1</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,9 +19,9 @@
 
 <p align="center"><strong>Анализируйте, редактируйте, собирайте и подписывайте APK в Windows, macOS и Linux.</strong></p>
 
-[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml?query=branch%3Acodex%2Frust-gui-migration) · [Руководство (EN)](RUST_DESKTOP.md) · [PulseAPK 3.0.0](README.md)
+[GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Руководство (EN)](RUST_DESKTOP.md) · [PulseAPK 3.1.0](README.md)
 
-![PulseAPK 3.0.0 · Explore Smali Code · Fossify Calculator](images/desktop/explore.png)
+![PulseAPK 3.0.0 · Explore Code · Fossify Calculator](images/desktop/explore.png)
 
 ## Начало работы
 
@@ -33,7 +33,7 @@
 | `.\run.cmd` | `./run.sh` | `./run.sh` |
 
 ```sh
-git clone --branch codex/rust-gui-migration https://github.com/deemoun/PulseAPK-Core.git
+git clone https://github.com/deemoun/PulseAPK-Core.git
 cd PulseAPK-Core
 ```
 
@@ -46,9 +46,36 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-## Explore Smali Code
+Начиная с 3.1.0, PulseAPK использует [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) напрямую. Отдельно устанавливать движок не требуется.
+
+## Explore Code
+
+Откройте **Обзор APK** под выбранным файлом, чтобы увидеть версию, пакет, SDK, архитектуры, размер, SHA-256, статистику DEX и сведения о сертификате. Кнопка рядом с названием PulseAPK сворачивает боковую панель до иконок.
+
+Классы открываются во вкладках. При переключении правки Smali сохраняются локально. Для получения нового APK нужна пересборка. **Заменить** ищет точный текст с учётом регистра в активном классе Smali. Переход к строке использует номера текущего представления. **F11** оставляет на экране вкладки и редактор.
 
 Перетащите APK в окно. Выбранный файл сохраняется при переходе между вкладками. Отфильтруйте классы по имени пакета, откройте класс, внесите правки и сохраните их. Команда **Rebuild & sign** создаст подписанную копию.
+
+Выберите класс и нажмите **Java** или **Рядом**. Режим **Читаемый** упрощает выражения и восстанавливает условия и циклы. Режим **Ближе к байткоду** сохраняет больше деталей. При переключении PulseAPK ищет соответствующую строку Smali и запоминает выбранный режим между запусками. Псевдокод Java доступен для чтения, правки вносятся в Smali.
+
+**Отчёты по методам** открывают список методов. Первое число показывает количество явных переходов, второе — сколько инструкций осталось в виде Smali. Нажмите на метод, чтобы перейти к его объявлению.
+
+**Экспорт всей Java** создаёт папку `PulseAPK-Java-…` с отдельным файлом для каждого класса из всех DEX. В `classes.jsonl` указаны имена файлов, исходные DEX, дескрипторы классов и отчёты по методам. Экспорт учитывает выбранный режим и сохранённые правки Smali. При отмене неполная папка удаляется.
+
+Вкладка **Пакеты** показывает дерево пакетов, а **Структура** открывает поля, конструкторы и методы класса. Нажмите **Рядом**, чтобы видеть Java слева и Smali справа. Щелчок по строке подсвечивает соответствующее место в другой панели. Если отдельной строки Java нет, выбирается ближайшая.
+
+**Alt+← / Alt+→** перемещают назад и вперёд по истории. Для изменения масштаба удерживайте **Ctrl** (на macOS также **⌘**) и вращайте колесо мыши над кодом. С той же клавишей работают **+**, **−** и **0** для сброса.
+
+Щелчок по номеру строки добавляет или снимает закладку. **Закладки** и **Недавние** хранятся отдельно для каждого APK. Над кодом виден путь к текущему методу. **Копировать метод** копирует метод целиком, даже когда он свёрнут. **Экспорт Java** сохраняет псевдокод открытого класса в файл .java для чтения. Такой файл может содержать комментарии со Smali.
+
+Потяните за разделитель, чтобы изменить ширину панели классов. Для перехода по файлу нажмите на миникарту или перетащите указатель по ней. В режиме **Рядом** миникарта относится к панели Smali.
+
+Режим **Компактно** сохраняет исходные интервалы, а **С отступами** добавляет пустые строки между инструкциями. Включите **Скрыть .line**, чтобы убрать из просмотра номера строк отладки. Стрелка у метода сворачивает его тело. Кнопка **Свернуть всё** оставляет видимыми заголовки методов. Поиск раскрывает метод с найденной строкой. При редактировании виден весь исходный Smali. Настройки просмотра не меняют APK.
+
+- Верхнее поле ищет по всем DEX с учётом регистра. Можно выбрать строки Smali, классы, методы или строковые литералы. Нижнее поле ищет внутри открытого класса. Список показывает первые 10 000 совпадений по 50 на страницу.
+- Нажмите строку кода или введите имя класса либо полную сигнатуру метода. Выберите **К определению** или **Найти использования**. Нажмите результат для перехода к строке Smali. Кнопка **×** возвращает список классов.
+- В **APK Diff** выберите предыдущую версию. Текущая версия берётся из боковой панели. В списке видны добавленные (+), удалённые (−) и изменённые (~) классы и методы. Сравнивается только код DEX.
+- Поиск, навигация и сравнение работают с APK на диске. Чтобы учесть правки, откройте пересобранный APK. Счётчик прогресса начинается заново для каждого DEX или этапа. Отмена срабатывает после обработки текущей порции данных.
 
 ## Декомпиляция и сборка
 
@@ -96,11 +123,16 @@ Workspace/
 | Ctrl+Shift+O | ⇧⌘O | Open decoded folder |
 | Ctrl+F | ⌘F | Filter classes |
 | Ctrl+Shift+F | ⇧⌘F | Find in code |
-| Ctrl+G | ⌘G | Next match |
+| Ctrl+G | ⌘G | Go to line |
+| F3 | F3 | Next match |
+| Ctrl+H | ⌘H | Search and replace in Smali |
+| Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous class |
+| Ctrl+W | ⌘W | Close tab |
+| F11 / Esc | F11 / Esc | Fullscreen code / exit |
 | Ctrl+S | ⌘S | Save |
 | Ctrl+Enter | ⌘Enter | Run |
 | Ctrl+, | ⌘, | Settings |
 
 ---
 
-[Руководство (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [Apache 2.0](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)
+[Руководство (EN)](RUST_DESKTOP.md) · [CI](.github/workflows/rust-desktop.yml) · [GPL-3.0-only](LICENSE.md) · [NOTICE](NOTICE) · [CLA](CLA.md)

@@ -72,8 +72,6 @@ the editor shortcut, restores a new app instance and rebuilds with native debug
 signing. The test uses a temporary desktop session and the local signing identity.
 
 ```sh
-cargo build --locked --release --manifest-path tools/pulse-dex/Cargo.toml
-export PULSE_DEX_TOOL="$PWD/tools/pulse-dex/target/release/pulse-dex"
 export PULSE_TEST_APK="$PWD/target/packages/PulseDebugFixture-arm64.apk"
 export PULSE_EDIT_OUT="$(mktemp -d)"
 cargo test --locked -p pulse-desktop explorer::tests::edit_restart_build -- --ignored --exact
@@ -138,7 +136,7 @@ Use the original ARM64 fixture with SHA-256
 The baseline runs the fixed checkpoint script. Script patches add the title
 callback for this exact test app. The default script mode is off.
 
-From the repository root, set `PULSE_DEX_TOOL` and `PULSE_TEST_APK` as above.
+From the repository root, set `PULSE_TEST_APK` as above.
 Point `PULSE_REAL_APKS` at the folder containing `net.gsantner.markor_164.apk`,
 `org.fossify.math_10.apk` and `rkr.simplekeyboard.inputmethod_150.apk`.
 

@@ -1,0 +1,429 @@
+use super::*;
+use iced::advanced::text::{Highlighter, highlighter::Format};
+use iced::{
+    Color, color,
+    widget::{rich_text, span},
+};
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Kind {
+    Invalid,
+    Plain,
+    Directive,
+    Keyword,
+    Opcode,
+    Register,
+    Label,
+    Type,
+    Number,
+    Literal,
+    Comment,
+    Method,
+    Field,
+}
+impl Kind {
+    fn color(self, t: &Theme) -> Color {
+        use Kind::*;
+        let (light, dark) = match self {
+            Invalid => return t.palette().danger,
+            Plain => return t.palette().text,
+            Directive => return design::directive(t),
+            Keyword => (color!(0x88309b), color!(0xe4a6ff)),
+            Opcode => (color!(0x035d9a), color!(0x79dbff)),
+            Register => (color!(0x9c3b0c), color!(0xffb688)),
+            Label => (color!(0x926307), color!(0xffda85)),
+            Type => (color!(0x006c68), color!(0x74dfd2)),
+            Number => (color!(0x8843bc), color!(0xc9abff)),
+            Literal => (color!(0x247338), color!(0xa4df90)),
+            Comment => (color!(0x586775), color!(0xa1afc1)),
+            Method => (color!(0x244fba), color!(0x95baff)),
+            Field => (color!(0xa22055), color!(0xff9dc4)),
+        };
+        if t.extended_palette().is_dark {
+            dark
+        } else {
+            light
+        }
+    }
+}
+type Token = (Range<usize>, Kind);
+fn lex(line: &str, java: bool) -> Vec<Token> {
+    use Kind::*;
+    let mut out: Vec<Token> = Vec::new();
+    let mut i = 0;
+    let first = line.len() - line.trim_start().len();
+    let mut member = false;
+    let mut descriptor = false;
+    while i < line.len() {
+        let start = i;
+        let rest = &line[i..];
+        let ch = rest.chars().next().unwrap();
+        i += ch.len_utf8();
+        let k = if (!java && ch == '#') || (java && rest.starts_with("//")) {
+            i = line.len();
+            Comment
+        } else if ch == '"' || ch == '\'' {
+            let mut escape = false;
+            for c in line[i..].chars() {
+                i += c.len_utf8();
+                if escape {
+                    escape = false
+                } else if c == '\\' {
+                    escape = true
+                } else if c == ch {
+                    break;
+                }
+            }
+            Literal
+        } else if !java && rest.starts_with("->") {
+            i += 1;
+            member = true;
+            Plain
+        } else if !java
+            && ch == 'L'
+            && let Some(end) = rest.find([';', ' ', '\t', '(', ')'])
+            && rest.as_bytes()[end] == b';'
+        {
+            i = start + end + 1;
+            Type
+        } else if !java && descriptor && "VIZBCDFJS".contains(ch) {
+            Type
+        } else if ch.is_ascii_digit()
+            || ch == '-' && line.as_bytes().get(i).is_some_and(u8::is_ascii_digit)
+        {
+            while line
+                .as_bytes()
+                .get(i)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'.')
+            {
+                i += 1
+            }
+            Number
+        } else if ch.is_alphabetic()
+            || matches!(ch, '_' | '$')
+            || !java
+                && (ch == '.'
+                    || ch == ':'
+                        && (start == first || line.as_bytes()[start - 1].is_ascii_whitespace())
+                    || ch == '<' && rest.starts_with("<init>"))
+        {
+            if rest.starts_with("<init>") {
+                i = start + 6
+            } else {
+                for c in line[i..].chars() {
+                    if !(c.is_alphanumeric()
+                        || matches!(c, '_' | '$')
+                        || !java && matches!(c, '-' | '/'))
+                    {
+                        break;
+                    }
+                    i += c.len_utf8()
+                }
+            }
+            let w = &line[start..i];
+            let next = &line[i..];
+            let kind = if member {
+                if next.starts_with('(') { Method } else { Field }
+            } else if ch == '.' {
+                Directive
+            } else if ch == ':' {
+                Label
+            } else if !java && start == first {
+                Opcode
+            } else if (!java || w.starts_with('v'))
+                && w.starts_with(['p', 'v'])
+                && w.len() > 1
+                && w[1..].bytes().all(|b| b.is_ascii_digit())
+            {
+                Register
+            } else if matches!(
+                w,
+                "class"
+                    | "package"
+                    | "interface"
+                    | "extends"
+                    | "implements"
+                    | "public"
+                    | "private"
+                    | "protected"
+                    | "static"
+                    | "abstract"
+                    | "final"
+                    | "native"
+                    | "synchronized"
+                    | "synthetic"
+                    | "constructor"
+                    | "volatile"
+                    | "transient"
+                    | "enum"
+                    | "bridge"
+                    | "varargs"
+                    | "new"
+                    | "this"
+                    | "super"
+                    | "throw"
+                    | "throws"
+                    | "try"
+                    | "catch"
+                    | "finally"
+                    | "if"
+                    | "else"
+                    | "switch"
+                    | "case"
+                    | "default"
+                    | "return"
+                    | "for"
+                    | "do"
+                    | "while"
+                    | "break"
+                    | "continue"
+                    | "instanceof"
+                    | "var"
+                    | "true"
+                    | "false"
+                    | "null"
+            ) {
+                Keyword
+            } else if next.starts_with('(') {
+                Method
+            } else if ch.is_uppercase()
+                || matches!(
+                    w,
+                    "void"
+                        | "boolean"
+                        | "byte"
+                        | "int"
+                        | "short"
+                        | "long"
+                        | "float"
+                        | "double"
+                        | "char"
+                )
+            {
+                Type
+            } else if !java && next.starts_with(':') {
+                Field
+            } else {
+                Plain
+            };
+            member = false;
+            kind
+        } else {
+            if !java && matches!(ch, '(' | ')' | ':') {
+                descriptor = true
+            }
+            if ch.is_whitespace() {
+                descriptor = false
+            }
+            Plain
+        };
+        if k == Plain
+            && let Some((range, Plain)) = out.last_mut()
+        {
+            range.end = i
+        } else {
+            out.push((start..i, k))
+        }
+    }
+    out
+}
+pub(super) struct Links<'a> {
+    pub prefs: appearance::Prefs,
+    pub selection: Option<Range<usize>>,
+    pub word: &'a str,
+}
+pub(super) fn identifiers(raw: &str, java: bool) -> Vec<Token> {
+    let mut out = Vec::new();
+    for (r, k) in lex(raw, java) {
+        if k != Kind::Plain {
+            out.push((r, k));
+            continue;
+        }
+        let mut start = r.start;
+        let mut word = false;
+        for (n, c) in raw[r.clone()].char_indices() {
+            let current = c.is_alphanumeric() || matches!(c, '_' | '$');
+            if current != word && n > 0 {
+                out.push((start..r.start + n, k));
+                start = r.start + n;
+            }
+            word = current;
+        }
+        out.push((start..r.end, k));
+    }
+    out
+}
+pub(super) fn token_at(line: &str, java: bool, n: usize) -> Option<Range<usize>> {
+    identifiers(line, java)
+        .into_iter()
+        .find(|(r, k)| {
+            r.contains(&n)
+                && matches!(
+                    k,
+                    Kind::Method
+                        | Kind::Field
+                        | Kind::Type
+                        | Kind::Register
+                        | Kind::Plain
+                        | Kind::Label
+                )
+                && line[r.clone()]
+                    .chars()
+                    .any(|c| c.is_alphanumeric() || c == '_')
+        })
+        .map(|(r, _)| r)
+}
+pub(super) fn line<'a>(
+    raw: &'a str,
+    java: bool,
+    selected: bool,
+    folded: bool,
+    t: &Theme,
+    size: f32,
+    links: Links<'_>,
+) -> Element<'a, Msg> {
+    let mut spans = vec![];
+    for (r, k) in identifiers(raw, java) {
+        let mut cuts = vec![r.start, r.end];
+        if let Some(sel) = &links.selection {
+            cuts.extend(
+                [sel.start, sel.end]
+                    .into_iter()
+                    .filter(|&x| r.contains(&x) && raw.is_char_boundary(x)),
+            );
+        }
+        cuts.sort_unstable();
+        for p in cuts.windows(2) {
+            let (a, b) = (p[0], p[1]);
+            if a == b {
+                continue;
+            }
+            let mut s = span::<(), Font>(&raw[a..b]).color(if selected {
+                Color::BLACK
+            } else {
+                if links.prefs.mono {
+                    t.palette().text
+                } else {
+                    k.color(t)
+                }
+            });
+            if links.selection.as_ref().is_some_and(|sel| sel.contains(&a)) {
+                s = s
+                    .background(t.palette().primary)
+                    .color(t.extended_palette().primary.base.text)
+            } else if &raw[r.clone()] == links.word && !links.word.is_empty() {
+                s = s.background(t.palette().primary.scale_alpha(0.34))
+            }
+            spans.push(s)
+        }
+    }
+    if folded {
+        spans.push(span("  …"))
+    }
+    rich_text(spans)
+        .font(links.prefs.font())
+        .size(size)
+        .wrapping(iced::widget::text::Wrapping::None)
+        .into()
+}
+pub(super) struct Editor(usize, Option<usize>, bool);
+impl Highlighter for Editor {
+    type Settings = (bool, Option<usize>, bool);
+    type Highlight = Kind;
+    type Iterator<'a> = std::vec::IntoIter<Token>;
+    fn new(settings: &Self::Settings) -> Self {
+        Self(0, settings.1, settings.2)
+    }
+    fn update(&mut self, settings: &Self::Settings) {
+        self.1 = settings.1;
+        self.2 = settings.2;
+        self.0 = 0
+    }
+    fn change_line(&mut self, n: usize) {
+        self.0 = self.0.min(n)
+    }
+    fn current_line(&self) -> usize {
+        self.0
+    }
+    fn highlight_line(&mut self, s: &str) -> Self::Iterator<'_> {
+        self.0 += 1;
+        if self.1 == Some(self.0 - 1) {
+            return vec![(0..s.len(), Kind::Invalid)].into_iter();
+        }
+        if self.2 {
+            return vec![(0..s.len(), Kind::Plain)].into_iter();
+        }
+        lex(s, false).into_iter()
+    }
+}
+pub(super) fn format(k: &Kind, t: &Theme) -> Format<Font> {
+    Format {
+        color: Some(k.color(t)),
+        font: None,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Kind::*;
+    #[test]
+    fn escaped_strings_and_comments() {
+        let s = r#"  const-string v0, "привет \" # 😀" # end"#;
+        let tokens = lex(s, false);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|(r, _)| &s[r.clone()])
+                .collect::<String>(),
+            s
+        );
+        let colored: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.1 != Plain)
+            .map(|(r, k)| (&s[r.clone()], *k))
+            .collect();
+        assert_eq!(
+            colored,
+            [
+                ("const-string", Opcode),
+                ("v0", Register),
+                (r#""привет \" # 😀""#, Literal),
+                ("# end", Comment)
+            ]
+        );
+    }
+    #[test]
+    fn signatures_and_java() {
+        for (s, java, expected) in [
+            (
+                "invoke-static {p1}, Ldemo/A;->f(I)V",
+                false,
+                vec![Opcode, Register, Type, Method, Type, Type],
+            ),
+            (
+                "    return call(42, \"//\"); // note",
+                true,
+                vec![Keyword, Method, Number, Literal, Comment],
+            ),
+            (
+                "    if-eqz v1, :cond_0",
+                false,
+                vec![Opcode, Register, Label],
+            ),
+            (
+                ".field private a:I",
+                false,
+                vec![Directive, Keyword, Field, Type],
+            ),
+        ] {
+            assert_eq!(
+                lex(s, java)
+                    .into_iter()
+                    .map(|t| t.1)
+                    .filter(|k| *k != Plain)
+                    .collect::<Vec<_>>(),
+                expected,
+                "{s}"
+            );
+        }
+    }
+}

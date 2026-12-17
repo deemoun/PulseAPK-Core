@@ -17,11 +17,39 @@ pub(super) struct Bookmark {
     pub x: f32,
     pub y: f32,
     pub editing: Option<usize>,
+    #[serde(default)]
+    pub column: usize,
+    #[serde(default)]
+    pub java: bool,
+    #[serde(default)]
+    pub formatted: bool,
+    #[serde(default)]
+    pub conservative: bool,
+    #[serde(default)]
+    pub prefs: appearance::Prefs,
+    #[serde(default)]
+    pub folded: Vec<usize>,
+    #[serde(default)]
+    pub hide: bool,
+    #[serde(default)]
+    pub zoom: i8,
+    #[serde(default)]
+    pub split: bool,
+    #[serde(default)]
+    pub tabs: Vec<work::Tab>,
+    #[serde(default)]
+    pub panel: f32,
+    #[serde(default)]
+    pub ratio: f32,
+    #[serde(default)]
+    pub no_map: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Session {
     page: usize,
+    #[serde(default)]
+    recent_apks: Vec<String>,
     apk: String,
     project: String,
     unsigned: String,
@@ -31,6 +59,8 @@ struct Session {
     patch: pulse_workflows::patch::Options,
     tabs: Vec<(usize, String, String)>,
     bookmark: Bookmark,
+    #[serde(default)]
+    rail: bool,
 }
 
 pub(super) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
@@ -39,11 +69,15 @@ pub(super) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("Missing session directory"))?;
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    let data = serde_json::to_vec(value)?;
-    if data.len() > 64 * 1024 * 1024 {
+    {
+        let mut out = io::BufWriter::new(&mut file);
+        serde_json::to_writer(&mut out, value)?;
+        out.flush()?;
+    }
+    if file.as_file().metadata()?.len() > 64 * 1024 * 1024 {
         return Err(io::Error::other("Editor storage limit exceeded"));
     }
-    file.write_all(&data)?;
+
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
@@ -83,9 +117,10 @@ impl App {
             },
             Msg::ReleaseChecked,
         );
-        (app, Task::batch([task, check]))
+        let overview = app.load_overview();
+        (app, Task::batch([task, check, overview]))
     }
-    pub(super) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
+    pub(crate) fn restore(&mut self, dir: PathBuf) -> Task<Msg> {
         self.session = Some(dir.clone());
         let state: Session = match read(&dir.join("session.json")) {
             Ok(s) => s,
@@ -94,11 +129,19 @@ impl App {
                 return Task::none();
             }
         };
+        self.rail = state.rail;
+        self.recent_apks = state
+            .recent_apks
+            .into_iter()
+            .filter(|p| Path::new(p).is_file())
+            .take(10)
+            .collect();
         if !self.apk.is_empty() && self.apk != state.apk {
             return Task::none();
         }
         if Path::new(&state.apk).is_file() {
             self.apk = state.apk;
+
             self.patch = state.patch;
             self.explorer.resume = Some(state.bookmark);
         }
@@ -143,10 +186,25 @@ impl App {
         Task::none()
     }
 
-    pub(crate) fn checkpoint(&mut self) -> io::Result<()> {
+    pub(crate) fn save_library(&mut self) -> io::Result<()> {
         let Some(dir) = &self.session else {
             return Ok(());
         };
+        let e = &mut self.explorer;
+        if let Some(idx) = &e.index
+            && e.library_dirty
+        {
+            save(&extra::Library::path(dir, idx), &e.library)?;
+            e.library_dirty = false;
+        }
+        Ok(())
+    }
+    pub(crate) fn checkpoint(&mut self) -> io::Result<()> {
+        self.save_library()?;
+        let Some(dir) = &self.session else {
+            return Ok(());
+        };
+        self.explorer.remember_tab();
         let e = &self.explorer;
         let bookmark = e.resume.clone().unwrap_or_else(|| Bookmark {
             digest: e
@@ -161,6 +219,19 @@ impl App {
             list: e.files.offset.y,
             x: e.code.offset.x,
             y: e.code.offset.y,
+            java: e.java.is_some(),
+            formatted: e.layout.formatted,
+            prefs: e.prefs,
+            conservative: e.java_style == pulse_dex::JavaStyle::Conservative,
+            folded: e.layout.folded.iter().copied().collect(),
+            hide: e.layout.hide,
+            zoom: e.browser.zoom,
+            split: e.browser.split,
+            tabs: e.work.tabs.clone(),
+            panel: e.panel,
+            ratio: e.ratio,
+            no_map: e.no_map,
+            column: e.editor.as_ref().map_or(0, |c| c.cursor().position.column),
             editing: e.editor.as_ref().map(|c| c.cursor().position.line),
         });
         let mut tabs = vec![(
@@ -174,6 +245,7 @@ impl App {
                 .map(|(page, t)| (number(*page), t.folder.clone(), t.filter.clone())),
         );
         let state = Session {
+            recent_apks: self.recent_apks.clone(),
             apk: self.apk.clone(),
             project: self.project.clone(),
             unsigned: self.unsigned.clone(),
@@ -183,13 +255,14 @@ impl App {
             page: number(self.page),
             tabs,
             bookmark,
+            rail: self.rail,
         };
         let bytes = serde_json::to_vec(&state)?;
         if bytes != self.last_session {
             save(&dir.join("session.json"), &state)?;
             self.last_session = bytes;
         }
-        Ok(())
+        self.explorer.checkpoint_draft(dir)
     }
 }
 

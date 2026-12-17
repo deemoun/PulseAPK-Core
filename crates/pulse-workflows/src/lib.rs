@@ -44,8 +44,6 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
         }
         if s.use_apktool {
             checks.push(step("Apktool", &apktool, &["--version".as_ref()], None));
-        } else if s.decode_sources {
-            pulse_platform::project::dex_tool().map_err(|e| e.to_string())?;
         }
         if s.use_uber_signer {
             checks.push(step(

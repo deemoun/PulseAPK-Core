@@ -150,20 +150,20 @@ impl App {
             values = values.push(text(self.tr("NoLocals")).size(14).style(design::muted));
         }
         for value in &current.locals {
-            values = values.push(text(value.clone()).font(Font::MONOSPACE).size(14));
+            values = values.push(text(value.clone()).font(design::CODE).size(14));
         }
         values = values
             .push(space().height(4))
             .push(text(self.tr("InstanceFields")).font(BOLD).size(15));
         for field in &stop.fields {
-            values = values.push(text(field.clone()).font(Font::MONOSPACE).size(14));
+            values = values.push(text(field.clone()).font(design::CODE).size(14));
         }
         let mut stack = column![].spacing(3);
         for (index, item) in stop.stack.iter().enumerate() {
             let mut entry = button(
                 text(format!("{index:02}  {}", item.label))
                     .size(13)
-                    .font(Font::MONOSPACE),
+                    .font(design::CODE),
             )
             .width(Fill)
             .padding([6, 8])

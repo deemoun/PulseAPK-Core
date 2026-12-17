@@ -2,7 +2,9 @@
 
 Thank you for your interest in contributing to **PulseAPK**. In order to clarify the intellectual property license granted with Contributions from any person or entity, the project requires that You agree to the terms of this Contributor License Agreement ("CLA").
 
-This CLA is for your protection as a Contributor as well as for the protection of PulseAPK and its users; it allows us to distribute your contributions under the **Apache License 2.0** while guaranteeing that You retain ownership of your work.
+This CLA is for your protection as a Contributor as well as for the protection of PulseAPK and its users; it allows us to distribute your contributions under the **GNU General Public License, version 3 only (GPL-3.0-only)** while guaranteeing that You retain ownership of your work.
+
+This revision applies to new contributions starting with PulseAPK 3.1.0. Previously signed agreements remain in effect under their original terms.
 
 ## 1. Definitions
 

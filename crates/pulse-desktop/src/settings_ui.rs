@@ -125,7 +125,7 @@ impl App {
                 .push(
                     column![
                         text(self.tr("StoreAlias")).size(13),
-                        text_input("", &k.alias)
+                        self.clearable("", &k.alias)
                             .style(design::input)
                             .padding(9)
                             .on_input_maybe(idle.then_some(Msg::Alias))
@@ -136,7 +136,7 @@ impl App {
                     row![
                         column![
                             text(self.tr("StorePassword")).size(13),
-                            text_input("", k.store_password.expose())
+                            self.clearable("", k.store_password.expose())
                                 .secure(true)
                                 .padding(9)
                                 .style(design::input)
@@ -148,7 +148,7 @@ impl App {
                         .width(Fill),
                         column![
                             text(self.tr("KeyPassword")).size(13),
-                            text_input("", k.key_password.expose())
+                            self.clearable("", k.key_password.expose())
                                 .secure(true)
                                 .padding(9)
                                 .style(design::input)

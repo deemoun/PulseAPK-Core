@@ -40,7 +40,15 @@ impl Explorer {
         };
         session::save(&changes(dir, index), &edits).map_err(|e| e.to_string())?;
         self.source = Some(code);
+        self.refresh_markers();
+        self.relayout(true);
+        self.rebuild_members();
         self.edits = Arc::new(edits);
+        self.renderer.pending = None;
+        self.renderer.cache.lock().unwrap().invalidate(id);
+        self.rebuild_split();
+        self.clear_draft(dir).map_err(|err| err.to_string())?;
+        self.end_typing();
         self.dirty = false;
         self.search();
         Ok(())
@@ -50,6 +58,13 @@ impl Explorer {
 impl App {
     pub(crate) fn save_editor(&mut self) -> bool {
         if !self.explorer.dirty {
+            if self.explorer.pending_draft.is_none()
+                && let Some(dir) = self.session.as_deref()
+                && let Err(error) = self.explorer.clear_draft(dir)
+            {
+                self.status = error.to_string();
+                return false;
+            }
             return true;
         }
         self.store_edit(false)
