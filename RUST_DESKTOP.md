@@ -57,10 +57,16 @@ or use the original Apktool folder with Apktool enabled.
 - Previous signatures are removed. Enable signing on Build for a debug APK.
   Cancelling discards staged results after the worker finishes.
 
-PulseAPK links [PulseDEX](https://crates.io/crates/pulse-dex/1.0.1) directly
+PulseAPK links [PulseDEX](https://crates.io/crates/pulse-dex/1.1.0) directly
 with default features disabled. Indexing reads class descriptors from each DEX.
-Explore Smali caches the last parsed DEX in the open APK snapshot. The About
+Explore Code caches the last parsed DEX in the open APK snapshot. The About
 page displays the linked version. No separate DEX executable is required.
+
+For untouched classes the Java view uses the cached DEX and original class
+ordinal. Saved edits use the current Smali buffer. Both rendering styles
+support split view, method reports and copying. Bulk Java export streams
+numbered files with a JSON Lines index into a fresh directory. It shares
+the progress and cancellation controls used by APK search.
 
 
 ### Native resource editing

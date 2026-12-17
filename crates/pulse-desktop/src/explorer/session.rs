@@ -24,6 +24,8 @@ pub(super) struct Bookmark {
     #[serde(default)]
     pub formatted: bool,
     #[serde(default)]
+    pub conservative: bool,
+    #[serde(default)]
     pub folded: Vec<usize>,
     #[serde(default)]
     pub hide: bool,
@@ -217,6 +219,7 @@ impl App {
             y: e.code.offset.y,
             java: e.java.is_some(),
             formatted: e.layout.formatted,
+            conservative: e.java_style == pulse_dex::JavaStyle::Conservative,
             folded: e.layout.folded.iter().copied().collect(),
             hide: e.layout.hide,
             zoom: e.browser.zoom,

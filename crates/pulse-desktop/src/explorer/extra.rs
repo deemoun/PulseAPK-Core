@@ -31,6 +31,7 @@ pub(crate) enum Action {
     Width(f32),
     Map(f32),
     ToggleMap,
+    Style(pulse_dex::JavaStyle),
 }
 pub(super) fn msg(a: Action) -> Msg {
     Msg::Explorer(Event::Extra(a))
@@ -97,7 +98,7 @@ impl Explorer {
             let view = if let Some(other) = &self.browser.other {
                 other
             } else {
-                generated = browser::Parallel::new(source, false)?;
+                generated = browser::Parallel::new(self.render_java(self.java_style)?, false)?;
                 &generated
             };
             let at = view
@@ -129,7 +130,7 @@ impl Explorer {
         if let Some(j) = &self.browser.other {
             return Ok(j.src.text.clone());
         }
-        pulse_dex::java_view(&self.source.as_ref().ok_or("No class")?.text)
+        self.render_java(self.java_style)
             .map(|v| v.text)
             .map_err(|e| e.to_string())
     }
@@ -198,6 +199,7 @@ impl App {
         match action {
             Ratio(v) => e.ratio = v.clamp(0.18, 0.82),
             Width(w) => e.panel = w.clamp(164., 460.),
+            Style(style) => return e.change_style(style),
             ToggleMap => e.no_map = !e.no_map,
             Map(ratio) => {
                 let count = e.layout.rows.len();
@@ -348,6 +350,10 @@ impl App {
                         .then_some(msg(Action::CopyMethod(true)))
                 ),
             b("ExportJava").on_press(msg(Action::Export)),
+            b("JavaAll").on_press_maybe(
+                (!e.working() && self.running.is_none())
+                    .then_some(tools::msg(tools::Action::ExportAll))
+            ),
             space().width(Fill),
             checkbox(!e.no_map)
                 .label(self.tr("CodeMap"))

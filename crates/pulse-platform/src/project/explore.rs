@@ -209,7 +209,11 @@ impl Index {
         Ok(())
     }
 
-    pub fn source(&self, selection: usize) -> Result<String> {
+    fn with_class<T>(
+        &self,
+        selection: usize,
+        render: impl FnOnce(&pulse_dex::DexFile, usize) -> pulse_dex::Result<T>,
+    ) -> Result<T> {
         let class = self.classes.get(selection).ok_or("Unknown Smali class")?;
         let mut cached = self.cached.lock().map_err(|_| "DEX cache unavailable")?;
         if cached.as_ref().is_none_or(|(id, _)| *id != class.dex) {
@@ -218,7 +222,19 @@ impl Index {
             *cached = Some((class.dex, pulse_dex::DexFile::open(path)?));
         }
         let (_, dex) = cached.as_ref().ok_or("Missing DEX snapshot")?;
-        let text = dex.smali_at(class.ordinal)?;
+        Ok(render(dex, class.ordinal)?)
+    }
+    pub fn java(
+        &self,
+        selection: usize,
+        style: pulse_dex::JavaStyle,
+    ) -> Result<pulse_dex::JavaView> {
+        self.with_class(selection, |dex, ordinal| {
+            dex.java_at_with_style(ordinal, style)
+        })
+    }
+    pub fn source(&self, selection: usize) -> Result<String> {
+        let text = self.with_class(selection, pulse_dex::DexFile::smali_at)?;
         if text.len() > 32 * 1024 * 1024 {
             return Err("Smali output exceeds size limit".into());
         }
@@ -263,6 +279,18 @@ mod tests {
         // Reading a second class from the same DEX must reuse the parsed snapshot.
         fs::remove_file(index.dir.path().join("0.dex"))?;
         assert!(index.source(2)?.contains("Ldemo/C;"));
+        assert!(
+            index
+                .java(2, pulse_dex::JavaStyle::Readable)?
+                .text
+                .contains("class C")
+        );
+        assert!(
+            index
+                .java(0, pulse_dex::JavaStyle::Conservative)?
+                .text
+                .contains("class A")
+        );
         let text = index.source(0)?;
         assert!(text.contains("Ldemo/A;"));
         let root = tmp.path().join("decoded");

@@ -2,6 +2,7 @@ use super::*;
 pub(crate) mod browser;
 mod edit;
 mod extra;
+mod java;
 mod layout;
 mod recovery;
 pub(crate) mod review;
@@ -138,6 +139,7 @@ pub(super) struct Explorer {
     index_progress: Arc<std::sync::Mutex<(usize, usize)>>,
     index_cancel: pulse_dex::CancellationToken,
     prefer_java: bool,
+    java_style: pulse_dex::JavaStyle,
     scan_target: Option<(String, Option<String>)>,
     scan_line: Option<Location>,
     error: Option<String>,
@@ -611,6 +613,11 @@ impl App {
                         e.refresh_markers();
                         if let Some(r) = &e.resume {
                             e.layout.formatted = r.formatted;
+                            e.java_style = if r.conservative {
+                                pulse_dex::JavaStyle::Conservative
+                            } else {
+                                pulse_dex::JavaStyle::Readable
+                            };
                             e.layout.hide = r.hide;
                             e.panel = r.panel;
                             e.no_map = r.no_map;
@@ -941,9 +948,10 @@ impl App {
         }
         let changed = e.selected.is_some_and(|id| e.edits.contains_key(&id));
         let idle = self.running.is_none();
-        if e.java.is_some() {
-            right = right.push(text(self.tr("CodeJava")).size(12));
-        } else if e.editor.is_some() || changed {
+        if e.java.is_some() || e.browser.other.is_some() {
+            right = right.push(self.java_bar());
+        }
+        if e.java.is_none() && (e.editor.is_some() || changed) {
             let mut tools = row![
                 button(self.tr("Save"))
                     .on_press_maybe((idle && e.dirty).then_some(action(Event::Save)))

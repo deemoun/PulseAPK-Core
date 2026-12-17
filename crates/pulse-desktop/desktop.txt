@@ -350,3 +350,9 @@ CaseSensitive|Match case|Учитывать регистр|Враховуват�
 WholeWord|Whole words only|Слово целиком|Лише цілі слова|Palabras completas|全字匹配|Ganze Wörter|Mots entiers|Palavras inteiras|كلمات كاملة
 RegexSearch|Regular expression|Регулярное выражение|Регулярний вираз|Expresión regular|正则表达式|Regulärer Ausdruck|Expression régulière|Expressão regular|تعبير نمطي
 BadRegex|Invalid or too complex expression|Выражение некорректно или слишком сложное|Хибний або надто складний вираз|Expresión no válida o demasiado compleja|表达式无效或过于复杂|Ungültiger oder zu komplexer Ausdruck|Expression invalide ou trop complexe|Expressão inválida ou muito complexa|التعبير غير صالح أو معقد للغاية
+JavaReadable|Readable|Читаемый|Читабельний|Legible|易读|Lesbar|Lisible|Legível|مبسّط
+JavaConservative|Conservative|Ближе к байткоду|Ближче до байткоду|Conservador|保守|Konservativ|Conservateur|Conservador|محافظ
+JavaReports|Method reports|Отчёты по методам|Звіти за методами|Informes de métodos|方法报告|Methodenberichte|Rapports par méthode|Relatórios de métodos|تقارير الدوال
+JavaJumps|Jumps|Переходы|Переходи|Saltos|跳转|Sprünge|Sauts|Saltos|القفزات
+JavaRetained|Smali lines|Строки Smali|Рядки Smali|Líneas Smali|Smali 行|Smali-Zeilen|Lignes Smali|Linhas Smali|أسطر Smali
+JavaAll|Export all Java|Экспорт всей Java|Експорт усієї Java|Exportar todo a Java|导出全部 Java|Alles als Java exportieren|Tout exporter en Java|Exportar tudo em Java|تصدير كل ملفات Java

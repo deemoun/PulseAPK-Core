@@ -940,6 +940,20 @@ impl Explorer {
         items.push(("CodeSplit", browser::msg(browser::Action::Split)));
         items.push(("CodeMap", extra::msg(extra::Action::ToggleMap)));
         items.push(("ExportJava", extra::msg(extra::Action::Export)));
+        if !self.working() {
+            items.push(("JavaAll", tools::msg(tools::Action::ExportAll)));
+        }
+        if self.java_map().is_some() {
+            items.push(("JavaReports", browser::msg(browser::Action::Reports)));
+            for (label, style) in [
+                ("JavaReadable", pulse_dex::JavaStyle::Readable),
+                ("JavaConservative", pulse_dex::JavaStyle::Conservative),
+            ] {
+                if self.java_style != style {
+                    items.push((label, extra::msg(extra::Action::Style(style))))
+                }
+            }
+        }
         if self.editor.is_none() {
             items.push(("FoldMethods", layout::msg(layout::Change::All(true))));
             items.push(("ExpandMethods", layout::msg(layout::Change::All(false))));

@@ -18,6 +18,7 @@ pub(crate) enum Action {
     Tab(Tab),
     Folder(String),
     Member(usize),
+    Reports,
     History(bool),
     Zoom(i8),
     Wheel(f32),
@@ -38,6 +39,7 @@ pub(super) struct Place {
 #[derive(Default)]
 pub(super) struct Browser {
     pub tab: Tab,
+    reports: bool,
     expanded: BTreeSet<String>,
     tree: Vec<Node>,
     pub(super) outline: Vec<(usize, String)>,
@@ -60,12 +62,12 @@ enum Node {
 pub(super) struct Parallel {
     pub src: Source,
     pub map: pulse_dex::JavaView,
+    anchors: Vec<(usize, usize)>,
     pub layout: layout::Layout,
     pub highlight: Option<usize>,
 }
 impl Parallel {
-    pub(super) fn new(s: &Source, formatted: bool) -> Result<Self, String> {
-        let mut map = pulse_dex::java_view(&s.text).map_err(|err| err.to_string())?;
+    pub(super) fn new(mut map: pulse_dex::JavaView, formatted: bool) -> Result<Self, String> {
         let src = Source::new(std::mem::take(&mut map.text))?;
         let mut layout = layout::Layout {
             formatted,
@@ -73,30 +75,39 @@ impl Parallel {
         };
         layout.index(&src, true);
         layout.build(&src, true);
+        let mut anchors: Vec<_> = (0..src.rows.len())
+            .filter_map(|i| Some((map.smali_line(i + 1)?.checked_sub(1)?, i)))
+            .collect();
+        if !anchors.is_sorted() {
+            anchors.sort_unstable();
+        }
+        anchors.dedup_by_key(|p| p.0);
         Ok(Self {
             src,
             map,
+            anchors,
             layout,
             highlight: None,
         })
     }
     fn nearest(&self, line: usize) -> usize {
-        let mut lo = 0;
-        let mut hi = self.src.rows.len();
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if self.map.smali_line(mid + 1).unwrap_or(1) < line + 1 {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
-        }
-        [lo.saturating_sub(1), lo]
+        // Detached handlers can reorder anchors in PulseDEX 1.1.
+        let i = self.anchors.partition_point(|&(smali, _)| smali < line);
+        [i.saturating_sub(1), i]
             .into_iter()
-            .filter(|&n| n < self.src.rows.len())
-            .min_by_key(|n| self.map.smali_line(n + 1).unwrap_or(1).abs_diff(line + 1))
-            .unwrap_or(0)
+            .filter_map(|pos| self.anchors.get(pos))
+            .min_by_key(|&&(n, j)| (n.abs_diff(line), j))
+            .map_or(0, |p| p.1)
     }
+}
+pub(super) fn mapped_line(map: &pulse_dex::JavaView, len: usize, line: usize) -> usize {
+    map.java_line(line + 1)
+        .and_then(|n| n.checked_sub(1))
+        .unwrap_or_else(|| {
+            (0..len)
+                .min_by_key(|&i| map.smali_line(i + 1).unwrap_or(1).abs_diff(line + 1))
+                .unwrap_or(0)
+        })
 }
 fn members(src: &Source) -> Vec<(usize, String)> {
     src.text
@@ -173,11 +184,11 @@ impl Explorer {
             self.selection.clear()
         }
         self.browser.other = None;
-        if self.browser.split
-            && self.java.is_none()
-            && let Some(src) = &self.source
-        {
-            match Parallel::new(src, self.layout.formatted) {
+        if self.browser.split && self.java.is_none() && self.source.is_some() {
+            match self
+                .render_java(self.java_style)
+                .and_then(|map| Parallel::new(map, self.layout.formatted))
+            {
                 Ok(other) => self.browser.other = Some(other),
                 Err(err) => {
                     self.browser.split = false;
@@ -233,18 +244,7 @@ impl Explorer {
         let line = self
             .java
             .as_ref()
-            .map(|j| {
-                j.map
-                    .java_line(p.line + 1)
-                    .map(|i| i - 1)
-                    .unwrap_or_else(|| {
-                        (0..j.source.rows.len())
-                            .min_by_key(|i| {
-                                j.map.smali_line(i + 1).unwrap_or(1).abs_diff(p.line + 1)
-                            })
-                            .unwrap_or(0)
-                    })
-            })
+            .map(|j| mapped_line(&j.map, j.source.rows.len(), p.line))
             .unwrap_or(p.line);
         self.focus_line(line)
     }
@@ -273,6 +273,7 @@ impl App {
             }
 
             Tab(t) => {
+                e.browser.reports = false;
                 e.browser.tab = t;
                 e.tools.report = None;
                 e.filtered_tree();
@@ -284,6 +285,13 @@ impl App {
                     e.browser.expanded.insert(name);
                 }
                 e.tree();
+            }
+            Reports => {
+                e.browser.reports = !(e.browser.tab == browser::Tab::Outline && e.browser.reports);
+                e.browser.tab = browser::Tab::Outline;
+                e.browser.side.offset = AbsoluteOffset::default();
+                e.tools.report = None;
+                return operation::scroll_to(SIDE, e.browser.side.offset);
             }
             Member(line) => {
                 if let Some(mut p) = e.place() {
@@ -436,7 +444,13 @@ impl App {
             return self.library_view(b.tab == Tab::Marks);
         }
         let outline = b.tab == Tab::Outline;
-        let total = if outline {
+        let reports = e
+            .java_map()
+            .filter(|_| outline && b.reports)
+            .map(|v| v.method_reports());
+        let total = if let Some(methods) = reports {
+            methods.len()
+        } else if outline {
             b.outline.len()
         } else {
             b.tree.len()
@@ -444,7 +458,14 @@ impl App {
         let range = b.side.visible(total, HEIGHT);
         let mut list = column![space().height(range.start as f32 * HEIGHT)].width(Fill);
         for i in range.clone() {
-            let (label, event, depth) = if outline {
+            let (label, event, depth) = if let Some(methods) = reports {
+                let m = &methods[i];
+                (
+                    format!("{} · {}  {}", m.jumps, m.unsupported, m.signature),
+                    msg(Action::Member(m.smali_line.saturating_sub(1))),
+                    0,
+                )
+            } else if outline {
                 let (line, name) = &b.outline[i];
                 (
                     format!("{}  {}", line + 1, name),
@@ -502,6 +523,17 @@ impl App {
         }
         list = list.push(space().height((total - range.end) as f32 * HEIGHT));
         let mut side = column![].spacing(6).width(e.side_width());
+        if reports.is_some() {
+            side = side.push(
+                text(format!(
+                    "{} · {}   /   {}",
+                    self.tr("JavaJumps"),
+                    self.tr("JavaRetained"),
+                    self.tr("Methods")
+                ))
+                .size(12),
+            );
+        }
         if outline && e.dirty {
             return side
                 .push(text(self.tr("UnsavedSmali")).size(13))

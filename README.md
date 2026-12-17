@@ -29,7 +29,7 @@ Open an APK once and use the same selection across the Smali editor, analyser, p
 
 ## Get started
 
-PulseAPK 3.1 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.0.1](https://crates.io/crates/pulse-dex/1.0.1) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
+PulseAPK 3.1 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
 
 ### Download a build
 
@@ -73,7 +73,11 @@ Open **APK Overview** below the selected APK for package, version, SDK levels, A
 
 Each selected class opens in a tab. Switching tabs saves pending Smali edits locally. Rebuild to produce a new APK. **Replace** matches literal, case-sensitive text in the active Smali class. **Go to line** uses the displayed language’s line numbers. Use **F11** for a focused view with the class tabs and editor.
 
-Select a class and click **Java →** to read Java-like pseudocode. **← Smali** returns to the corresponding instruction. Some instructions share a Java line or remain as Smali comments. Edit in Smali and rebuild to apply changes.
+Select a class and choose **Java** or **Split view**. **Readable** simplifies expressions and recovers control flow. **Conservative** stays closer to the bytecode. Switching styles keeps the corresponding Smali position where possible. The session remembers the style. Edit the underlying Smali to change the app.
+
+**Method reports** opens the method list. The two counts show explicit jumps and retained Smali instructions. Select a method to jump to its declaration. The Java-like view is intended for review and may differ from the original source.
+
+**Export all Java** writes a new `PulseAPK-Java-…` folder with one numbered file per class across all DEX files. `classes.jsonl` maps files to their DEX, class descriptor and method reports. Both export options use the selected style and include saved Smali edits. Cancelling a bulk export removes the incomplete folder.
 
 Use **Packages** to browse the package tree or **Outline** to jump to fields, constructors and methods. **Split view** shows Java on the left and Smali on the right. Click either pane to highlight the corresponding line. Merged instructions use the nearest available Java line.
 

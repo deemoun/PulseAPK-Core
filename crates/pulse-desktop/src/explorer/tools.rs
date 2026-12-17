@@ -9,6 +9,8 @@ pub(crate) enum Action {
     Scope(Scope),
     Search,
     Compare,
+    ExportAll,
+    ExportFolder(u64, PathBuf),
     Baseline(u64, Option<PathBuf>),
     Pick(usize),
     Token(usize, bool, Range<usize>),
@@ -25,6 +27,7 @@ enum Work {
     Search(Scope, String),
     Lookup(String, bool),
     Diff(PathBuf),
+    Export(PathBuf, pulse_dex::JavaStyle, Arc<Index>, Arc<Edits>),
 }
 
 struct Entry {
@@ -42,6 +45,7 @@ pub(crate) struct Report {
     navigation: Option<Arc<Navigation>>,
     title: String,
     diff: bool,
+    exported: Option<PathBuf>,
 }
 impl std::fmt::Debug for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -79,6 +83,72 @@ fn mark(change: Change) -> &'static str {
     }
 }
 
+// Export into a new directory. DEX names and class descriptors are data,
+// never path components. Dropping TempDir rolls back failed exports.
+fn export_all(
+    job: &mut Job<'_>,
+    apk: &std::path::Path,
+    parent: &std::path::Path,
+    style: pulse_dex::JavaStyle,
+    index: &Index,
+    edits: &Edits,
+) -> pulse_dex::Result<PathBuf> {
+    use std::io::Write;
+    let mut overlays = std::collections::HashMap::new();
+    for (&id, smali) in edits {
+        let c = index
+            .classes
+            .get(id)
+            .ok_or(pulse_dex::Error::ClassIndex(id))?;
+        overlays.insert(
+            (
+                index.dex_names[c.dex].clone(),
+                format!("L{};", c.name.replace('.', "/")),
+            ),
+            smali,
+        );
+    }
+    let out = tempfile::Builder::new()
+        .prefix("PulseAPK-Java-")
+        .tempdir_in(parent)?;
+    let mut manifest =
+        std::io::BufWriter::new(std::fs::File::create_new(out.path().join("classes.jsonl"))?);
+    let mut count = 0;
+    job.java_views_with_style(apk, style, |dex, n, descriptor, original| {
+        let edit = overlays.remove(&(dex.to_owned(), descriptor.to_owned()));
+        let view = match edit {
+            Some(source) => pulse_dex::java_view_with_style(source, style)?,
+            None => original,
+        };
+        let file = format!("{n:06}.java");
+        std::fs::File::create_new(out.path().join(&file))?.write_all(view.text.as_bytes())?;
+        let methods: Vec<_> = view
+            .method_reports()
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                  "signature":r.signature, "smali_line":r.smali_line,
+                  "jumps":r.jumps, "unsupported":r.unsupported
+                })
+            })
+            .collect();
+        let record = serde_json::json!({
+          "file":file, "dex":dex, "class":descriptor, "edited":edit.is_some(),
+          "style":format!("{style:?}"), "methods":methods
+        });
+        writeln!(manifest, "{record}")?;
+        count += 1;
+        Ok(())
+    })?;
+    if count != index.classes.len() || !overlays.is_empty() {
+        return Err(pulse_dex::Error::InvalidInput(
+            "Java export does not match the indexed classes",
+        ));
+    }
+    manifest.flush()?;
+    drop(manifest);
+    Ok(out.keep())
+}
 fn run(
     job: &mut Job<'_>,
     path: &std::path::Path,
@@ -120,6 +190,9 @@ fn run(
             }
             report.title = key;
             report.navigation = Some(nav);
+        }
+        Work::Export(dir, style, index, edits) => {
+            report.exported = Some(export_all(job, path, &dir, style, &index, &edits)?);
         }
         Work::Diff(old) => {
             report.diff = true;
@@ -283,7 +356,7 @@ impl Explorer {
         self.focus_line(at)
     }
 }
-fn msg(a: Action) -> Msg {
+pub(super) fn msg(a: Action) -> Msg {
     Msg::Explorer(Event::Tools(a))
 }
 impl App {
@@ -291,6 +364,10 @@ impl App {
         use Action::*;
         let changed = self.tr("DexChanged");
         let stale = self.tr("LineChanged");
+        let export_label = self.tr("JavaAll");
+        if matches!(a, ExportFolder(..)) && !self.save_editor() {
+            return Task::none();
+        }
         let e = &mut self.explorer;
         let t = &mut e.tools;
         match a {
@@ -307,6 +384,10 @@ impl App {
                 if !active.token.is_cancelled() {
                     match r {
                         Ok(report) => {
+                            if let Some(path) = &report.exported {
+                                t.message = Some(format!("✓ {}", path.display()));
+                                return Task::none();
+                            }
                             if let Some(n) = &report.navigation {
                                 t.navigation = Some(n.clone())
                             }
@@ -416,6 +497,32 @@ impl App {
                 let work = Work::Search(t.scope.unwrap_or(pulse_dex::Scope::Line), t.query.clone());
                 return e.start(self.apk.clone().into(), work, changed);
             }
+            ExportAll => {
+                let epoch = e.epoch;
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(export_label)
+                            .pick_folder()
+                            .await
+                    },
+                    move |v| {
+                        v.map_or(Msg::Blocked, |f| {
+                            msg(ExportFolder(epoch, f.path().to_owned()))
+                        })
+                    },
+                );
+            }
+            ExportFolder(epoch, dir) if epoch == e.epoch => {
+                let Some(index) = e.index.clone() else {
+                    return Task::none();
+                };
+                return e.start(
+                    self.apk.clone().into(),
+                    Work::Export(dir, e.java_style, index, e.edits.clone()),
+                    changed,
+                );
+            }
             Compare => {
                 let epoch = e.epoch;
                 let title = self.tr("CodeOld");
@@ -507,6 +614,7 @@ impl App {
                                 pulse_dex::Phase::After => "CodeNew",
                                 pulse_dex::Phase::Compare => "CodeCompare",
                                 pulse_dex::Phase::Navigation => "CodeIndex",
+                                pulse_dex::Phase::Java => "JavaAll",
                                 _ => "CodeSearch",
                             }),
                             p.item
@@ -651,7 +759,7 @@ impl App {
 pub(super) struct Java {
     pub(super) map: pulse_dex::JavaView,
     pub(super) source: Source,
-    anchor: (usize, usize),
+    pub(super) anchor: (usize, usize),
 }
 impl Explorer {
     pub(super) fn visible_source(&self) -> Option<&Source> {
@@ -678,9 +786,9 @@ impl Explorer {
         self.jump()
     }
     pub(super) fn switch_view(&mut self) -> Task<Msg> {
-        let Some(src) = self.source.as_ref() else {
+        if self.source.is_none() {
             return Task::none();
-        };
+        }
         let first = self
             .layout
             .original((self.code.offset.y / self.height()) as usize);
@@ -702,7 +810,7 @@ impl Explorer {
             let (map, source) = if let Some(other) = self.browser.other.take() {
                 (other.map, other.src)
             } else {
-                let mut map = match pulse_dex::java_view(&src.text) {
+                let mut map = match self.render_java(self.java_style) {
                     Ok(j) => j,
                     Err(err) => {
                         self.tools.message = Some(err.to_string());
@@ -718,11 +826,7 @@ impl Explorer {
                 };
                 (map, source)
             };
-            let target = map.java_line(at + 1).map(|n| n - 1).unwrap_or_else(|| {
-                (0..source.rows.len())
-                    .min_by_key(|n| map.smali_line(n + 1).unwrap_or(1).abs_diff(at + 1))
-                    .unwrap_or(0)
-            });
+            let target = browser::mapped_line(&map, source.rows.len(), at);
             self.java = Some(Java {
                 map,
                 source,
@@ -1058,6 +1162,104 @@ mod tests {
         assert_eq!(restored.explorer.height(), LINE);
     }
     #[tokio::test]
+    async fn java_styles_preserve_position_reports_and_session() {
+        use pulse_dex::JavaStyle::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let apk = tmp.path().join("two.apk");
+        fixture(&apk, "original");
+        let mut app = open(&apk).await;
+        let dir = tmp.path().join("state");
+        app.session = Some(dir.clone());
+        let _ = app.browse(browser::Action::Split);
+        let header = *app.explorer.layout.methods.keys().next().unwrap();
+        let _ = app.browse(browser::Action::Member(header));
+        let _ = app.extra_event(extra::Action::Style(Conservative));
+        let _ = app.browse(browser::Action::Reports);
+        let _ = app.view();
+        let e = &app.explorer;
+        let map = e.java_map().unwrap();
+        assert_eq!(map.method_reports()[0].smali_line, header + 1);
+        assert_eq!(e.matches, [header]);
+        assert_eq!(
+            e.browser.other.as_ref().unwrap().highlight.unwrap() + 1,
+            map.java_line(header + 1).unwrap()
+        );
+        let java = e.copy_as(true).unwrap();
+        assert!(e.java_text().unwrap().contains(&java));
+        let _ = app.explorer_event(Event::SwitchView);
+        let _ = app.extra_event(extra::Action::Style(Readable));
+        let _ = app.extra_event(extra::Action::Style(Conservative));
+        let e = &app.explorer;
+        assert!(e.java.is_some());
+        assert_eq!(e.smali_row(e.active_row()), header);
+        assert_eq!(e.copy_as(true).unwrap(), java);
+        assert!(e.copy_as(false).unwrap().contains(".end method"));
+        let expected = e.java_text().unwrap();
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let task = restored.restore(dir);
+        finish(&mut restored, task).await;
+        assert_eq!(restored.explorer.java_style, Conservative);
+        assert_eq!(restored.explorer.java_text().unwrap(), expected);
+    }
+
+    #[test]
+    fn java_directory_export_uses_edits_and_cleans_up_on_cancel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apk = tmp.path().join("input.apk");
+        fixture(&apk, "original");
+        let idx = Index::open(&apk).unwrap();
+        let id = idx.classes.iter().position(|c| c.name == "demo.Z").unwrap();
+        let edited = idx.source(id).unwrap().replace("original", "updated");
+        let edits = Edits::from([(id, edited.clone())]);
+        let out = tmp.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let token = CancellationToken::default();
+        token.cancel();
+        let style = pulse_dex::JavaStyle::Conservative;
+        let mut job = Job::new(token, |_| {});
+        assert!(export_all(&mut job, &apk, &out, style, &idx, &edits).is_err());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+        let mut job = Job::new(Default::default(), |_| {});
+        let folder = export_all(&mut job, &apk, &out, style, &idx, &edits).unwrap();
+        let text = std::fs::read_to_string(folder.join("classes.jsonl")).unwrap();
+        let records: Vec<serde_json::Value> = text
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(records.len(), 2);
+        for r in records {
+            let code = std::fs::read_to_string(folder.join(r["file"].as_str().unwrap())).unwrap();
+            assert_eq!(r["style"], "Conservative");
+            assert_eq!(r["methods"].as_array().unwrap().len(), 1);
+            if r["class"] == "Ldemo/Z;" {
+                assert_eq!(r["edited"], true);
+                assert_eq!(
+                    code,
+                    pulse_dex::java_view_with_style(&edited, style)
+                        .unwrap()
+                        .text
+                );
+                assert!(code.contains("updated"));
+            } else {
+                assert_eq!(r["dex"], "classes2.dex");
+                assert_eq!(r["edited"], false);
+                assert!(code.contains("class A"));
+            }
+        }
+        let mut e = Explorer {
+            index: Some(Arc::new(idx)),
+            selected: Some(id),
+            edits: Arc::new(edits),
+            source: Some(Arc::new(Source::new(edited).unwrap())),
+            ..Default::default()
+        };
+        e.original = Some(Arc::new(
+            Source::new(e.index.as_ref().unwrap().source(id).unwrap()).unwrap(),
+        ));
+        assert!(e.java_text().unwrap().contains("updated"));
+    }
+    #[tokio::test]
     async fn display_preferences_roundtrip_without_source_changes() {
         let dir = tempfile::tempdir().unwrap();
         let apk = dir.path().join("input.apk");
@@ -1186,6 +1388,58 @@ mod tests {
         assert!(app.explorer.tools.report.is_none());
     }
     #[tokio::test]
+    #[ignore = "requires PULSE_TEST_APK and space for a full Java export"]
+    async fn real_java_export() {
+        let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let mut app = open(&path).await;
+        let epoch = app.explorer.epoch;
+        let task = app.tools_event(Action::ExportFolder(epoch, temp.path().to_owned()));
+        assert!(app.explorer.working());
+        finish(&mut app, task).await;
+        assert!(!app.explorer.working());
+        let message = app.explorer.tools.message.as_ref().unwrap();
+        let root = Path::new(
+            message
+                .strip_prefix("✓ ")
+                .unwrap_or_else(|| panic!("{message}")),
+        );
+        assert!(root.starts_with(temp.path()));
+        let index = app.explorer.index.as_ref().unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let mut methods = 0;
+        let file = std::fs::File::open(root.join("classes.jsonl")).unwrap();
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(file).lines() {
+            let r: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+            assert!(
+                root.join(r["file"].as_str().unwrap())
+                    .metadata()
+                    .unwrap()
+                    .len()
+                    > 0
+            );
+            assert!(seen.insert((
+                r["dex"].as_str().unwrap().to_owned(),
+                r["class"].as_str().unwrap().to_owned()
+            )));
+            methods += r["methods"].as_array().unwrap().len();
+        }
+        assert_eq!(seen.len(), index.classes.len());
+        for c in &index.classes {
+            assert!(seen.contains(&(
+                index.dex_names[c.dex].clone(),
+                format!("L{};", c.name.replace('.', "/"))
+            )));
+        }
+        eprintln!(
+            "Verified {} classes and {} method reports",
+            seen.len(),
+            methods
+        );
+    }
+
+    #[tokio::test]
     #[ignore = "requires PULSE_TEST_APK"]
     async fn real_code_explorer() {
         let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
@@ -1229,6 +1483,28 @@ mod tests {
                     .unwrap()
                     .highlight
                     .is_some()
+            );
+        }
+        for style in [
+            pulse_dex::JavaStyle::Conservative,
+            pulse_dex::JavaStyle::Readable,
+        ] {
+            let _ = app.extra_event(extra::Action::Style(style));
+            let _ = app.browse(browser::Action::Reports);
+            let _ = app.view();
+            let view = app.explorer.java_map().unwrap();
+            for method in view.method_reports() {
+                let n = method.smali_line;
+                assert!(
+                    original.line(n - 1).contains(&method.signature),
+                    "{}",
+                    method.signature
+                );
+                assert!(view.java_line(n).is_some());
+            }
+            assert_eq!(
+                app.explorer.java_text().unwrap(),
+                idx.java(id, style).unwrap().text
             );
         }
         let header = *app.explorer.layout.methods.keys().next().unwrap();
