@@ -162,6 +162,8 @@ impl App {
             }
         };
         self.keys = state.keys.validated();
+        self.explorer.prefs = state.bookmark.prefs;
+        self.explorer.browser.zoom = state.bookmark.zoom.clamp(-3, 12);
         self.rail = state.rail;
         self.recent_apks = state
             .recent_apks
@@ -340,6 +342,30 @@ mod tests {
         assert_eq!(restored.recent_apks.len(), 1);
         restored.checkpoint().unwrap();
         assert!(read::<Session>(&path).is_ok());
+    }
+    #[test]
+    fn code_preferences_survive_restart_without_apk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new();
+        app.session = Some(dir.path().into());
+        let _ = app.update(browser::msg(browser::Action::Zoom(2)));
+        for a in [
+            appearance::Action::Numbers(false),
+            appearance::Action::AutoMap(false),
+            appearance::Action::Smooth(false),
+        ] {
+            let _ = app.update(Msg::Explorer(Event::Appearance(a)));
+        }
+        app.checkpoint().unwrap();
+        let mut restored = App::new();
+        let _ = restored.restore(dir.path().into());
+        assert_eq!(restored.explorer.browser.zoom, 2);
+        let p = restored.explorer.prefs;
+        assert!(p.hide_numbers && p.keep_map && p.instant_wheel);
+        let _ = restored.update(Msg::Archive(archive::Action::Reset));
+        assert_eq!(restored.explorer.browser.zoom, 0);
+        let p = restored.explorer.prefs;
+        assert!(!p.hide_numbers && !p.keep_map && !p.instant_wheel);
     }
     #[test]
     fn restores_manifest_edits_but_never_script_selection() {

@@ -96,6 +96,7 @@ impl App {
                     pick_list(KEYS.as_slice(), Some(KEYS[self.keys.0[i]]), move |v| {
                         Msg::Remap(i, v)
                     })
+                    .menu_style(crate::design::dropdown)
                 ]
                 .align_y(iced::Center)
                 .spacing(8),

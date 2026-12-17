@@ -1,4 +1,12 @@
 # key|en-US|ru-RU|uk-UA|es-ES|zh-CN|de-DE|fr-FR|pt-BR|ar-SA
+RichCopy|Copy with highlighting|Копировать с подсветкой|Копіювати з підсвічуванням|Copiar con resaltado|复制带高亮的代码|Mit Hervorhebung kopieren|Copier avec coloration|Copiar com realce|نسخ مع التلوين
+PlainFallback|Only plain text could be copied|Удалось скопировать только текст|Скопійовано лише текст|Solo se pudo copiar texto sin formato|仅复制了纯文本|Nur Text wurde kopiert|Seul le texte brut a été copié|Apenas o texto simples foi copiado|تم نسخ النص العادي فقط
+FontPixels|Code font size (px)|Размер шрифта кода (пкс)|Розмір шрифту коду (пкс)|Tamaño de fuente del código (px)|代码字号 (px)|Schriftgröße im Code (px)|Taille du texte du code (px)|Tamanho da fonte do código (px)|حجم خط الشفرة (بكسل)
+ShowNumbers|Show line numbers|Показывать номера строк|Показувати номери рядків|Mostrar números de línea|显示行号|Zeilennummern anzeigen|Afficher les numéros de ligne|Mostrar números das linhas|عرض أرقام الأسطر
+AutoMap|Hide minimap when all lines fit|Скрывать миникарту, если виден весь код|Ховати мінікарту, коли видно весь код|Ocultar el minimapa si cabe todo el código|代码全部可见时隐藏缩略图|Minikarte bei vollständig sichtbarem Code ausblenden|Masquer la minicarte si tout le code est visible|Ocultar minimapa se todo o código estiver visível|إخفاء الخريطة عند ظهور كل الأسطر
+CopyDetails|Copy diagnostics|Копировать диагностику|Копіювати діагностику|Copiar diagnóstico|复制诊断信息|Diagnose kopieren|Copier le diagnostic|Copiar diagnóstico|نسخ التشخيص
+UnsavedCode|Unsaved changes|Несохранённые изменения|Незбережені зміни|Cambios sin guardar|未保存的更改|Ungespeicherte Änderungen|Modifications non enregistrées|Alterações não salvas|تغييرات غير محفوظة
+SmoothWheel|Smooth mouse wheel scrolling|Плавная прокрутка колёсиком|Плавне прокручування коліщатком|Desplazamiento suave con la rueda|滚轮平滑滚动|Sanftes Scrollen mit dem Mausrad|Défilement fluide à la molette|Rolagem suave com a roda do mouse|تمرير سلس بعجلة الفأرة
 DeviceToolsScreenshot|Screenshot|Снимок экрана|Знімок екрана|Captura|截图|Bildschirmfoto|Capture|Captura|لقطة شاشة
 DeviceToolsClear|Reset|Сбросить|Скинути|Restablecer|重置|Zurücksetzen|Réinitialiser|Redefinir|إعادة ضبط
 Record|Record screen|Запись экрана|Запис екрана|Grabar pantalla|录制屏幕|Bildschirm aufnehmen|Filmer l’écran|Gravar tela|تسجيل الشاشة

@@ -876,6 +876,8 @@ impl App {
                 e.ratio = 0.;
                 e.prefs = Default::default();
                 e.dock = Default::default();
+                e.appearance = false;
+                e.motion = None;
                 e.browser.zoom = 0;
                 e.browser.split = false;
                 e.browser.other = None;
@@ -1466,10 +1468,12 @@ impl App {
                 "ResourceMissing" => self.tr("ResourceMissing").to_owned(),
                 _ => format!("{}\n{err}", self.tr("ArchiveError")),
             };
-            body = body.push(text(message).style(text::danger))
+            body = body
+                .push(self.diagnostic_button(&message))
+                .push(text(message).style(text::danger))
         }
         if s.pending.is_some() {
-            body = body.push(text(self.tr("Reading")))
+            body = body.push(text(self.tr("Reading"))).push(super::skeleton())
         }
         if let Some(info) = &s.inspector {
             let mut variants = column![].spacing(3);

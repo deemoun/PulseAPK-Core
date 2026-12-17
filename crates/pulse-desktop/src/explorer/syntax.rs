@@ -72,6 +72,80 @@ fn syntax_contrast_on_each_editor_surface() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 pub(super) type Token = (Range<usize>, Kind);
+// Generate a clipboard fragment with inline colors. The plain fallback stays byte-for-byte
+// identical to the selection, including tabs, trailing spaces and the final newline.
+pub(super) fn html(raw: &str, java: bool, theme: &Theme) -> Option<String> {
+    use std::fmt::Write;
+    fn rgb(c: Color) -> String {
+        let [r, g, b, _] = c.into_rgba8();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+    if raw.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut result = format!(
+        "<pre style=\"font-family:monospace;white-space:pre;color:{};background-color:{}\">",
+        rgb(Kind::Plain.color(theme)),
+        rgb(theme.palette().background)
+    );
+    for line in raw.split_inclusive('\n') {
+        let code = line.strip_suffix('\n').unwrap_or(line);
+        for (range, k) in lex(code, java) {
+            let escaped = code[range]
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            if k == Kind::Plain {
+                result.push_str(&escaped)
+            } else {
+                write!(
+                    result,
+                    "<span style=\"color:{}\">{escaped}</span>",
+                    rgb(k.color(theme))
+                )
+                .ok()?
+            }
+            if result.len() > 8 * 1024 * 1024 {
+                return None;
+            }
+        }
+        if line.ends_with('\n') {
+            result.push('\n');
+        }
+    }
+    result.push_str("</pre>");
+    Some(result)
+}
+
+pub(super) fn copy_highlighted(raw: String, java: bool, theme: &Theme) -> Task<Msg> {
+    // On X11 the clipboard owner must remain alive after the write.
+    thread_local! { static CLIP:std::cell::RefCell<Option<arboard::Clipboard>>=const{std::cell::RefCell::new(None)}; }
+    let ok = html(&raw, java, theme).is_some_and(|fragment| {
+        CLIP.with(|cell| {
+            let mut clip = cell.borrow_mut();
+            if clip.is_none() {
+                *clip = arboard::Clipboard::new().ok();
+            }
+            clip.as_mut()
+                .is_some_and(|c| c.set_html(fragment.as_str(), Some(raw.as_str())).is_ok())
+        })
+    });
+    if ok {
+        Task::done(Msg::Notice("CopiedText"))
+    } else {
+        iced::clipboard::write(raw).chain(Task::done(Msg::Notice("PlainFallback")))
+    }
+}
+#[test]
+fn rich_copy_preserves_spacing_and_escapes_markup() {
+    for java in [true, false] {
+        let fragment = html("\treturn \"<a>&\";\n\n", java, &design::theme(false)).unwrap();
+        assert!(fragment.contains("<span style="));
+        assert!(fragment.contains("&lt;a&gt;&amp;"));
+        assert!(fragment.contains('\t') && fragment.ends_with("\n\n</pre>"));
+        assert!(!fragment.contains("<a>"));
+    }
+}
 fn lex(line: &str, java: bool) -> Vec<Token> {
     use Kind::*;
     let mut out: Vec<Token> = Vec::new();

@@ -698,9 +698,13 @@ impl App {
         if total == 0 {
             side = side.push(text(self.tr("CodeEmpty")).size(13))
         }
-        side.push(scrollable(list).height(Fill).id(SIDE).on_scroll(|v| {
-            Msg::Explorer(Event::Scroll(SIDE, v.absolute_offset(), v.bounds().height))
-        }))
+        side.push(e.wheel_area(
+            SIDE,
+            total as f32 * HEIGHT,
+            scrollable(list).height(Fill).id(SIDE).on_scroll(|v| {
+                Msg::Explorer(Event::Scroll(SIDE, v.absolute_offset(), v.bounds().height))
+            }),
+        ))
         .into()
     }
 }

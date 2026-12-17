@@ -86,6 +86,28 @@ fn themed_surface(t: &Theme, light: Color, dark: Color) -> Color {
         surface(t, light, dark)
     }
 }
+pub fn dropdown(t: &Theme) -> iced::widget::overlay::menu::Style {
+    let panel = popup(t);
+    let mut menu = iced::widget::overlay::menu::default(t);
+    menu.background = panel.background.unwrap_or(menu.background);
+    menu.border = panel.border;
+    menu.shadow = panel.shadow;
+    menu
+}
+pub fn popup(t: &Theme) -> container::Style {
+    let mut style = panel(t);
+    style.border.radius = 8.into();
+    style.shadow = iced::Shadow {
+        color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+            0.34
+        } else {
+            0.15
+        }),
+        offset: iced::Vector::new(0., 4.),
+        blur_radius: 14.,
+    };
+    style
+}
 pub fn panel(t: &Theme) -> container::Style {
     container::Style::default()
         .background(themed_surface(t, Color::WHITE, color!(0x20232b)))

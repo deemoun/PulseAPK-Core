@@ -637,7 +637,8 @@ impl App {
                 if !second {
                     self.explorer.token_column = Some((i, column))
                 }
-                if java {
+                // Pick also derives a symbol from the whole line. Only follow the clicked token.
+                if java || ctrl {
                     self.explorer.tools.symbol.clear();
                 }
                 if choices.len() > 1 {
@@ -1858,6 +1859,46 @@ mod tests {
                 .font(),
             prefs.font()
         );
+    }
+    #[tokio::test]
+    async fn fullscreen_exits_when_leaving_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.apk");
+        fixture(&path, "hello");
+        let mut app = open(&path).await;
+        let task = app.update(Msg::Explorer(Event::Select(0)));
+        finish(&mut app, task).await;
+        let _ = app.update(Msg::Explorer(Event::Work(work::Action::Full)));
+        assert!(app.explorer.fullscreen());
+        let _ = app.update(Msg::Page(crate::Page::About));
+        assert!(!app.explorer.fullscreen());
+    }
+    #[tokio::test]
+    async fn double_click_follows_method_across_dex() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.apk");
+        fixture(&path, "hello");
+        let mut app = open(&path).await;
+        send(&mut app, Action::Scope(Scope::Line)).await;
+        send(&mut app, Action::Query("invoke-static".into())).await;
+        send(&mut app, Action::Search).await;
+        send(&mut app, Action::Open(0)).await;
+        let row = app.explorer.matches[0];
+        let col = selected(&app.explorer).find("run").unwrap() + 1;
+        for _ in 0..2 {
+            let task = app.selection_event(selection::Action::Press(
+                false,
+                selection::Pos(row, col),
+                col,
+                iced::Point::new(50., 20.),
+                false,
+            ));
+            finish(&mut app, task).await;
+            let _ = app.selection_event(selection::Action::Release);
+        }
+        assert!(!app.explorer.browser.ctrl);
+        assert!(selected(&app.explorer).starts_with(".method"));
+        assert_eq!(app.explorer.work.tabs.len(), 1);
     }
     #[tokio::test]
     async fn multidex_navigation_java_search_and_diff() {

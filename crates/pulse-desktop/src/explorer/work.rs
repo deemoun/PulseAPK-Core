@@ -438,12 +438,6 @@ impl App {
                 if e.work.full || (matches!(a, Full) && e.has_code() && e.selected.is_some()) =>
             {
                 e.work.full = !e.work.full;
-                let mode = if e.work.full {
-                    iced::window::Mode::Fullscreen
-                } else {
-                    iced::window::Mode::Windowed
-                };
-                return iced::window::oldest().and_then(move |id| iced::window::set_mode(id, mode));
             }
             CloseCurrent => {
                 if let Some(id) = e.selected {
@@ -486,8 +480,6 @@ impl App {
                     return Task::none();
                 }
                 e.work.full = false;
-                return iced::window::oldest()
-                    .and_then(|id| iced::window::set_mode(id, iced::window::Mode::Windowed));
             }
             Next(back) => {
                 if let Some(i) = e.work.tabs.iter().position(|t| Some(t.id) == e.selected) {
@@ -596,6 +588,19 @@ impl App {
             let target = hover && e.work.drag.is_some() && !dragging;
             let label = container(
                 text(label)
+                    .style(move |t: &Theme| {
+                        if active && e.dirty {
+                            iced::widget::text::Style {
+                                color: Some(if t.extended_palette().is_dark {
+                                    iced::color!(0xffdb92)
+                                } else {
+                                    iced::color!(0x774000)
+                                }),
+                            }
+                        } else {
+                            Default::default()
+                        }
+                    })
                     .font(if active { design::MEDIUM } else { design::UI })
                     .size(13)
                     .wrapping(iced::widget::text::Wrapping::None),
@@ -615,9 +620,17 @@ impl App {
                 iced::widget::row![
                     tooltip(
                         label,
-                        container(text(&class.name).size(13))
-                            .padding(6)
-                            .style(design::panel),
+                        container(
+                            text(if active && e.dirty {
+                                format!("{} · {}", self.tr("UnsavedCode"), class.name)
+                            } else {
+                                class.name.clone()
+                            })
+                            .size(13)
+                        )
+                        .max_width(500)
+                        .padding(6)
+                        .style(design::panel),
                         tooltip::Position::Bottom
                     ),
                     design::tool(

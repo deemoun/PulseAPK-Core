@@ -243,6 +243,7 @@ impl App {
                     (!self.serial.is_empty()).then_some(&self.serial),
                     Msg::Serial
                 )
+                .menu_style(crate::design::dropdown)
                 .placeholder(self.tr("Serial"))
                 .width(Fill),
                 button(self.tr("Info"))
@@ -306,6 +307,7 @@ impl App {
             let count = matches.len();
             body = body.push(
                 pick_list(matches, None::<String>, |v| Msg::Device(Event::Package(v)))
+                    .menu_style(crate::design::dropdown)
                     .placeholder(format!("{} ({count})", self.tr("Package")))
                     .width(Fill),
             );

@@ -14,6 +14,7 @@ use iced::{
 pub(super) struct Drag(Option<f32>, Option<f32>);
 pub(super) enum Strip<'a> {
     EditorMenu,
+    Wheel(&'static str, f32),
     Rail(f32, bool),
     Divider(f32, bool),
     Handle(bool),
@@ -22,7 +23,7 @@ pub(super) enum Strip<'a> {
 }
 impl Widget<Msg, Theme, Renderer> for Strip<'_> {
     fn size(&self) -> Size<Length> {
-        if matches!(self, Self::EditorMenu) {
+        if matches!(self, Self::EditorMenu | Self::Wheel(..)) {
             return Size::new(Length::Fill, Length::Fill);
         }
         if matches!(self, Self::Handle(_)) {
@@ -31,7 +32,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         Size::new(
             Length::Fixed(match self {
                 Self::Rail(..) | Self::Divider(..) | Self::Handle(_) | Self::Split(..) => 12.,
-                Self::EditorMenu | Self::Map(_) => 58.,
+                Self::Wheel(..) | Self::EditorMenu | Self::Map(_) => 58.,
             }),
             Length::Fill,
         )
@@ -58,7 +59,22 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         _: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        if matches!(self, Self::EditorMenu) {
+        // Pixel deltas already include native trackpad inertia.
+        if let Self::Wheel(id, content) = self {
+            if let iced::Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x, y },
+            }) = event
+                && cursor.is_over(bounds)
+                && *x == 0.
+                && *y != 0.
+                && *content > bounds.height
+            {
+                shell.publish(Msg::Wheel(id, *y, *content - bounds.height));
+                shell.capture_event();
+            }
+            return;
+        }
+        if matches!(self, Self::EditorMenu | Self::Wheel(..)) {
             if matches!(
                 event,
                 iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
@@ -86,7 +102,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                         cursor.position().unwrap().x - *w
                     }
                     Self::Handle(_) => cursor.position().unwrap().x,
-                    Self::EditorMenu | Self::Map(_) => 0.,
+                    Self::Wheel(..) | Self::EditorMenu | Self::Map(_) => 0.,
                 });
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if drag.is_some() => (),
@@ -131,7 +147,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 Self::Split(_, width) => {
                     Action::Ratio((point.x - drag.unwrap_or_default()) / width.max(1.))
                 }
-                Self::EditorMenu | Self::Handle(_) => {
+                Self::Wheel(..) | Self::EditorMenu | Self::Handle(_) => {
                     shell.capture_event();
                     return;
                 }
@@ -168,7 +184,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 Self::Rail(..) | Self::Divider(..) | Self::Split(..) => {
                     mouse::Interaction::ResizingHorizontally
                 }
-                Self::EditorMenu => mouse::Interaction::None,
+                Self::Wheel(..) | Self::EditorMenu => mouse::Interaction::None,
                 Self::Map(_) => mouse::Interaction::Pointer,
             }
         } else {
@@ -185,7 +201,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         cursor: mouse::Cursor,
         _: &Rectangle,
     ) {
-        if matches!(self, Self::EditorMenu) {
+        if matches!(self, Self::EditorMenu | Self::Wheel(..)) {
             return;
         }
         let b = layout.bounds();
@@ -225,14 +241,14 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
         let Self::Map(e) = self else {
             let active = cursor.is_over(b) || tree.state.downcast_ref::<Drag>().0.is_some();
             rect(
-                5.,
+                if active { 5. } else { 5.5 },
                 0.,
-                2.,
+                if active { 2. } else { 1. },
                 b.height,
                 if active {
                     palette.primary
                 } else {
-                    palette.text.scale_alpha(0.23)
+                    palette.text.scale_alpha(0.18)
                 },
             );
             return;

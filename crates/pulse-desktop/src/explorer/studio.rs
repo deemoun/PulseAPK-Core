@@ -31,7 +31,7 @@ impl Explorer {
         let end = if self.dock.hidden { 0. } else { 1. };
         if let Some((start, from)) = self.motion {
             let t = (start.elapsed().as_secs_f32() / 0.16).min(1.);
-            return end + (from - end) * (1. - t).powi(3);
+            return from + (end - from) * t * t * (3. - 2. * t);
         }
         end
     }

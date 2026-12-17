@@ -8,6 +8,9 @@ pub(super) struct Prefs {
     pub full: bool,
     pub collapse: bool,
     pub mono: bool,
+    pub hide_numbers: bool,
+    pub keep_map: bool,
+    pub instant_wheel: bool,
     alternate: bool,
 }
 #[cfg(target_os = "macos")]
@@ -28,6 +31,9 @@ impl Prefs {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Action {
     Panel,
+    Numbers(bool),
+    AutoMap(bool),
+    Smooth(bool),
     Fade(u8),
     Font,
     Spacing,
@@ -41,6 +47,9 @@ impl App {
         let old = e.height();
         let p = &mut e.prefs;
         match a {
+            Action::Numbers(v) => p.hide_numbers = !v,
+            Action::AutoMap(v) => p.keep_map = !v,
+            Action::Smooth(v) => p.instant_wheel = !v,
             Action::Panel => e.appearance = !e.appearance,
             Action::Fade(v) => p.fade = v.min(70),
             Action::Font => p.alternate = !p.alternate,
@@ -65,6 +74,44 @@ impl App {
             }
         }
         Task::none()
+    }
+    pub(crate) fn code_preferences(&self) -> iced::widget::Column<'_, Msg> {
+        let e = &self.explorer;
+        let zoom = e.browser.zoom;
+        let size = CODE_SIZE as i8 + zoom;
+        let toggle = |key, on, action: fn(bool) -> Action| {
+            iced::widget::checkbox(on)
+                .label(self.tr(key))
+                .style(design::checkbox)
+                .on_toggle(move |v| Msg::Explorer(Event::Appearance(action(v))))
+        };
+        let step = |label: &'static str, delta, ok: bool| {
+            button(label)
+                .style(design::secondary)
+                .on_press_maybe(ok.then_some(browser::msg(browser::Action::Zoom(delta))))
+        };
+        iced::widget::column![
+            row![
+                text(self.tr("FontPixels")).width(Fill),
+                step("−", -1, zoom > -3),
+                text(size.to_string()).font(design::CODE),
+                step("+", 1, zoom < 12),
+                step(self.tr("DeviceToolsClear"), 0, zoom != 0)
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+            toggle("ShowNumbers", !e.prefs.hide_numbers, Action::Numbers),
+            toggle("AutoMap", !e.prefs.keep_map, Action::AutoMap),
+            toggle("SmoothWheel", !e.prefs.instant_wheel, Action::Smooth),
+            iced::widget::checkbox(self.monitor.enabled)
+                .label(self.tr("Performance"))
+                .style(design::checkbox)
+                .on_toggle(|_| Msg::Monitor),
+            button(self.tr("ResetLayout"))
+                .style(design::secondary)
+                .on_press(Msg::Archive(archive::Action::Reset))
+        ]
+        .spacing(10)
     }
     pub(super) fn appearance_bar(&self) -> Element<'_, Msg> {
         let e = &self.explorer;

@@ -97,8 +97,12 @@ impl App {
         ]
         .spacing(16);
         match &self.overview.result {
-            None => body = body.push(text(self.tr("Reading"))),
-            Some(Err(err)) => body = body.push(text(err)),
+            None => {
+                body = body
+                    .push(text(self.tr("Reading")))
+                    .push(crate::explorer::skeleton())
+            }
+            Some(Err(err)) => body = body.push(text(err)).push(self.diagnostic_button(err)),
             Some(Ok(info)) => {
                 let d = &info.data;
                 let logo: Element<'_, Msg> = match &info.icon {

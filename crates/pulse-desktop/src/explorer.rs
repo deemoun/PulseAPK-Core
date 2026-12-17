@@ -30,6 +30,22 @@ use std::ops::Range;
 const FILES: &str = "explore-files";
 const STICKY_HEIGHT: f32 = 24.;
 const PANE_PADDING: f32 = 12.;
+pub(crate) fn skeleton<'a>() -> Element<'a, Msg> {
+    let mut bars = column![].spacing(10);
+    for n in [5, 8, 6, 4, 7] {
+        bars = bars.push(row![
+            container(space().height(10))
+                .width(iced::Length::FillPortion(n))
+                .style(|theme: &Theme| iced::widget::container::Style {
+                    background: Some(theme.palette().text.scale_alpha(0.09).into()),
+                    border: iced::border::rounded(4),
+                    ..Default::default()
+                }),
+            space().width(iced::Length::FillPortion(10 - n))
+        ]);
+    }
+    bars.width(Fill).into()
+}
 fn map_viewport(height: f32) -> f32 {
     (height - STICKY_HEIGHT - 2. * PANE_PADDING).max(0.)
 }
@@ -39,7 +55,7 @@ const CLASS_HEIGHT: f32 = 51.;
 // Logical pixels. Virtual scrolling and source jumps use the same row height.
 const LINE: f32 = if cfg!(windows) { 24. } else { 21. };
 const CODE_SIZE: f32 = if cfg!(windows) { 16. } else { 13. };
-const EDIT_SIZE: f32 = if cfg!(windows) { CODE_SIZE } else { 14. };
+const EDIT_SIZE: f32 = CODE_SIZE;
 const GUTTER_SIZE: f32 = if cfg!(windows) { 14. } else { 12. };
 const CELL_WIDTH: f32 = if cfg!(windows) { 10. } else { 9. };
 
@@ -120,6 +136,77 @@ pub(super) enum Event {
     Scroll(&'static str, AbsoluteOffset, f32),
 }
 
+#[derive(Clone, Copy)]
+struct Glide {
+    id: &'static str,
+    from: f32,
+    target: f32,
+    started: std::time::Instant,
+}
+impl Glide {
+    fn sample(self, t: f32) -> f32 {
+        self.target + (self.from - self.target) * (1. - t.clamp(0., 1.)).powi(3)
+    }
+}
+impl Explorer {
+    fn wheel_area<'a>(
+        &self,
+        id: &'static str,
+        content: f32,
+        child: impl Into<Element<'a, Msg>>,
+    ) -> Element<'a, Msg> {
+        let child = child.into();
+        if self.prefs.instant_wheel {
+            return child;
+        }
+        iced::widget::stack![child, Element::new(strip::Strip::Wheel(id, content))]
+            .height(Fill)
+            .width(Fill)
+            .into()
+    }
+    pub(crate) fn gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+    pub(crate) fn wheel(&mut self, id: &'static str, delta: f32, max: f32) {
+        let y = self.scroll_position(id).offset.y;
+        let dest = self.glide.filter(|g| g.id == id).map_or(y, |g| g.target);
+        self.glide = Some(Glide {
+            id,
+            from: y,
+            target: (dest - delta * 60.).clamp(0., max),
+            started: std::time::Instant::now(),
+        });
+    }
+    fn scroll_position(&mut self, id: &'static str) -> &mut Position {
+        match id {
+            browser::SIDE => &mut self.browser.side,
+            browser::SECOND => &mut self.browser.second,
+            FILES => &mut self.files,
+            _ => &mut self.code,
+        }
+    }
+    pub(crate) fn glide_frame(&mut self) -> Task<Msg> {
+        let Some(g) = self.glide else {
+            return Task::none();
+        };
+        let t = g.started.elapsed().as_secs_f32() / 0.135;
+        if t >= 1. {
+            self.glide = None;
+        }
+        let pos = self.scroll_position(g.id);
+        pos.offset.y = g.sample(t);
+        operation::scroll_to(g.id, pos.offset)
+    }
+    pub(crate) fn stop_glide(&mut self) {
+        self.glide = None;
+    }
+    pub(crate) fn exit_fullscreen(&mut self) {
+        self.work.full = false;
+    }
+    pub(crate) fn indexing(&self) -> bool {
+        self.indexing
+    }
+}
 #[derive(Default)]
 struct Position {
     offset: AbsoluteOffset,
@@ -149,6 +236,7 @@ pub(super) struct Explorer {
     pub(crate) archive: archive::State,
     suggestions: Vec<String>,
     dock: studio::Dock,
+    glide: Option<Glide>,
     motion: Option<(std::time::Instant, f32)>,
     problems: bool,
     issue_page: usize,
@@ -216,15 +304,27 @@ impl Explorer {
     pub fn has_changes(&self) -> bool {
         self.dirty || !self.edits.is_empty()
     }
+    pub(crate) fn unsaved(&self) -> bool {
+        self.dirty || self.pending_draft.is_some()
+    }
+    fn show_minimap(&self, second: bool, available: f32) -> bool {
+        !second
+            && !self.no_map
+            && (self.prefs.keep_map
+                || self.layout.rows.len() as f32 * self.height() > map_viewport(available))
+    }
     pub fn is_editing(&self) -> bool {
         self.editor.is_some()
     }
     pub fn reset(&mut self) {
         self.index_cancel.cancel();
+        let zoom = self.browser.zoom;
         *self = Self {
+            prefs: self.prefs,
             epoch: self.epoch.wrapping_add(1),
             ..Default::default()
         };
+        self.browser.zoom = zoom;
     }
     fn filter(&mut self) {
         if let Some(index) = &self.index {
@@ -818,15 +918,7 @@ impl App {
                 }
             }
             Event::Scroll(id, offset, height) => {
-                let pos = if id == browser::SIDE {
-                    &mut e.browser.side
-                } else if id == browser::SECOND {
-                    &mut e.browser.second
-                } else if id == FILES {
-                    &mut e.files
-                } else {
-                    &mut e.code
-                };
+                let pos = e.scroll_position(id);
                 pos.offset = offset;
                 pos.height = height;
             }
@@ -875,7 +967,14 @@ impl App {
         if e.archive.open {
             return self.archive_view();
         }
-        let error = || text(e.error.as_deref().unwrap_or(self.tr("Reading"))).size(14);
+        let error = || match &e.error {
+            Some(err) => column![
+                text(err).size(14).style(text::danger),
+                self.diagnostic_button(err)
+            ]
+            .spacing(8),
+            None => column![text(self.tr("Reading")).size(14), skeleton()].spacing(10),
+        };
         let Some(index) = &e.index else {
             if self.apk.is_empty() {
                 return text(self.tr("DropApk")).into();
@@ -991,14 +1090,18 @@ impl App {
                 .padding(8)
                 .on_input(|s| Msg::Explorer(Event::Filter(s)))
                 .on_submit_maybe(e.filtered.first().map(|i| action(Event::Select(*i)))),
-            scrollable(files)
-                .id(FILES)
-                .height(Fill)
-                .on_scroll(|v| Msg::Explorer(Event::Scroll(
-                    FILES,
-                    v.absolute_offset(),
-                    v.bounds().height
-                )))
+            e.wheel_area(
+                FILES,
+                e.filtered.len() as f32 * CLASS_HEIGHT,
+                scrollable(files)
+                    .id(FILES)
+                    .height(Fill)
+                    .on_scroll(|v| Msg::Explorer(Event::Scroll(
+                        FILES,
+                        v.absolute_offset(),
+                        v.bounds().height
+                    )))
+            )
         ]
         .spacing(10)
         .width(e.side_width());
@@ -1404,7 +1507,7 @@ impl Explorer {
             let token = syntax::line(
                 code.line(i),
                 code.tokens.get(i, code.line(i), second || e.java.is_some()),
-                selected,
+                selected && !e.find.is_empty(),
                 folded,
                 theme,
                 CODE_SIZE + zoom,
@@ -1416,9 +1519,15 @@ impl Explorer {
                 },
             );
             let mut bar = container(token).width(Fill).height(height).center_y(height);
-            if selected {
+            if selected && !e.find.is_empty() {
                 bar = bar.style(|_: &Theme| {
                     container::Style::default().background(iced::color!(0xffda76))
+                });
+            } else if e.find.is_empty()
+                && (selected || (hit.is_none() && !second && i == e.active_row()))
+            {
+                bar = bar.style(|t: &Theme| {
+                    container::Style::default().background(t.palette().primary.scale_alpha(0.16))
                 });
             } else if e
                 .browser
@@ -1470,7 +1579,9 @@ impl Explorer {
             });
             lines = lines.push(
                 row![
-                    if second {
+                    if e.prefs.hide_numbers {
+                        Element::from(space().width(0))
+                    } else if second {
                         Element::from(
                             text((i + 1).to_string())
                                 .size(GUTTER_SIZE + zoom)
@@ -1560,17 +1671,21 @@ impl Explorer {
         }
         lines = lines.push(space().height((layout.rows.len() - range.end) as f32 * height));
         let pane: Element<Msg> = (container(
-            scrollable(lines)
-                .direction(Direction::Both {
-                    vertical: Default::default(),
-                    horizontal: Default::default(),
-                })
-                .id(id)
-                .height(Fill)
-                .width(Fill)
-                .on_scroll(move |v| {
-                    Msg::Explorer(Event::Scroll(id, v.absolute_offset(), v.bounds().height))
-                }),
+            e.wheel_area(
+                id,
+                layout.rows.len() as f32 * height,
+                scrollable(lines)
+                    .direction(Direction::Both {
+                        vertical: Default::default(),
+                        horizontal: Default::default(),
+                    })
+                    .id(id)
+                    .height(Fill)
+                    .width(Fill)
+                    .on_scroll(move |v| {
+                        Msg::Explorer(Event::Scroll(id, v.absolute_offset(), v.bounds().height))
+                    }),
+            ),
         )
         .style(move |t: &Theme| {
             if e.prefs.fade == 0 {
@@ -1623,7 +1738,7 @@ impl Explorer {
         ]
         .height(Fill)
         .into();
-        if !second && !e.no_map {
+        if e.show_minimap(second, available_height) {
             row![e.zoom_area(pane), Element::new(strip::Strip::Map(e))]
                 .spacing(4)
                 .height(Fill)
@@ -1638,6 +1753,34 @@ impl Explorer {
 mod tests {
     use super::*;
     use iced::futures::StreamExt;
+    #[test]
+    fn wheel_accumulates_clamps_and_stops_on_navigation() {
+        let mut app = App::new();
+        let e = &mut app.explorer;
+        e.wheel(FILES, -1., 90.);
+        e.wheel(FILES, -1., 90.);
+        let g = e.glide.unwrap();
+        assert_eq!(g.sample(0.), 0.);
+        assert!(g.sample(0.5) > 45.);
+        assert_eq!(g.sample(1.5), 90.);
+        e.wheel(FILES, 4., 90.);
+        assert_eq!(e.glide.unwrap().target, 0.);
+        let _ = app.update(Msg::Page(Page::Explore));
+        assert!(!app.explorer.gliding());
+    }
+    #[test]
+    fn automatic_minimap_and_unsaved_title() {
+        let mut app = App::new();
+        assert!(!app.explorer.show_minimap(false, 600.));
+        app.explorer.layout.rows = (0..200).map(|i| (i, false)).collect();
+        assert!(app.explorer.show_minimap(false, 600.));
+        assert!(!app.explorer.show_minimap(true, 600.));
+        app.explorer.no_map = true;
+        assert!(!app.explorer.show_minimap(false, 600.));
+        let title = app.window_title();
+        app.explorer.dirty = true;
+        assert_ne!(title, app.window_title());
+    }
     #[test]
     fn minimap_jump_keeps_the_entire_last_screen_rendered() {
         let mut app = App::new();

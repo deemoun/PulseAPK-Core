@@ -22,9 +22,17 @@ impl Monitor {
             self.peak = peak_bytes()
         }
     }
-    pub fn label(&self) -> String {
+    pub fn label(&self, apk: Option<(u64, u64)>, classes: &str) -> String {
         let duration = self.start.map_or(self.elapsed, |s| s.elapsed());
-        format!("{} ms  ·  ↑ {} MiB", duration.as_millis(), self.peak >> 20)
+        let usage = format!("{} ms  ·  ↑ {} MiB", duration.as_millis(), self.peak >> 20);
+        if let Some((bytes, count)) = apk {
+            format!(
+                "{usage}\nAPK {:.1} MiB · {classes} {count}",
+                bytes as f64 / 1048576.
+            )
+        } else {
+            usage
+        }
     }
 }
 #[cfg(unix)]
@@ -57,5 +65,9 @@ fn records_completed_jobs() {
     let mut m = Monitor::default();
     m.update(true);
     m.update(false);
+    assert!(
+        m.label(Some((1572864, 42)), "Classes")
+            .contains("APK 1.5 MiB · Classes 42")
+    );
     assert!(m.start.is_none() && m.peak > 0);
 }

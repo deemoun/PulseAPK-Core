@@ -411,7 +411,7 @@ impl App {
         let panel = container(body)
             .width(if tab { 360 } else { 670 })
             .padding(16)
-            .style(design::panel);
+            .style(design::popup);
         let shade = container(space()).center(Fill).style(|_| container::Style {
             background: Some(iced::Color::BLACK.scale_alpha(0.48).into()),
             ..Default::default()

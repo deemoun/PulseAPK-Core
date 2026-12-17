@@ -102,6 +102,13 @@ impl App {
                 add("GoLine", "G", explore.then_some(code(Code::Go)));
                 add("ReplaceText", "H", explore.then_some(code(Code::Replace)));
                 add(
+                    "RichCopy",
+                    "",
+                    (explore && self.explorer.has_code() && !self.explorer.in_archive()).then_some(
+                        explorer::selection::msg(explorer::selection::Action::RichCopy),
+                    ),
+                );
+                add(
                     "CopyLog",
                     "",
                     (!self.console.is_empty()).then_some(Msg::Copy),
@@ -286,7 +293,7 @@ impl App {
                 ))
                 .push(row![
                     space().width(8. + WIDTH * menu as f32),
-                    opaque(container(scrollable(list)).style(design::panel))
+                    opaque(container(scrollable(list)).style(design::popup))
                 ]);
         }
         column![bar, layers].height(Fill).into()

@@ -60,6 +60,7 @@ impl App {
                     Some(i18n::LANGUAGES[self.lang()].1),
                     Msg::Locale
                 )
+                .menu_style(design::dropdown)
                 .width(Fill)
                 .padding(9)
             ]
@@ -79,6 +80,7 @@ impl App {
                         design::THEMES[themes.iter().position(|label| *label == v).unwrap_or(0)]
                     )
                 )
+                .menu_style(design::dropdown)
                 .width(Fill)
                 .padding(9)
             ]
@@ -264,6 +266,7 @@ impl App {
         }
         column![
             section("Appearance", column![appearance]),
+            section("CodeAppearance", self.code_preferences()),
             section("Shortcuts", self.bindings()),
             section("DecodeHeading", decode),
             section("SigningHeading", signing),

@@ -110,7 +110,7 @@ fn main() -> iced::Result {
         App::update,
         App::view,
     )
-    .title(|app: &App| app.tr("AppTitle").to_owned())
+    .title(App::window_title)
     .theme(|app: &App| design::selected(&app.settings.theme_mode))
     .default_font(design::UI)
     .subscription(App::subscription)
@@ -236,6 +236,7 @@ enum Msg {
     Cancel,
     Bound(usize),
     Remap(usize, &'static str),
+    Wheel(&'static str, f32, f32),
     Monitor,
     Tick,
     Done(Option<Job>, Result<Option<PathBuf>, String>),
@@ -426,7 +427,7 @@ impl App {
             Subscription::none()
         };
         Subscription::batch([
-            if self.explorer.dock_animating() {
+            if self.explorer.dock_animating() || self.explorer.gliding() {
                 iced::window::frames().map(|_| Msg::Tick)
             } else {
                 Subscription::none()
@@ -547,12 +548,71 @@ impl App {
         }
     }
 
+    fn diagnostic_button(&self, reason: &str) -> Element<'static, Msg> {
+        button(self.tr("CopyDetails"))
+            .style(design::secondary)
+            .on_press(Msg::CopyInfo(format!(
+                "PulseAPK {} · {} {}\n{}",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                reason
+            )))
+            .into()
+    }
+    fn window_title(&self) -> String {
+        if self.explorer.unsaved() {
+            format!("● {} — {}", self.tr("AppTitle"), self.tr("UnsavedCode"))
+        } else {
+            self.tr("AppTitle").into()
+        }
+    }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
         let hidden = self.explorer.dock_hidden();
+        if matches!(
+            &msg,
+            Msg::Page(_) | Msg::Dropped(_) | Msg::Archive(_) | Msg::Explorer(_)
+        ) && !matches!(&msg, Msg::Explorer(explorer::Event::Scroll(..)))
+        {
+            self.explorer.stop_glide();
+        }
+        let was_full = self.explorer.fullscreen();
+        let frame = matches!(msg, Msg::Tick);
         let task = self.handle(msg);
+        if self.page != Page::Explore || self.overview.visible {
+            self.explorer.exit_fullscreen();
+        }
+        let full = self.explorer.fullscreen();
+        let task = if full != was_full {
+            Task::batch([
+                task,
+                iced::window::oldest().and_then(move |id| {
+                    iced::window::set_mode(
+                        id,
+                        if full {
+                            iced::window::Mode::Fullscreen
+                        } else {
+                            iced::window::Mode::Windowed
+                        },
+                    )
+                }),
+            ])
+        } else {
+            task
+        };
+        let task = if frame && self.explorer.gliding() {
+            Task::batch([task, self.explorer.glide_frame()])
+        } else {
+            task
+        };
         self.explorer.animate_dock(hidden);
-        self.monitor
-            .update(self.running.is_some() || self.explorer.working() || self.explorer.reading());
+        self.monitor.update(
+            self.running.is_some()
+                || self.explorer.working()
+                || self.explorer.reading()
+                || self.overview.loading
+                || self.explorer.indexing(),
+        );
         #[cfg(any(windows, target_os = "macos"))]
         let task = Task::batch([task, self.sync_native()]);
         task
@@ -658,6 +718,7 @@ impl App {
             Msg::Device(event) => return self.device_event(event),
             Msg::Bound(k) => return self.bound(k),
             Msg::Remap(i, k) => self.remap(i, k),
+            Msg::Wheel(id, delta, max) => self.explorer.wheel(id, delta, max),
             Msg::Monitor => self.monitor.toggle(),
             Msg::Tick => {
                 self.drain();
@@ -1535,6 +1596,7 @@ impl App {
                                 .unwrap_or(s)
                         )
                     )
+                    .menu_style(design::dropdown)
                     .placeholder(self.tr("Severity"))
                     .width(Fill),
                     pick_list(
@@ -1553,6 +1615,7 @@ impl App {
                                 .unwrap_or(s)
                         )
                     )
+                    .menu_style(design::dropdown)
                     .placeholder(self.tr("Category"))
                     .width(Fill),
                     button(self.tr("DeviceToolsClear"))
@@ -1804,7 +1867,18 @@ impl App {
                 .font(BOLD)
                 .width(Fill),
             self.monitor.enabled.then(|| iced::widget::tooltip(
-                text(self.monitor.label()).size(13).font(design::CODE),
+                text(
+                    self.monitor.label(
+                        self.overview
+                            .result
+                            .as_ref()
+                            .and_then(|v| v.as_ref().ok())
+                            .map(|i| (i.data.size, i.data.classes)),
+                        self.tr("CodeClass")
+                    )
+                )
+                .size(13)
+                .font(design::CODE),
                 container(text(self.tr("Performance")))
                     .padding(7)
                     .style(design::panel),
@@ -2053,6 +2127,9 @@ impl App {
             let mut status = row![text(&self.status).width(Fill).size(14)]
                 .spacing(8)
                 .align_y(iced::Center);
+            if idle && self.reveal.is_none() {
+                status = status.push(self.diagnostic_button(&self.status));
+            }
             if idle && self.reveal.is_some() {
                 status = status.push(
                     button(self.tr("Open"))

@@ -58,6 +58,7 @@ pub(crate) enum Action {
     Blur,
     Release,
     Copy,
+    RichCopy,
     Find,
     Flag(OptionKey),
     Dismiss,
@@ -180,9 +181,10 @@ impl App {
                     state.dragging = false;
                 }
                 let ctrl = e.browser.ctrl;
-                if right {
-                    e.browser.ctrl = false;
-                }
+                let follow = !right
+                    && click.kind() == iced::advanced::mouse::click::Kind::Double
+                    && token.is_some();
+                e.browser.ctrl = !right && (ctrl || follow);
                 let task = if let Some(range) = token {
                     self.tools_event(tools::Action::Token(i, second, range))
                 } else if second {
@@ -193,6 +195,11 @@ impl App {
                 self.explorer.browser.ctrl = ctrl;
                 if !self.explorer.tools.choices.is_empty() {
                     state.menu = None;
+                }
+                if follow && !self.explorer.tools.symbol.is_empty() {
+                    state.dragging = false;
+                    state.anchor = None;
+                    state.end = None;
                 }
                 self.explorer.selection = state;
                 return task;
@@ -205,6 +212,24 @@ impl App {
             Blur => {
                 e.browser.ctrl = false;
                 e.selection.dragging = false;
+            }
+            RichCopy => {
+                let java = e.editor.is_none() && (e.java.is_some() || e.selection.second);
+                if let Some(value) = e
+                    .selected_text()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| e.editor.as_ref().map(|ed| ed.text()))
+                    .or_else(|| {
+                        e.pane_source(e.selection.second)
+                            .map(|src| src.text.clone())
+                    })
+                {
+                    return syntax::copy_highlighted(
+                        value,
+                        java,
+                        &design::selected(&self.settings.theme_mode),
+                    );
+                }
             }
             Copy => {
                 if let Some(value) = e.selected_text() {
@@ -390,6 +415,7 @@ impl App {
                     ),
                 );
             }
+            commands.insert(0, (self.tr("RichCopy").into(), msg(Action::RichCopy), true));
             for (label, action, enabled) in commands {
                 let modifier = if cfg!(target_os = "macos") {
                     "⌘"
@@ -426,7 +452,7 @@ impl App {
                 )
                 .width(276)
                 .padding(5)
-                .style(design::panel),
+                .style(design::popup),
             );
             let pad = iced::Padding::default()
                 .top(point.y.clamp(0., (size.height - 360.).max(0.)))
