@@ -68,7 +68,7 @@ pub(crate) fn msg(a: Action) -> Msg {
 #[derive(Default)]
 pub(super) struct State {
     pub second: bool,
-    anchor: Option<Pos>,
+    pub(super) anchor: Option<Pos>,
     end: Option<Pos>,
     pub dragging: bool,
     click: Option<iced::advanced::mouse::Click>,
@@ -101,7 +101,7 @@ fn word_at(line: &str, n: usize) -> Option<Range<usize>> {
 }
 
 impl Explorer {
-    fn pane_source(&self, second: bool) -> Option<&Source> {
+    pub(super) fn pane_source(&self, second: bool) -> Option<&Source> {
         if second {
             self.browser.other.as_ref().map(|s| &s.src)
         } else {
@@ -257,7 +257,7 @@ impl App {
             let mut list = iced::widget::column![].spacing(2);
             let method = e.current_method().is_some();
             let symbol = !e.tools.symbol.is_empty();
-            let commands = if e.editor.is_some() {
+            let mut commands = if e.editor.is_some() {
                 use lines::Command::*;
                 vec![
                     (
@@ -361,6 +361,27 @@ impl App {
                     ),
                 ]
             };
+            if let Some(id) = e.selected {
+                let path = e.signature().unwrap_or_else(|| e.tab_name(id).to_string());
+                commands.insert(
+                    0,
+                    (
+                        self.tr("CopyPath").to_owned(),
+                        Msg::Archive(archive::Action::Copy(path)),
+                        true,
+                    ),
+                );
+            }
+            if let Some(key) = e.resource_key() {
+                commands.insert(
+                    0,
+                    (
+                        self.tr("GoResource").to_owned(),
+                        Msg::Archive(archive::Action::Resource(key)),
+                        true,
+                    ),
+                );
+            }
             for (label, action, enabled) in commands {
                 let modifier = if cfg!(target_os = "macos") {
                     "⌘"

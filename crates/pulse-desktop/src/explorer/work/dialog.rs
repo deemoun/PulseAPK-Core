@@ -3,6 +3,7 @@ use iced::widget::column;
 use iced::widget::{opaque, stack};
 
 pub(super) enum Dialog {
+    Quit,
     Close(usize),
     Group(usize, bool),
     Replace {
@@ -50,6 +51,13 @@ impl Workspace {
     }
 }
 impl App {
+    pub(crate) fn confirm_quit(&mut self) -> bool {
+        if !self.explorer.dirty {
+            return false;
+        }
+        self.explorer.work.dialog = Some(Dialog::Quit);
+        true
+    }
     pub(crate) fn work_prompt(&self) -> bool {
         self.explorer.work.dialog.is_some()
     }
@@ -66,7 +74,7 @@ impl App {
         .spacing(10);
         let mut body = column![].spacing(12);
         match dialog {
-            Dialog::Close(_) | Dialog::Group(..) => {
+            Dialog::Quit | Dialog::Close(_) | Dialog::Group(..) => {
                 body = body.push(text(self.tr("SaveBeforeClose")).font(BOLD).size(20));
                 if let Some(class) = self
                     .explorer

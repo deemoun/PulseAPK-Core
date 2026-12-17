@@ -105,6 +105,7 @@ impl App {
                     }
                 }
                 add("ToggleRail", "", Some(Msg::Rail));
+                add("Performance", "", Some(Msg::Monitor));
                 if explore {
                     use explorer::studio::{self, Action as Panel};
                     for (key, cmd) in [
@@ -154,6 +155,11 @@ impl App {
                         Some(Msg::Page(Tool(Job::Devices))),
                     );
                 }
+                add(
+                    "ResetLayout",
+                    "",
+                    Some(Msg::Archive(explorer::archive::Action::Reset)),
+                );
                 add("MenuSettings", "8", Some(Msg::Page(Tool(Job::Check))));
             }
             _ => {

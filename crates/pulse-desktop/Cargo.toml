@@ -44,3 +44,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSD
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 muda = { version = "=0.17.1", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

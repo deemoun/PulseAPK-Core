@@ -134,10 +134,30 @@ impl Explorer {
             |e| e.cursor().position.line,
         )
     }
-    fn signature(&self) -> Option<String> {
+    pub(super) fn signature(&self) -> Option<String> {
         let name = self.tab_name(self.selected?);
-        let s = self.snapshot_text()?;
-        let method = current(&s, self.review_row())?;
+        let text = self.editor.as_ref().map(|ed| ed.text());
+        let s = text
+            .as_deref()
+            .or_else(|| self.source.as_ref().map(|s| s.text.as_str()))?;
+        let row = if self.editor.is_none()
+            && self.selection.menu.is_some()
+            && let Some(pos) = self.selection.anchor
+        {
+            if self.selection.second {
+                self.browser
+                    .other
+                    .as_ref()?
+                    .map
+                    .smali_line(pos.0 + 1)?
+                    .saturating_sub(1)
+            } else {
+                self.smali_row(pos.0)
+            }
+        } else {
+            self.review_row()
+        };
+        let method = current(s, row)?;
         Some(format!("L{};->{}", name.replace('.', "/"), method.key))
     }
     fn goto_smali(&mut self, n: usize) {

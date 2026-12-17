@@ -8,6 +8,8 @@ use std::{
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub(super) struct Bookmark {
+    #[serde(default)]
+    pub archive: archive::Saved,
     pub digest: String,
     pub selected: Option<usize>,
     pub filter: String,
@@ -219,6 +221,7 @@ impl App {
         self.explorer.remember_tab();
         let e = &self.explorer;
         let bookmark = e.resume.clone().unwrap_or_else(|| Bookmark {
+            archive: e.archive.save(),
             digest: e
                 .index
                 .as_ref()

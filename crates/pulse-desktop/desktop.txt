@@ -386,3 +386,9 @@ ArchiveSearch|Search files, XML, resources and Smali|Поиск по файла�
 ArchivePartial|Partial results · skipped or limited entries|Неполные результаты · есть пропуски или ограничения|Неповні результати · є пропуски або обмеження|Resultados parciales|部分结果|Unvollständige Ergebnisse|Résultats partiels|Resultados parciais|نتائج جزئية
 SmaliComplete|Complete Smali|Дополнить Smali|Доповнити Smali|Completar Smali|补全 Smali|Smali vervollständigen|Compléter Smali|Completar Smali|إكمال Smali
 CodeOpacity|Editor opacity|Непрозрачность редактора|Непрозорість редактора|Opacidad del editor|编辑器不透明度|Deckkraft des Editors|Opacité de l’éditeur|Opacidade do editor|عتامة المحرر
+
+ExtractEntry|Extract…|Извлечь…|Витягти…|Extraer…|提取…|Entpacken…|Extraire…|Extrair…|استخراج…
+CopyPath|Copy path|Копировать путь|Копіювати шлях|Copiar ruta|复制路径|Pfad kopieren|Copier le chemin|Copiar caminho|نسخ المسار
+GoResource|Go to resource|Перейти к ресурсу|Перейти до ресурсу|Ir al recurso|转到资源|Zur Ressource|Accéder à la ressource|Ir para o recurso|انتقل إلى المورد
+ResetLayout|Reset layout|Сбросить расположение панелей|Скинути розташування панелей|Restablecer diseño|重置布局|Layout zurücksetzen|Réinitialiser la disposition|Redefinir layout|إعادة ضبط التخطيط
+Performance|Task duration and peak memory|Время операции и пик памяти|Час операції та пік пам’яті|Duración y memoria máxima|任务耗时和峰值内存|Dauer und Spitzenspeicher|Durée et pic mémoire|Duração e pico de memória|مدة المهمة وذروة الذاكرة

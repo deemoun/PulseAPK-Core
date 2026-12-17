@@ -317,8 +317,12 @@ impl App {
             let dialog = e.work.dialog.take();
             e.work.save_error = None;
             match (dialog, a) {
-                (Some(pending @ (Dialog::Close(_) | Dialog::Group(..))), Resolve(save)) => {
+                (
+                    Some(pending @ (Dialog::Quit | Dialog::Close(_) | Dialog::Group(..))),
+                    Resolve(save),
+                ) => {
                     let close = match pending {
+                        Dialog::Quit => CloseCurrent,
                         Dialog::Close(id) if Some(id) == e.selected => Close(id),
                         Dialog::Group(id, right) => CloseGroup(id, right),
                         _ => return Task::none(),
@@ -337,6 +341,9 @@ impl App {
                         return Task::none();
                     }
                     self.explorer.dirty = false;
+                    if matches!(pending, Dialog::Quit) {
+                        return self.update(Msg::Close);
+                    }
                     return self.work_event(close);
                 }
                 (Some(Dialog::Replace { .. }), Resolve(true)) => e.replace_action(CommitAll),
@@ -640,11 +647,15 @@ impl App {
         }
         let mut body = column![
             iced::widget::row![
-                scrollable(tabs.padding([3, 4]))
-                    .direction(Direction::Horizontal(Default::default()))
-                    .id("open-classes")
-                    .width(Fill)
-                    .height(44),
+                archive::tab_strip(
+                    scrollable(tabs.padding([3, 4]))
+                        .direction(Direction::Horizontal(Default::default()))
+                        .id("open-classes")
+                        .width(Fill)
+                        .height(44)
+                        .into(),
+                    e.dragging_tab()
+                ),
                 design::tool(
                     "M12 4v16M4 12h16",
                     self.tr("NewClassTab"),
@@ -831,6 +842,19 @@ mod interaction_tests {
         assert_eq!(contents(&app), "he👋👋o мир");
         let _ = app.work_event(Action::Travel(false));
         assert_eq!(contents(&app), "hello мир");
+    }
+    #[test]
+    fn dirty_window_close_does_not_discard_on_cancel() {
+        let mut app = editor();
+        app.session = None;
+        insert(&mut app, '!');
+        let _ = app.update(Msg::Close);
+        assert!(app.work_prompt() && app.explorer.dirty);
+        let _ = app.work_event(Action::Escape);
+        assert!(app.explorer.dirty && !app.work_prompt());
+        let _ = app.update(Msg::Close);
+        let _ = app.work_event(Action::Resolve(false));
+        assert!(!app.explorer.dirty && !app.work_prompt());
     }
     #[test]
     fn dirty_close_cancel_failed_save_and_discard() {

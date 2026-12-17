@@ -230,6 +230,7 @@ pub(super) struct Links<'a> {
     pub prefs: appearance::Prefs,
     pub selection: Option<Range<usize>>,
     pub word: &'a str,
+    pub pattern: Option<&'a regex::Regex>,
 }
 pub(super) fn identifiers(raw: &str, java: bool) -> Vec<Token> {
     let mut out = Vec::new();
@@ -282,16 +283,29 @@ pub(super) fn line<'a>(
     links: Links<'_>,
 ) -> Element<'a, Msg> {
     let mut spans = vec![];
+    let hits: Vec<_> = links
+        .pattern
+        .into_iter()
+        .flat_map(|p| p.find_iter(raw))
+        .filter(|m| !m.is_empty())
+        .map(|m| m.range())
+        .collect();
+    let mut cuts = Vec::with_capacity(6);
     for (r, k) in tokens.iter() {
-        let mut cuts = [r.start, r.end, r.end, r.end];
+        cuts.clear();
+        cuts.extend([r.start, r.end]);
+        let rest = &hits[hits.partition_point(|m| m.end <= r.start)..];
+        for m in rest.iter().take_while(|m| m.start < r.end) {
+            cuts.extend([m.start.max(r.start), m.end.min(r.end)]);
+        }
         if let Some(sel) = &links.selection {
-            for (idx, x) in [sel.start, sel.end].into_iter().enumerate() {
+            for x in [sel.start, sel.end] {
                 if r.contains(&x) && raw.is_char_boundary(x) {
-                    cuts[2 + idx] = x;
+                    cuts.push(x);
                 }
             }
         }
-        let edges = if links.selection.is_some() {
+        let edges = if cuts.len() > 2 {
             cuts.sort_unstable();
             &cuts[..]
         } else {
@@ -315,6 +329,11 @@ pub(super) fn line<'a>(
                 s = s
                     .background(t.palette().primary)
                     .color(t.extended_palette().primary.base.text)
+            } else if hits
+                .get(hits.partition_point(|m| m.end <= a))
+                .is_some_and(|m| m.contains(&a))
+            {
+                s = s.background(color!(0xffc04d)).color(Color::BLACK)
             } else if !links.word.is_empty() && &raw[r.clone()] == links.word {
                 s = s.background(t.palette().primary.scale_alpha(0.34))
             }

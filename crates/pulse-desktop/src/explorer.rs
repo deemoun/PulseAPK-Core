@@ -521,6 +521,13 @@ impl App {
                             ]);
                         }
                         e.edits = edits;
+                        if index.classes.is_empty()
+                            && let Some(saved) =
+                                e.resume.take().filter(|r| r.digest == index.digest)
+                        {
+                            e.index = Some(index);
+                            return e.archive.resume(saved.archive, PathBuf::from(&self.apk));
+                        }
                         e.resume = e.resume.take().filter(|r| {
                             r.digest == index.digest
                                 && r.selected.is_some_and(|id| id < index.classes.len())
@@ -568,8 +575,13 @@ impl App {
                             if let Some(r) = &e.resume {
                                 e.files.offset.y = r.list;
                             }
+                            let restore = e.resume.as_ref().map(|r| r.archive.clone());
+                            let archive = restore.map_or_else(Task::none, |saved| {
+                                e.archive.resume(saved, PathBuf::from(&self.apk))
+                            });
                             let task = self.explorer_event(Event::Select(first));
                             return Task::batch([
+                                archive,
                                 task,
                                 operation::scroll_to(FILES, self.explorer.files.offset),
                             ]);
@@ -1323,6 +1335,7 @@ impl Explorer {
                     prefs: e.prefs,
                     selection: e.selection.span(second, i, code.line(i).len()),
                     word: &e.occurrence,
+                    pattern: e.options.pattern.as_ref(),
                 },
             );
             let mut bar = container(token).width(Fill).height(height).center_y(height);

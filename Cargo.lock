@@ -3630,6 +3630,7 @@ dependencies = [
  "iced",
  "iced_runtime",
  "image",
+ "libc",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -3645,6 +3646,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
  "winresource",
  "zip",
 ]

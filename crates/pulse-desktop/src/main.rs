@@ -13,6 +13,7 @@ mod navigation;
 mod overview_ui;
 mod palette;
 mod patch_ui;
+mod performance;
 mod scan_details;
 mod settings_ui;
 mod source_debug;
@@ -232,6 +233,7 @@ enum Msg {
     PrepareProject,
     Start(Job),
     Cancel,
+    Monitor,
     Tick,
     Done(Option<Job>, Result<Option<PathBuf>, String>),
     ConsoleFilter(String),
@@ -286,6 +288,7 @@ struct App {
     menu_cursor: Option<usize>,
     console_open: Option<bool>,
     console_filter: String,
+    monitor: performance::Monitor,
     running: Option<Running>,
 }
 
@@ -360,6 +363,7 @@ impl App {
             menu_cursor: None,
             console_open: None,
             console_filter: String::new(),
+            monitor: Default::default(),
             running: None,
         }
     }
@@ -445,6 +449,12 @@ impl App {
             } else {
                 Subscription::none()
             },
+            if self.explorer.edge_scroll() {
+                iced::time::every(Duration::from_millis(40))
+                    .map(|_| Msg::Archive(explorer::archive::Action::Scroll))
+            } else {
+                Subscription::none()
+            },
             if self.explorer.archive_dragging() {
                 iced::event::listen_with(|event, _, _| match event {
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
@@ -473,14 +483,17 @@ impl App {
             },
             if self.page == Explore
                 && !self.overview.visible
-                && !self.explorer.in_archive()
                 && self.menu.is_none()
                 && !self.show_prompt()
                 && !self.work_prompt()
                 && self.palette.is_none()
                 && self.running.is_none()
             {
-                iced::event::listen_with(explorer::browser::keys)
+                if self.explorer.in_archive() {
+                    iced::event::listen_with(explorer::archive::keys)
+                } else {
+                    iced::event::listen_with(explorer::browser::keys)
+                }
             } else {
                 Subscription::none()
             },
@@ -524,6 +537,8 @@ impl App {
         let hidden = self.explorer.dock_hidden();
         let task = self.handle(msg);
         self.explorer.animate_dock(hidden);
+        self.monitor
+            .update(self.running.is_some() || self.explorer.working() || self.explorer.reading());
         #[cfg(any(windows, target_os = "macos"))]
         let task = Task::batch([task, self.sync_native()]);
         task
@@ -609,7 +624,7 @@ impl App {
                 }
                 return Task::none();
             }
-            Msg::Close if self.work_prompt() => return Task::none(),
+            Msg::Close if self.work_prompt() || self.confirm_quit() => return Task::none(),
             Msg::Close => {
                 if !self.save_editor() {
                     return Task::none();
@@ -627,6 +642,7 @@ impl App {
             Msg::Debugger(event) => return self.debugger_event(event),
             Msg::Fixture(event) => return self.fixture_event(event),
             Msg::Device(event) => return self.device_event(event),
+            Msg::Monitor => self.monitor.toggle(),
             Msg::Tick => {
                 self.drain();
                 if self.debug.is_some() && self.running.as_ref().is_some_and(|r| r.stop.is_some()) {
@@ -1764,7 +1780,14 @@ impl App {
             text(if welcome { self.tr("Welcome") } else { title })
                 .size(if self.page == Explore { 21 } else { 27 })
                 .font(BOLD)
-                .width(Fill)
+                .width(Fill),
+            self.monitor.enabled.then(|| iced::widget::tooltip(
+                text(self.monitor.label()).size(13).font(design::CODE),
+                container(text(self.tr("Performance")))
+                    .padding(7)
+                    .style(design::panel),
+                iced::widget::tooltip::Position::Bottom
+            ))
         ]
         .spacing(10)
         .align_y(iced::Center);
