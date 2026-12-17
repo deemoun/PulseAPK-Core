@@ -28,6 +28,12 @@ use pulse_workflows::reports::scanner::Location;
 use std::ops::Range;
 
 const FILES: &str = "explore-files";
+const STICKY_HEIGHT: f32 = 24.;
+const PANE_PADDING: f32 = 12.;
+fn map_viewport(height: f32) -> f32 {
+    (height - STICKY_HEIGHT - 2. * PANE_PADDING).max(0.)
+}
+
 const SOURCE: &str = "explore-source";
 const CLASS_HEIGHT: f32 = 51.;
 // Logical pixels. Virtual scrolling and source jumps use the same row height.
@@ -120,8 +126,17 @@ struct Position {
 }
 impl Position {
     fn visible(&self, total: usize, h: f32) -> Range<usize> {
-        let start = ((self.offset.y / h) as usize).saturating_sub(4).min(total);
-        start..(start + (self.height.max(1200.) / h) as usize + 10).min(total)
+        // Iced clamps scroll requests at EOF. Shift the virtual window back
+        // as well, even before the first viewport notification arrives.
+        let window = (self.height.max(1200.) / h).ceil() as usize + 10;
+        let start = ((self.offset.y / h) as usize)
+            .saturating_sub(4)
+            .min(total.saturating_sub(window));
+        start..(start + window).min(total)
+    }
+    fn target_y(&self, row: usize, total: usize, h: f32) -> f32 {
+        let requested = row.saturating_sub(4) as f32 * h;
+        requested.min((total as f32 * h - self.height).max(0.))
     }
 }
 
@@ -265,7 +280,11 @@ impl Explorer {
         self.reveal(n);
         self.code.offset = AbsoluteOffset {
             x: 0.,
-            y: self.layout.position(n).saturating_sub(4) as f32 * self.height(),
+            y: self.code.target_y(
+                self.layout.position(n),
+                self.layout.rows.len(),
+                self.height(),
+            ),
         };
         operation::scroll_to(SOURCE, self.code.offset)
     }
@@ -449,7 +468,9 @@ impl App {
                     e.work.reset_panel();
                     let n = content.cursor().position.line;
                     e.reveal(n);
-                    e.code.offset.y = e.layout.position(n).saturating_sub(4) as f32 * e.height();
+                    e.code.offset.y =
+                        e.code
+                            .target_y(e.layout.position(n), e.layout.rows.len(), e.height());
                     return operation::scroll_to(SOURCE, e.code.offset);
                 }
                 e.browser.split = false;
@@ -1514,7 +1535,7 @@ impl Explorer {
                 )
             }
         })
-        .padding(12))
+        .padding(PANE_PADDING))
         .into();
         let first = layout.original((pos.offset.y / height) as usize);
         let method = layout
@@ -1545,6 +1566,8 @@ impl Explorer {
             )
             .style(design::toolbar)
             .width(Fill)
+            .height(STICKY_HEIGHT)
+            .clip(true)
             .padding([4, 9]),
             pane
         ]
@@ -1565,6 +1588,39 @@ impl Explorer {
 mod tests {
     use super::*;
     use iced::futures::StreamExt;
+    #[test]
+    fn minimap_jump_keeps_the_entire_last_screen_rendered() {
+        let mut app = App::new();
+        for total in [3, 76, 10000] {
+            app.explorer.source = Some(Arc::new(Source::new("return;\n".repeat(total)).unwrap()));
+            app.explorer.layout.rows = (0..total).map(|i| (i, false)).collect();
+            for viewport in [535., 1540.] {
+                for ratio in [0.93, 1., 0., 0.5, 1.] {
+                    let _ = app.extra_event(extra::Action::Map(ratio, viewport));
+                    let e = &app.explorer;
+                    let h = e.height();
+                    let max_y = (total as f32 * h - viewport).max(0.);
+                    let y = e.code.offset.y;
+                    assert!(y <= max_y);
+                    let range = e.code.visible(total, h);
+                    assert!(range.start as f32 * h <= y);
+                    assert!(range.end == total || range.end as f32 * h >= y + viewport);
+                    assert!(range.contains(&e.matches[0]));
+                    if ratio == 1. {
+                        assert_eq!(y, max_y);
+                    }
+                }
+            }
+        }
+        let mut pending = Position::default();
+        pending.offset.y = 66. * 21.;
+        // A stale requested offset must still cover the viewport Iced actually displays.
+        let rendered = pending.visible(76, 21.);
+        let first_on_screen = ((76. * 21. - 535.) / 21_f32).floor() as usize;
+        assert!(rendered.start <= first_on_screen);
+        assert_eq!(rendered.end, 76);
+    }
+
     pub(super) async fn finish(app: &mut App, task: Task<Msg>) {
         let mut queue = vec![task];
         while let Some(task) = queue.pop() {

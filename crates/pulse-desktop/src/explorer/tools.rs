@@ -1380,9 +1380,9 @@ mod tests {
         let _ = restored.extra_event(X::Mark(id, n));
         assert!(restored.explorer.library.marks.is_empty());
         let _ = restored.extra_event(X::ToggleMap);
-        let _ = restored.extra_event(X::Map(0.));
+        let _ = restored.extra_event(X::Map(0., 535.));
         assert_eq!(restored.explorer.matches, [0]);
-        let _ = restored.extra_event(X::Map(1.));
+        let _ = restored.extra_event(X::Map(1., 535.));
         assert_eq!(
             restored.explorer.matches[0] + 1,
             restored.explorer.source.as_ref().unwrap().rows.len()
@@ -1961,7 +1961,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(path_out).unwrap(), java);
-        let _ = app.extra_event(extra::Action::Map(0.5));
+        let _ = app.extra_event(extra::Action::Map(0.5, 535.));
         let line = app.explorer.matches[0];
         let _ = app.extra_event(extra::Action::Mark(id, line));
         let _ = app.browse(browser::Action::Tab(browser::Tab::Marks));

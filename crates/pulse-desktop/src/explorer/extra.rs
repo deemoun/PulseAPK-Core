@@ -29,7 +29,7 @@ pub(crate) enum Action {
     Export,
     Done(u64, Result<PathBuf, String>),
     Width(f32),
-    Map(f32),
+    Map(f32, f32),
     ToggleMap,
     Style(pulse_dex::JavaStyle),
 }
@@ -161,6 +161,71 @@ impl Explorer {
         label
     }
 }
+fn crumb_width(label: &str) -> f32 {
+    use iced::advanced::text::{self as txt, Paragraph};
+    type P = <iced::Renderer as txt::Renderer>::Paragraph;
+    P::with_text(txt::Text {
+        content: label,
+        bounds: iced::Size::INFINITE,
+        size: 13.into(),
+        font: MEDIUM,
+        line_height: Default::default(),
+        align_x: txt::Alignment::Left,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: txt::Shaping::Advanced,
+        wrapping: txt::Wrapping::None,
+    })
+    .min_width()
+}
+
+fn fit_crumb(path: &str, width: f32) -> String {
+    // The row allocates space for the controls before measuring this label.
+    let available = width - 2.;
+    let len = path.chars().take(257).count();
+    if len <= 256 && crumb_width(path) <= available {
+        return path.to_owned();
+    }
+    if available < crumb_width("…") {
+        return String::new();
+    }
+    let mut best = String::from("…");
+    let mut low = 1;
+    let mut high = len.saturating_sub(1) / 2;
+    while low <= high {
+        let mid = (low + high) / 2;
+        let candidate = short(path, mid * 2);
+        if crumb_width(&candidate) <= available {
+            best = candidate;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    best
+}
+
+#[test]
+fn breadcrumb_fits_remaining_toolbar_width() {
+    let path = "android.support.v4.app › INotificationSideChannel$Stub$Proxy";
+    for label in [
+        path,
+        "例子 › ОченьДлинныйКласс › метод()",
+        "WWWWWWWWWWWW",
+        "A",
+    ] {
+        for width in [0., 8., 36., 96., 220., 324., 580.] {
+            let fitted = fit_crumb(label, width);
+            assert!(
+                fitted.is_empty() || crumb_width(&fitted) <= width,
+                "{fitted} at {width}"
+            );
+        }
+        assert_eq!(fit_crumb(label, 900.), label);
+    }
+    let compact = fit_crumb(path, 324.);
+    assert!(compact.contains('…') && compact.ends_with("$Proxy"));
+}
+
 pub(super) async fn write_java(file: rfd::FileHandle, contents: &str) -> Result<PathBuf, String> {
     let path = file.path().to_path_buf();
     if !path
@@ -202,7 +267,8 @@ impl App {
             Width(w) => e.panel = w.clamp(164., 460.),
             Style(style) => return e.change_style(style),
             ToggleMap => e.no_map = !e.no_map,
-            Map(ratio) => {
+            Map(ratio, viewport) => {
+                e.code.height = viewport;
                 let count = e.layout.rows.len();
                 if count != 0 {
                     let target = e
@@ -313,11 +379,19 @@ impl App {
         let index = e.index.as_ref().unwrap();
         let full = format!("{}  •  {}", index.dex_names[index.classes[id].dex], path);
         iced::widget::tooltip(
-            text(short(&path, 58))
-                .size(13)
-                .width(Fill)
-                .font(MEDIUM)
-                .wrapping(iced::widget::text::Wrapping::None),
+            container(
+                iced::widget::responsive(move |size| {
+                    text(fit_crumb(&path, size.width))
+                        .size(13)
+                        .font(MEDIUM)
+                        .shaping(iced::advanced::text::Shaping::Advanced)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                        .into()
+                })
+                .height(18),
+            )
+            .width(Fill)
+            .clip(true),
             container(text(full).size(13))
                 .padding(6)
                 .style(design::panel),

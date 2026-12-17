@@ -262,7 +262,10 @@ impl Explorer {
         };
         let n = p.nearest(line);
         p.highlight = Some(n);
-        self.browser.second.offset.y = p.layout.position(n).saturating_sub(4) as f32 * height;
+        self.browser.second.offset.y =
+            self.browser
+                .second
+                .target_y(p.layout.position(n), p.layout.rows.len(), height);
         operation::scroll_to(SECOND, self.browser.second.offset)
     }
     fn place(&self) -> Option<Place> {

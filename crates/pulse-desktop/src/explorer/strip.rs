@@ -134,9 +134,10 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
                 Self::Divider(_, right) => Action::Width(
                     (point.x - drag.unwrap_or_default()) * if *right { -1. } else { 1. },
                 ),
-                Self::Map(_) => {
-                    Action::Map(((point.y - bounds.y) / bounds.height.max(1.)).clamp(0., 1.))
-                }
+                Self::Map(_) => Action::Map(
+                    ((point.y - bounds.y) / bounds.height.max(1.)).clamp(0., 1.),
+                    super::map_viewport(bounds.height),
+                ),
             };
             shell.publish(extra::msg(a));
             shell.capture_event()
@@ -262,7 +263,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
             );
         }
         let unit = step / e.height();
-        let h = (e.code.height.max(e.height()) * unit).clamp(1., b.height);
+        let h = (super::map_viewport(b.height).max(e.height()) * unit).clamp(1., b.height);
         rect(
             0.,
             (e.code.offset.y * unit).min(b.height - h),
