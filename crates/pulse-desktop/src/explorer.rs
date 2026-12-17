@@ -703,6 +703,9 @@ impl App {
                         };
                         e.index = Some(index);
                         e.filter();
+                        if let Some(q) = self.resources.lookup.take() {
+                            return self.resource_lookup(q);
+                        }
                         if e.resume.is_some() || !e.filtered.is_empty() {
                             e.files.offset.y = first.saturating_sub(2) as f32 * CLASS_HEIGHT;
                             if let Some(r) = &e.resume {
@@ -1387,7 +1390,7 @@ impl App {
         if e.source.is_some() {
             right = right.push(self.review_bar())
         }
-        let can_build = idle && e.has_changes();
+        let can_build = idle && (e.has_changes() || self.resources.changed());
         let signer = if self.settings.custom_keystore.is_some() {
             self.tr("CustomKey")
         } else if self.settings.use_uber_signer {
@@ -1749,6 +1752,19 @@ impl Explorer {
     }
 }
 
+impl App {
+    pub(crate) fn resource_lookup(&mut self, q: String) -> Task<Msg> {
+        let navigate = self.navigate(Explore);
+        if self.explorer.index.is_none() {
+            self.resources.lookup = Some(q);
+            return navigate;
+        }
+        self.explorer.global = true;
+        let _ = self.tools_event(tools::Action::Scope(pulse_dex::Scope::Line));
+        let _ = self.tools_event(tools::Action::Query(q));
+        Task::batch([navigate, self.tools_event(tools::Action::Search)])
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

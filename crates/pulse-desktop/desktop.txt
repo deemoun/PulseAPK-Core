@@ -427,3 +427,15 @@ ResourceRecords|Records|Записи|Записи|Registros|记录|Einträge|Ent
 ResourceLink|Linked resources|Связанные ресурсы|Пов’язані ресурси|Recursos vinculados|关联资源|Verknüpfte Ressourcen|Ressources liées|Recursos vinculados|الموارد المرتبطة
 ResourceRaw|Raw bytes|Исходные байты|Вихідні байти|Bytes originales|原始字节|Rohdaten|Octets bruts|Bytes originais|البايتات الأصلية
 ResourcePreview|Preview|Просмотр|Перегляд|Vista previa|预览|Vorschau|Aperçu|Prévia|معاينة
+ResourceReplaceHint|Select a file to replace|Выбери файл для замены|Виберіть файл для заміни|Selecciona un archivo para sustituir|选择要替换的文件|Datei zum Ersetzen auswählen|Sélectionner un fichier à remplacer|Selecione um arquivo para substituir|حدد ملفًا لاستبداله
+ResourceSwitch|Switch APK? Saved changes stay with this APK. Unsaved input will be lost.|Сменить APK? Сохранённые правки останутся у этого APK. Несохранённый ввод будет потерян.|Змінити APK? Незбережений текст буде втрачено.|¿Cambiar de APK? Se perderá el texto sin guardar.|切换 APK？未保存的内容将丢失。|APK wechseln? Ungespeicherter Text geht verloren.|Changer d’APK ? Le texte non enregistré sera perdu.|Trocar APK? Texto não salvo será perdido.|تبديل APK؟ ستفقد النص غير المحفوظ.
+ResourceClear|Revert all resource changes?|Отменить все изменения ресурсов?|Скасувати всі зміни ресурсів?|¿Revertir todos los recursos?|还原所有资源更改？|Alle Ressourcen zurücksetzen?|Annuler toutes les modifications des ressources ?|Reverter todos os recursos?|التراجع عن كل تغييرات الموارد؟
+ResImport|Import changes|Импорт правок|Імпорт змін|Importar cambios|导入更改|Änderungen importieren|Importer les modifications|Importar alterações|استيراد التغييرات
+ResExport|Export changes|Экспорт правок|Експорт змін|Exportar cambios|导出更改|Änderungen exportieren|Exporter les modifications|Exportar alterações|تصدير التغييرات
+ResInstall|Build & install|Собрать и установить|Зібрати й установити|Compilar e instalar|构建并安装|Erstellen und installieren|Compiler et installer|Compilar e instalar|إنشاء وتثبيت
+ResValues|Strings & colors|Строки и цвета|Рядки й кольори|Textos y colores|字符串和颜色|Texte und Farben|Textes et couleurs|Textos e cores|النصوص والألوان
+ResDensities|Replace all densities|Заменить для всех плотностей|Замінити для всіх щільностей|Sustituir en todas las densidades|替换所有密度|Für alle Dichten ersetzen|Remplacer toutes les densités|Substituir em todas as densidades|استبدال جميع الكثافات
+ResRevert|Revert file|Вернуть оригинал|Відновити файл|Restaurar archivo|恢复文件|Datei zurücksetzen|Restaurer le fichier|Restaurar arquivo|استعادة الملف
+ResBefore|Original|Оригинал|Оригінал|Original|原始|Original|Original|Original|الأصل
+ResAfter|Modified|После изменений|Змінено|Modificado|修改后|Geändert|Modifié|Modificado|المعدّل
+ResourceIcon|App icon|Иконка приложения|Значок застосунку|Icono de la app|应用图标|App-Symbol|Icône de l’application|Ícone do aplicativo|أيقونة التطبيق

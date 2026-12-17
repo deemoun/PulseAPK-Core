@@ -5,6 +5,7 @@ use pulse_inspect::{
     deep::{Document, Preview, Session},
     desktop::Key,
 };
+use pulse_platform::project::repack::{self, Changes};
 use std::io::{Read, Write};
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -13,6 +14,9 @@ fn err(e: impl std::fmt::Display) -> String {
 
 #[derive(Debug)]
 pub(crate) struct Library {
+    pub digest: String,
+    pub icons: Vec<String>,
+    pub restored: Changes,
     pub largest: Vec<usize>,
     pub files: Vec<pulse_inspect::Entry>,
     pub tech: Vec<String>,
@@ -22,6 +26,13 @@ pub(crate) struct Library {
 #[derive(Debug, Default)]
 pub(crate) struct Detail {
     pub text: String,
+    pub source: bool,
+    pub cells: Vec<assets::Cell>,
+    pub mesh: Option<Arc<pulse_inspect::deep::Geometry>>,
+    pub original: Option<String>,
+    pub before: Option<iced::widget::image::Handle>,
+    pub audio: Option<Arc<Vec<u8>>>,
+    pub ids: Vec<u32>,
     pub decoded: Option<&'static str>,
     pub selected: Option<usize>,
     pub doc: Option<Arc<Document>>,
@@ -32,6 +43,7 @@ pub(crate) struct Detail {
 #[derive(Debug)]
 pub(crate) enum Output {
     Library(Library),
+    Changed(Changes),
     Detail(Detail),
     Matches(Vec<(String, String, Option<Key>)>, bool),
     Saved(PathBuf),
@@ -39,8 +51,12 @@ pub(crate) enum Output {
 #[derive(Debug, Clone)]
 pub(crate) enum Job {
     Load,
+    Resume(PathBuf),
+    Modify(String, assets::Op, Changes, String, Option<PathBuf>),
+    Edited(String, Arc<Vec<u8>>),
     File(String, Option<Key>),
     Hex(String),
+    EditedHex(Arc<Vec<u8>>),
     Search(String),
     Framework(&'static str),
     Unity(String, i64, &'static str),
@@ -173,7 +189,8 @@ fn unity(s: &Session<'_>, p: &str, id: i64, kind: &str) -> Result<Detail> {
             let b = s.audio(p, id)?;
             let ext = if b.starts_with(b"OggS") { "ogg" } else { "wav" };
             let mut d = json(&s.waveform(p, id, 64)?)?;
-            d.export = Some((ext, Arc::new(b)));
+            d.audio = Some(Arc::new(b));
+            d.export = Some((ext, d.audio.clone().unwrap()));
             Ok(d)
         }
         "Mesh" => {
@@ -186,6 +203,7 @@ fn unity(s: &Session<'_>, p: &str, id: i64, kind: &str) -> Result<Detail> {
                 m.uv.len()
             ));
             d.export = Some(("glb", Arc::new(m.glb()?)));
+            d.mesh = Some(Arc::new(m.geometry));
             Ok(d)
         }
         "Material" => json(&(s.material(p, id)?, s.material_properties(p, id)?)),
@@ -262,13 +280,39 @@ fn preview(apk: &mut PulseInspect, p: &str, key: Option<Key>, stop: &Control) ->
     }
 }
 pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
+    if let Job::Modify(p, op, edits, digest, dir) = job {
+        if let assets::Op::Export(file) = op {
+            assets::save(&file, &digest, &edits, false)?;
+            return Ok(Output::Saved(file));
+        }
+        if repack::fingerprint(&path).map_err(err)? != digest {
+            return Err("Reload the changed APK".into());
+        }
+        let updated = assets::change(&path, &p, edits, op, &digest)?;
+        if !stop.running() {
+            return Err("Cancelled".into());
+        }
+        if let Some(root) = dir {
+            assets::save(&root.join(format!("{digest}.zip")), &digest, &updated, true)?
+        }
+        return Ok(Output::Changed(updated));
+    }
     let mut apk = PulseInspect::builder()
         .memory_limit_mb(192)
         .cancellation(stop.clone())
         .open(&path)
         .map_err(err)?;
     let detail = match job {
-        Job::Load => {
+        Job::Modify(..) => unreachable!(),
+        Job::Load | Job::Resume(_) => {
+            let digest = repack::fingerprint(&path).map_err(err)?;
+            let mut restored = Changes::new();
+            if let Job::Resume(root) = job {
+                let f = root.join(format!("{digest}.zip"));
+                if f.is_file() {
+                    restored = assets::load(&path, &f, &digest)?
+                }
+            }
             let tech = apk
                 .technologies()
                 .iter()
@@ -293,7 +337,11 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
             let mut largest: Vec<_> = (0..entries.len()).collect();
             largest.sort_unstable_by_key(|&i| std::cmp::Reverse(entries[i].unpacked));
             largest.truncate(8);
+            let icons = repack::links(&path, &[], true).unwrap_or_default();
             return Ok(Output::Library(Library {
+                icons,
+                digest,
+                restored,
                 largest,
                 tech,
                 frameworks,
@@ -301,7 +349,74 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
                 files: apk.entries().to_vec(),
             }));
         }
-        Job::File(p, key) => preview(&mut apk, &p, key, &stop)?,
+        Job::File(p, key) => {
+            let mut d = if assets::editable(&p) && !p.ends_with(".svg") {
+                let raw = assets::read(&path, &p)?;
+                let mut d = body(assets::decode(&raw)?);
+                if raw.starts_with(&[3, 0, 8, 0]) {
+                    d.links = repack::links(&path, &raw, false).unwrap_or_default();
+                    d.decoded = Some("xml")
+                }
+                d
+            } else {
+                preview(&mut apk, &p, key, &stop)?
+            };
+            if assets::editable(&p) {
+                if p.ends_with(".svg") {
+                    d.text = assets::decode(&assets::read(&path, &p)?)?
+                }
+                d.source = true;
+                d.cells = assets::fields(&p, &d.text);
+            }
+            if p == assets::TABLE {
+                d.cells = assets::cells(&assets::read(&path, &p)?)?;
+            }
+            if group(3, &p) {
+                d.audio = Some(Arc::new(assets::read(&path, &p)?))
+            }
+            if p.starts_with("assets/flutter_assets/") {
+                d.links = apk
+                    .asset_references(&p)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+            }
+            if p.starts_with("res/") {
+                d.ids = ids(&path, &p)
+            }
+            d
+        }
+        Job::Edited(p, b) => {
+            let mut d = Detail::default();
+            let old = assets::read(&path, &p)?;
+            if p == assets::TABLE {
+                d.cells = assets::cells(&b)?;
+                d.text = explorer::archive::source(&p, &b)?.join("\n");
+                d.original = Some(explorer::archive::source(&p, &old)?.join("\n"));
+                d.decoded = Some("txt")
+            } else if assets::editable(&p) {
+                d.text = assets::decode(&b)?;
+                d.source = true;
+                d.cells = assets::fields(&p, &d.text);
+                d.original = Some(assets::decode(&old)?);
+                if group(5, &p) {
+                    d.links = repack::links(&path, &b, false).unwrap_or_default();
+                    d.decoded = Some("xml")
+                }
+            } else if group(2, &p) {
+                d.png = Some(iced::widget::image::Handle::from_bytes(b.as_ref().clone()));
+                d.before = Some(iced::widget::image::Handle::from_bytes(old));
+            } else if group(3, &p) {
+                d.audio = Some(b)
+            } else {
+                d = hex(&b)
+            }
+            if p.starts_with("res/") {
+                d.ids = ids(&path, &p)
+            }
+            d
+        }
+        Job::EditedHex(bytes) => hex(&bytes),
         Job::Hex(p) => {
             if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
                 with_session(&path, &stop, |s| Ok(hex(&s.read(&p)?)))?
@@ -358,4 +473,21 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
         }
     };
     Ok(Output::Detail(detail))
+}
+
+fn ids(path: &std::path::Path, p: &str) -> Vec<u32> {
+    let Ok(bytes) = assets::read(path, assets::TABLE) else {
+        return vec![];
+    };
+    let Ok(t) = pulse_dex::resources::ResourceTable::parse(&bytes) else {
+        return vec![];
+    };
+    use pulse_dex::resources::{EntryValue, Value};
+    t.resources()
+        .filter(|r| {
+            r.values()
+                .any(|(_, v)| matches!(v,EntryValue::Simple(Value::String(s)) if s==p))
+        })
+        .map(|r| r.id().0)
+        .collect()
 }

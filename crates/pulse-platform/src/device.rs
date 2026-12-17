@@ -210,6 +210,65 @@ impl Request {
     }
 }
 
+/// Compare the actual installed base APK with the proposed update. Never uninstall.
+pub async fn check_update(settings: &Settings, serial: &str, path: &Path) -> Result<(), String> {
+    let spec = base(settings, serial)?;
+    let package = detect(path).await?;
+    let adb = || {
+        let mut cmd = tokio::process::Command::new(&spec.program);
+        cmd.args(&spec.args).kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        cmd
+    };
+    let result = adb()
+        .args(["shell", "pm", "path", &package])
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let Some(remote) = stdout
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:"))
+        .next()
+    else {
+        if stdout.trim().is_empty() && result.stderr.is_empty() {
+            return Ok(());
+        }
+        return Err("DeviceFailed".into());
+    };
+    if !result.status.success()
+        || !remote.starts_with('/')
+        || !remote.ends_with(".apk")
+        || remote.contains("..")
+    {
+        return Err("DeviceFailed".into());
+    }
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let installed = tmp.path().join("installed.apk");
+    let pull = adb()
+        .arg("pull")
+        .arg(remote)
+        .arg(&installed)
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !pull.status.success() {
+        return Err("DeviceFailed".into());
+    }
+    let target = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let _keep = tmp;
+        match crate::project::repack::compatible(&installed, &target) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("UpdateKeyMismatch".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // Read package metadata without invoking Android build tools.
 pub async fn detect(apk: &Path) -> Result<String, String> {
     if !apk.is_absolute()

@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 pulse-core.workspace = true
 pulse-platform.workspace = true
-tokio.workspace = true
+tokio = {workspace=true, features=["fs"]}
 tempfile.workspace = true
 sha2 = "0.10"
 serde.workspace = true

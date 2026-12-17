@@ -98,6 +98,29 @@ pub async fn build(
     log: mpsc::Sender<String>,
     mut cancel: oneshot::Receiver<()>,
 ) -> Result<BuildResult, String> {
+    build_inner(s, project, folder, name, log, &mut cancel, false).await
+}
+
+/// Publish an already verified temporary repack through the same no-clobber and signing pipeline.
+pub async fn publish_repack(
+    s: Settings,
+    input: PathBuf,
+    folder: PathBuf,
+    name: String,
+    log: mpsc::Sender<String>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> Result<BuildResult, String> {
+    build_inner(s, input, folder, name, log, cancel, true).await
+}
+async fn build_inner(
+    s: Settings,
+    project: PathBuf,
+    folder: PathBuf,
+    name: String,
+    log: mpsc::Sender<String>,
+    cancel: &mut oneshot::Receiver<()>,
+    prepared: bool,
+) -> Result<BuildResult, String> {
     let name = if name.trim().is_empty() {
         suggested_name(&project)
     } else {
@@ -137,14 +160,23 @@ pub async fn build(
         .tempdir_in(&folder)
         .map_err(|e| e.to_string())?;
     let dir = staging.path();
-    let apk = if pulse_platform::project::native(&project) {
+    let apk = if prepared {
+        let out = dir.join("repacked.apk");
+        tokio::fs::copy(&project, &out)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            return Err("Cancelled".into());
+        }
+        out
+    } else if pulse_platform::project::native(&project) {
         let out = dir.join("rebuilt.apk");
-        pulse_platform::project::run(project, out.clone(), None, &log, &mut cancel).await?;
+        pulse_platform::project::run(project, out.clone(), None, &log, cancel).await?;
         out
     } else {
         let build = plan(&s, Job::Build, &project, dir)?.remove(0);
         let _ = log.try_send("• Build\n".into());
-        pulse_platform::execute(&build.command, &log, &mut cancel)
+        pulse_platform::execute(&build.command, &log, cancel)
             .await
             .map_err(|e| format!("Build: {e}"))?;
         build.expected.ok_or("No build output configured.")?
@@ -160,14 +192,14 @@ pub async fn build(
         }
         if s.custom_keystore.is_some() || !s.use_uber_signer {
             let staged = dir.join("debug-signed.apk");
-            pulse_platform::signing::sign(&s, unsigned.clone(), staged.clone(), &log, &mut cancel)
+            pulse_platform::signing::sign(&s, unsigned.clone(), staged.clone(), &log, cancel)
                 .await?;
             publish(&staged, &signed)?;
             return Ok(Some(signed));
         }
         let sign = plan(&s, Job::Sign, &unsigned, dir)?.remove(0);
         let _ = log.try_send("• Sign\n".into());
-        pulse_platform::execute(&sign.command, &log, &mut cancel).await?;
+        pulse_platform::execute(&sign.command, &log, cancel).await?;
         let output = sign.expected.ok_or("No signer output configured.")?;
         let entries = fs::read_dir(output).map_err(|e| e.to_string())?;
         let mut apks = entries

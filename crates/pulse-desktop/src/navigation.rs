@@ -213,6 +213,12 @@ impl App {
     }
 
     pub(super) fn select_apk(&mut self, value: String) -> Task<Msg> {
+        if self.apk != value && (self.resources.changed() || self.resources.locked()) {
+            return self.resource_action(resources::Action::Switch(value));
+        }
+        self.select_confirmed(value)
+    }
+    pub(crate) fn select_confirmed(&mut self, value: String) -> Task<Msg> {
         if value != self.apk {
             if !self.save_editor() {
                 return Task::none();

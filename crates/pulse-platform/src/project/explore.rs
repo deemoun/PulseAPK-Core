@@ -266,6 +266,49 @@ impl Index {
         Ok(text)
     }
 }
+impl Index {
+    /// Assemble only DEX members containing edited classes, keeping their original version.
+    pub fn replacements(&self, edits: &Edits) -> Result<super::repack::Changes> {
+        let mut changed = super::repack::Changes::new();
+        let mut dexes = std::collections::BTreeSet::new();
+        for (&id, text) in edits {
+            if !self.editable(id) {
+                return Err("Invalid class selection".into());
+            }
+            let class = &self.classes[id];
+            let descriptor = format!("L{};", class.name.replace('.', "/"));
+            if !text
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with(".class "))
+                .is_some_and(|l| l.split_whitespace().any(|s| s == descriptor))
+            {
+                return Err(format!("Expected {descriptor}").into());
+            }
+            dexes.insert(class.dex);
+        }
+        for dex in dexes {
+            let mut classes = self
+                .classes
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.dex == dex)
+                .collect::<Vec<_>>();
+            classes.sort_by_key(|(_, c)| c.ordinal);
+            let sources = classes
+                .into_iter()
+                .map(|(i, _)| edits.get(&i).cloned().map_or_else(|| self.source(i), Ok))
+                .collect::<Result<Vec<_>>>()?;
+            let bytes = pulse_dex::BuildOptions {
+                version: Some(self.versions[dex]),
+                ..Default::default()
+            }
+            .assemble(&sources)?;
+            changed.insert(self.dex_names[dex].clone(), std::sync::Arc::new(bytes));
+        }
+        Ok(changed)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

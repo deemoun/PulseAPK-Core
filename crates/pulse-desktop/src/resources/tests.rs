@@ -260,3 +260,567 @@ fn unicode_filter_preserves_line_boundaries() {
     assert_eq!(s.lines.len(), 2);
     assert_eq!(&s.detail().unwrap().text[s.lines[1].clone()], "тест 2");
 }
+
+#[test]
+fn changes_round_trip_and_combined_repack() {
+    use pulse_platform::project::{explore::Index, repack};
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.apk");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create_new(&path).unwrap());
+    let class = ".class public Ldemo/A;\n.super Ljava/lang/Object;\n.method public static f()V\n    .locals 1\n    const-string v0, \"before\"\n    return-void\n.end method\n";
+    for (p,b) in [("AndroidManifest.xml",repack::compile(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.pulse.demo"><uses-sdk android:minSdkVersion="24"/><application/></manifest>"#,None).unwrap()),("classes.dex",pulse_dex::assemble(&[class]).unwrap()),("assets/info.json",b"{}".to_vec()),("lib/arm64-v8a/libsample.so",vec![33;40]),("META-INF/OLD.SF",vec![1])]{
+        let method=if p.ends_with(".so"){zip::CompressionMethod::Stored}else{zip::CompressionMethod::Deflated};
+        zip.start_file(p,zip::write::SimpleFileOptions::default().compression_method(method)).unwrap();
+        zip.write_all(&b).unwrap();
+    }
+    zip.finish().unwrap();
+    let idx = Index::open(&path).unwrap();
+    let apply = |v: &str| {
+        assets::change(
+            &path,
+            "assets/info.json",
+            Default::default(),
+            assets::Op::Text(v.into()),
+            &idx.digest,
+        )
+    };
+    assert!(apply("{bad").is_err());
+    let edits = apply(r#"{"title":"Демо"}"#).unwrap();
+    let patch = dir.path().join("patch.zip");
+    assets::save(&patch, &idx.digest, &edits, false).unwrap();
+    assert!(assets::save(&patch, &idx.digest, &edits, false).is_err());
+    assert!(assets::load(&path, &patch, "wrong").is_err());
+    let mut restored = assets::load(&path, &patch, &idx.digest).unwrap();
+    assert_eq!(restored, edits);
+    restored.extend(
+        idx.replacements(
+            &[(0, class.replace("before", "after"))]
+                .into_iter()
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let target = dir.path().join("new.apk");
+    assert!(repack::write(&path, &target, "wrong", restored.clone(), || true).is_err());
+    repack::write(&path, &target, &idx.digest, restored, || true).unwrap();
+    assert!(
+        Index::open(&target)
+            .unwrap()
+            .source(0)
+            .unwrap()
+            .contains("after")
+    );
+    assert_eq!(
+        assets::read(&target, "assets/info.json").unwrap(),
+        *edits["assets/info.json"]
+    );
+    assert!(assets::read(&target, "META-INF/OLD.SF").is_err());
+    assert_eq!(idx.digest, repack::fingerprint(&path).unwrap());
+    let signer = pulse_dex::ApkSigner::ephemeral().unwrap();
+    let first = dir.path().join("first.apk");
+    let second = dir.path().join("second.apk");
+    signer.sign(&path, &first).unwrap();
+    signer.sign(&target, &second).unwrap();
+    assert!(repack::compatible(&first, &second).unwrap());
+    let different = dir.path().join("another-key.apk");
+    pulse_dex::ApkSigner::ephemeral()
+        .unwrap()
+        .sign(&target, &different)
+        .unwrap();
+    assert!(!repack::compatible(&first, &different).unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let adb = dir.path().join("adb");
+        std::fs::write(
+            &adb,
+            r#"#!/bin/sh
+case "$3" in
+shell) echo "package:/data/app/dev.pulse.demo/base.apk" ;;
+pull) cp "$(dirname "$0")/first.apk" "$5" ;;
+*) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = pulse_core::Settings {
+            is_device_tools_enabled: true,
+            adb_path: adb.display().to_string(),
+            ..Default::default()
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            use pulse_platform::device::check_update;
+            check_update(&settings, "device", &second).await.unwrap();
+            assert_eq!(
+                check_update(&settings, "device", &different)
+                    .await
+                    .unwrap_err(),
+                "UpdateKeyMismatch"
+            );
+        });
+    }
+}
+
+#[test]
+#[ignore = "Requires local Flutter APK"]
+fn real_resource_edit() {
+    use pulse_platform::project::repack;
+    let root = PathBuf::from(std::env::var_os("PULSE_RESOURCE_APKS").unwrap());
+    let path = root.join("flutter.apk");
+    let dir = tempfile::tempdir().unwrap();
+    let hash = repack::fingerprint(&path).unwrap();
+    let table = assets::read(&path, assets::TABLE).unwrap();
+    let rows = assets::cells(&table).unwrap();
+    let mut label = rows
+        .iter()
+        .find(|c| !c.color && c.qualifier == "default" && !c.text.is_empty())
+        .unwrap()
+        .clone();
+    let mut color = rows.iter().find(|c| c.color).unwrap().clone();
+    label.text = "Pulse тест".into();
+    color.text = "#FF112233".into();
+    let mut changes = repack::Changes::new();
+    for cell in [label.clone(), color.clone()] {
+        changes = assets::change(
+            &path,
+            assets::TABLE,
+            changes,
+            assets::Op::Value(cell),
+            &hash,
+        )
+        .unwrap()
+    }
+    let p = "assets/flutter_assets/assets/img/logo-128.png";
+    let replacement = dir.path().join("new.png");
+    ::image::RgbaImage::new(32, 32).save(&replacement).unwrap();
+    changes = assets::change(&path, p, changes, assets::Op::Replace(replacement), &hash).unwrap();
+    let icons = repack::links(&path, &[], true).unwrap();
+    let bitmap = icons.iter().find(|v| group(2, v)).expect("icon bitmap");
+    changes = assets::change(
+        &path,
+        bitmap,
+        changes,
+        assets::Op::Icons(dir.path().join("new.png")),
+        &hash,
+    )
+    .unwrap();
+    assert!(changes.keys().filter(|p| icons.contains(p)).count() > 1);
+    let xml = assets::decode(&assets::read(&path, "AndroidManifest.xml").unwrap()).unwrap();
+    let changed = regex::Regex::new(r#"android:versionName="[^"]*""#)
+        .unwrap()
+        .replace(&xml, r#"android:versionName="9.9.9""#)
+        .to_string();
+    assert_ne!(xml, changed);
+    changes = assets::change(
+        &path,
+        "AndroidManifest.xml",
+        changes,
+        assets::Op::Text(changed),
+        &hash,
+    )
+    .unwrap();
+    let target = dir.path().join("result.apk");
+    repack::write(&path, &target, &hash, changes, || true).unwrap();
+    let new = assets::cells(&assets::read(&target, assets::TABLE).unwrap()).unwrap();
+    for cell in [label, color] {
+        assert!(
+            new.iter()
+                .any(|r| r.id == cell.id && r.qualifier == cell.qualifier && r.text == cell.text)
+        )
+    }
+    assert_eq!(
+        assets::image(&assets::read(&target, p).unwrap())
+            .unwrap()
+            .width(),
+        32
+    );
+    assert!(
+        assets::decode(&assets::read(&target, "AndroidManifest.xml").unwrap())
+            .unwrap()
+            .contains("9.9.9")
+    );
+    let signer = pulse_dex::ApkSigner::ephemeral().unwrap();
+    let signed = dir.path().join("signed.apk");
+    signer.sign(&target, &signed).unwrap();
+    assert_eq!(
+        pulse_dex::verify_apk(&signed).unwrap(),
+        signer.fingerprint()
+    );
+    assert_eq!(hash, repack::fingerprint(&path).unwrap());
+}
+
+#[test]
+fn structured_manifest_and_arb_preserve_other_fields() {
+    let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:versionCode="7"><application android:label="hello"/></manifest>"#;
+    let mut fields = assets::fields("AndroidManifest.xml", xml);
+    let label = fields.iter_mut().find(|c| c.name == "label").unwrap();
+    label.text = "A & B".into();
+    let changed = assets::update_field(xml, label).unwrap();
+    assert!(changed.contains("A &amp; B"));
+    assert!(changed.contains("versionCode=\"7\""));
+    let arb = r#"{"hello":"Hi", "@hello":{"description":"Greeting"},"@@locale":"en"}"#;
+    let mut fields = assets::fields("assets/flutter_assets/app.arb", arb);
+    assert_eq!(fields.len(), 1);
+    fields[0].text = "Привет".into();
+    let obj: serde_json::Value =
+        serde_json::from_str(&assets::update_field(arb, &fields[0]).unwrap()).unwrap();
+    assert_eq!(obj["hello"], "Привет");
+    assert_eq!(obj["@hello"]["description"], "Greeting");
+}
+
+#[tokio::test]
+async fn resource_ui_operations_and_restart() {
+    use iced::futures::StreamExt;
+    use iced::widget::text_editor::{Action as Input, Edit};
+    use std::io::Write;
+    async fn send(app: &mut App, task: Task<Msg>) {
+        let mut queue = vec![task];
+        while let Some(task) = queue.pop() {
+            if let Some(mut stream) = iced_runtime::task::into_stream(task) {
+                while let Some(v) = stream.next().await {
+                    if let iced_runtime::Action::Output(m) = v {
+                        queue.push(app.update(m))
+                    }
+                }
+            }
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("small.apk");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create_new(&path).unwrap());
+    for (p, b) in [
+        ("AndroidManifest.xml", manifest()),
+        (
+            "assets/flutter_assets/en.arb",
+            br#"{"value":"old"}"#.to_vec(),
+        ),
+        ("assets/settings.json", b"{}".to_vec()),
+    ] {
+        zip.start_file(p, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&b).unwrap();
+    }
+    zip.finish().unwrap();
+    let make = || {
+        let mut app = App::new();
+        app.apk = path.display().to_string();
+        app.session = Some(root.path().into());
+        app.page = Page::Resources;
+        app
+    };
+    let mut app = make();
+    let task = app.ensure_resources();
+    send(&mut app, task).await;
+    let _ = app.resource_event(Event::Toggle("assets/".into()));
+    assert!(
+        app.resources
+            .rows
+            .iter()
+            .any(|r| r.0 == "assets/flutter_assets/")
+    );
+    let name = "assets/flutter_assets/en.arb";
+    let task = app.resource_event(Event::Open(name.into(), None));
+    send(&mut app, task).await;
+    for event in [
+        Action::Table,
+        Action::Select(0),
+        Action::Text(Input::SelectAll),
+        Action::Text(Input::Edit(Edit::Paste(Arc::new("new".into())))),
+        Action::Apply,
+    ] {
+        let task = app.resource_action(event);
+        send(&mut app, task).await;
+    }
+    assert!(app.resources.changed(), "{}", app.resources.notice);
+    assert!(app.resources.detail().unwrap().text.contains("new"));
+    let task = app.resource_action(Action::Undo);
+    send(&mut app, task).await;
+    assert!(!app.resources.changed());
+    let task = app.resource_action(Action::Redo);
+    send(&mut app, task).await;
+    assert!(app.resources.changed());
+    let mut other = make();
+    other.resources.restore(app.resources.snapshot());
+    let task = other.ensure_resources();
+    send(&mut other, task).await;
+    assert_eq!(other.resources.studio.changes, app.resources.studio.changes);
+    assert!(other.resources.detail().unwrap().text.contains("new"));
+    let task = other.resource_action(Action::Revert(name.into()));
+    send(&mut other, task).await;
+    assert!(!other.resources.changed());
+    assert!(other.resources.detail().unwrap().text.contains("old"));
+    let task = other.resource_event(Event::Open("assets/settings.json".into(), None));
+    send(&mut other, task).await;
+    for a in [
+        Action::Edit,
+        Action::Text(Input::SelectAll),
+        Action::Text(Input::Edit(Edit::Insert('{'))),
+        Action::Apply,
+    ] {
+        let task = other.resource_action(a);
+        send(&mut other, task).await;
+    }
+    assert!(!other.resources.changed());
+    assert!(other.resources.locked());
+    assert!(!other.resources.notice.is_empty());
+    let pending = serde_json::to_string(&other.resources.snapshot()).unwrap();
+    let mut resumed = make();
+    resumed
+        .resources
+        .restore(serde_json::from_str(&pending).unwrap());
+    let task = resumed.ensure_resources();
+    send(&mut resumed, task).await;
+    assert_eq!(
+        resumed.resources.studio.editor.as_ref().unwrap().text(),
+        "{"
+    );
+    assert!(!resumed.resources.changed());
+}
+
+#[test]
+fn imported_changes_cannot_add_files_or_replace_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("fake.apk");
+    let mut z = zip::ZipWriter::new(std::fs::File::create_new(&input).unwrap());
+    z.start_file("classes.dex", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    z.finish().unwrap();
+    for (i, name) in ["../a", "classes.dex", "assets/absent.json"]
+        .iter()
+        .enumerate()
+    {
+        let f = dir.path().join(format!("{i}.zip"));
+        assets::save(
+            &f,
+            "abc",
+            &[(name.to_string(), Arc::new(b"{}".to_vec()))]
+                .into_iter()
+                .collect(),
+            false,
+        )
+        .unwrap();
+        assert!(assets::load(&input, &f, "abc").is_err())
+    }
+}
+
+/// Self-contained fixture. Run only against a disposable emulator without this package installed.
+#[tokio::test]
+#[ignore = "Requires PULSE_RESOURCE_EMULATOR and PULSE_RESOURCE_ADB"]
+async fn resource_upgrade_emulator() {
+    use pulse_platform::{
+        device::{Action, Request, check_update},
+        project::{explore::Index, repack},
+    };
+    use std::{io::Write, process::Command};
+    let serial = std::env::var("PULSE_RESOURCE_EMULATOR").unwrap();
+    assert!(
+        serial
+            .strip_prefix("emulator-")
+            .and_then(|v| v.parse::<u16>().ok())
+            .is_some()
+    );
+    let adb = std::env::var("PULSE_RESOURCE_ADB").unwrap();
+    let shell = |args: &[&str]| {
+        let out = Command::new(&adb)
+            .args(["-s", &serial, "shell"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let pkg = "dev.pulse.explorerfixture";
+    assert!(shell(&["pm", "list", "packages", pkg]).trim().is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.apk");
+    let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.pulse.explorerfixture" android:versionCode="1" android:versionName="1"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35"/><application android:debuggable="true" android:label="Resource fixture"><activity android:name=".MainActivity" android:exported="true"/></application></manifest>"#;
+    let src = r#".class public Ldev/pulse/explorerfixture/MainActivity;
+.super Landroid/app/Activity;
+.method public constructor <init>()V
+    .locals 0
+    invoke-direct {p0}, Landroid/app/Activity;-><init>()V
+    return-void
+.end method
+.method protected onCreate(Landroid/os/Bundle;)V
+    .locals 3
+    invoke-super {p0, p1}, Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V
+    invoke-virtual {p0}, Landroid/app/Activity;->getAssets()Landroid/content/res/AssetManager;
+    move-result-object v0
+    const-string v1, "message.txt"
+    invoke-virtual {v0, v1}, Landroid/content/res/AssetManager;->open(Ljava/lang/String;)Ljava/io/InputStream;
+    move-result-object v0
+    invoke-virtual {v0}, Ljava/io/InputStream;->read()I
+    move-result v1
+    invoke-virtual {v0}, Ljava/io/InputStream;->close()V
+    invoke-static {v1}, Ljava/lang/Integer;->toString(I)Ljava/lang/String;
+    move-result-object v1
+    const-string v2, "PulseBefore"
+    invoke-static {v2, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    return-void
+.end method
+"#;
+    let mut z = zip::ZipWriter::new(std::fs::File::create_new(&path).unwrap());
+    for (p, b) in [
+        (
+            "AndroidManifest.xml",
+            repack::compile(manifest, None).unwrap(),
+        ),
+        ("classes.dex", pulse_dex::assemble(&[src]).unwrap()),
+        ("assets/message.txt", b"A".to_vec()),
+    ] {
+        z.start_file(p, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(&b).unwrap()
+    }
+    z.finish().unwrap();
+    let idx = Index::open(&path).unwrap();
+    let mut changes = assets::change(
+        &path,
+        "assets/message.txt",
+        Default::default(),
+        assets::Op::Text("B".into()),
+        &idx.digest,
+    )
+    .unwrap();
+    changes = assets::change(
+        &path,
+        "AndroidManifest.xml",
+        changes,
+        assets::Op::Text(manifest.replace("versionCode=\"1\"", "versionCode=\"2\"")),
+        &idx.digest,
+    )
+    .unwrap();
+    changes.extend(
+        idx.replacements(
+            &[(
+                0,
+                idx.source(0).unwrap().replace("PulseBefore", "PulseAfter"),
+            )]
+            .into_iter()
+            .collect(),
+        )
+        .unwrap(),
+    );
+    let rebuilt = dir.path().join("rebuilt.apk");
+    repack::write(&path, &rebuilt, &idx.digest, changes, || true).unwrap();
+    let signer = pulse_dex::ApkSigner::ephemeral().unwrap();
+    let settings = pulse_core::Settings {
+        is_device_tools_enabled: true,
+        adb_path: adb.clone(),
+        ..Default::default()
+    };
+    for (input, tag, expected) in [(&path, "PulseBefore", "65"), (&rebuilt, "PulseAfter", "66")] {
+        let output = dir.path().join(format!("{tag}.apk"));
+        signer.sign(input, &output).unwrap();
+        check_update(&settings, &serial, &output).await.unwrap();
+        let request = Request {
+            serial: serial.clone(),
+            action: Action::Install,
+            apk: output,
+            package: String::new(),
+            activity: String::new(),
+        };
+        let (tx, mut log) = tokio::sync::mpsc::channel(100);
+        let (_stop, cancel) = tokio::sync::oneshot::channel();
+        if let Err(e) = request.run(settings.clone(), tx, cancel).await {
+            while let Ok(s) = log.try_recv() {
+                println!("{s}")
+            }
+            panic!("{e}")
+        }
+        shell(&[
+            "am",
+            "start",
+            "-S",
+            "-W",
+            "-n",
+            "dev.pulse.explorerfixture/.MainActivity",
+        ]);
+        let pid = shell(&["pidof", pkg]);
+        let mut found = false;
+        for _ in 0..25 {
+            let seen = shell(&[
+                "logcat",
+                "--pid",
+                pid.trim(),
+                "-d",
+                "-v",
+                "raw",
+                "-s",
+                &format!("{tag}:I"),
+            ]);
+            if seen.lines().any(|l| l.trim() == expected) {
+                found = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        assert!(found, "{tag} expected {expected} in pid {pid}");
+        println!("{tag} read {expected}");
+        if tag == "PulseBefore" {
+            shell(&["run-as", pkg, "touch", "persisted"]);
+            let other = dir.path().join("wrong.apk");
+            pulse_dex::ApkSigner::ephemeral()
+                .unwrap()
+                .sign(&rebuilt, &other)
+                .unwrap();
+            assert_eq!(
+                check_update(&settings, &serial, &other).await.unwrap_err(),
+                "UpdateKeyMismatch"
+            );
+        }
+    }
+    assert_eq!(
+        shell(&["run-as", pkg, "ls", "persisted"]).trim(),
+        "persisted"
+    );
+    assert!(shell(&["dumpsys", "package", pkg]).contains("versionCode=2 "));
+}
+
+#[test]
+fn replacement_validates_media_and_keeps_original_encoding() {
+    use std::io::{Cursor, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("media.apk");
+    let mut z = zip::ZipWriter::new(std::fs::File::create_new(&path).unwrap());
+    let source = ::image::RgbaImage::new(8, 8);
+    let mut png = Cursor::new(Vec::new());
+    source
+        .write_to(&mut png, ::image::ImageFormat::Png)
+        .unwrap();
+    let wav=b"RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x04\x00\x00\x00\x00\x00\x00\x00";
+    for (p, b) in [
+        ("res/drawable/demo.png", png.get_ref().as_slice()),
+        ("assets/test.wav", wav.as_slice()),
+    ] {
+        z.start_file(p, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b).unwrap();
+    }
+    z.finish().unwrap();
+    let f = dir.path().join("external.webp");
+    ::image::RgbaImage::new(4, 4).save(&f).unwrap();
+    let apply = |p| {
+        assets::change(
+            &path,
+            p,
+            Default::default(),
+            assets::Op::Replace(f.clone()),
+            "",
+        )
+    };
+    let image = apply("res/drawable/demo.png").unwrap();
+    assert!(image["res/drawable/demo.png"].starts_with(b"\x89PNG"));
+    assert!(apply("assets/test.wav").is_err());
+    let mut audio = wav.to_vec();
+    audio[44] = 8;
+    std::fs::write(&f, audio).unwrap();
+    assert_eq!(apply("assets/test.wav").unwrap()["assets/test.wav"][44], 8);
+    assert!(!assets::replaceable("res/drawable/a.9.png"));
+}

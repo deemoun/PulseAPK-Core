@@ -94,13 +94,22 @@ impl App {
         }
     }
 
-    pub(super) fn build_edits(&mut self, sign: bool) -> Task<Msg> {
-        if !self.save_editor() || self.explorer.edits.is_empty() {
+    pub(crate) fn build_edits(&mut self, sign: bool) -> Task<Msg> {
+        self.build_combined(sign, false)
+    }
+    pub(crate) fn build_combined(&mut self, sign: bool, install: bool) -> Task<Msg> {
+        if self.running.is_some() || self.resources.locked() {
+            self.status = self.tr("ResourceBusy").into();
             return Task::none();
         }
-        let Some(index) = self.explorer.index.clone() else {
+        if !self.save_editor() {
             return Task::none();
-        };
+        }
+        let index = self.explorer.index.clone();
+        let dir = self.session.clone();
+        let overlay = self.resources.overlay();
+        let serial = self.serial.clone();
+        let prompt = self.tr("InstallWarning");
         let apk = PathBuf::from(&self.apk);
         let edits = self.explorer.edits.clone();
         let mut settings = self.settings.clone();
@@ -133,13 +142,155 @@ impl App {
                     .and_then(|n| n.to_str())
                     .ok_or("Missing output name")?
                     .to_owned();
-                assemble(index, edits, apk, settings, folder, name, tx, cancel).await
+                if install {
+                    let yes = rfd::AsyncMessageDialog::new()
+                        .set_title("PulseAPK")
+                        .set_description(format!("{prompt}\n{serial}"))
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show()
+                        .await;
+                    if yes != rfd::MessageDialogResult::Yes {
+                        return Err("Cancelled".into());
+                    }
+                }
+                let inputs = BuildInputs {
+                    index,
+                    edits,
+                    apk: apk.clone(),
+                    dir,
+                    overlay,
+                };
+                let (result, mut cancel) = inputs
+                    .assemble(settings.clone(), folder, name, tx.clone(), cancel)
+                    .await?;
+                if let Ok(Some(ref signed)) = result.signed {
+                    let path = signed.clone();
+                    let compatible = tokio::task::spawn_blocking(move || {
+                        pulse_platform::project::repack::compatible(&apk, &path).unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !compatible {
+                        let _=tx.try_send("Signing certificate differs or source signature is unavailable. Android will reject incompatible updates.\n".into());
+                    }
+                    if install {
+                        use pulse_platform::device::{Action, Request};
+                        let verify =
+                            pulse_platform::device::check_update(&settings, &serial, signed);
+                        let checked = tokio::select! {
+                            _=&mut cancel=>Err("Cancelled".to_owned()),
+                            v=tokio::time::timeout(std::time::Duration::from_secs(120),verify)=>v.map_err(|_|"Timeout".to_owned()).and_then(|v|v)
+                        };
+                        if let Err(e) = checked {
+                            let _ = tx.try_send(format!("{}\n", signed.display()));
+                            return Err(e);
+                        }
+                        let request = Request {
+                            serial,
+                            action: Action::Install,
+                            package: String::new(),
+                            activity: String::new(),
+                            apk: signed.clone(),
+                        };
+
+                        if let Err(e) = request.run(settings, tx.clone(), cancel).await {
+                            return Err(format!("{}\nInstall: {e}", signed.display()));
+                        }
+                        let _ = tx.try_send("Installed ✓\n".into());
+                    }
+                }
+                Ok(result)
             },
             Msg::Built,
         )
     }
 }
 
+struct BuildInputs {
+    index: Option<Arc<Index>>,
+    edits: Arc<Edits>,
+    apk: PathBuf,
+    dir: Option<PathBuf>,
+    overlay: Option<(String, pulse_platform::project::repack::Changes)>,
+}
+impl BuildInputs {
+    async fn assemble(
+        self,
+        settings: Settings,
+        folder: PathBuf,
+        name: String,
+        tx: mpsc::Sender<String>,
+        cancel: oneshot::Receiver<()>,
+    ) -> Result<(pulse_workflows::build::BuildResult, oneshot::Receiver<()>), String> {
+        let mut cancel = cancel;
+        let Self {
+            index,
+            edits,
+            apk,
+            dir,
+            overlay,
+        } = self;
+        let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let out = scratch.path().join("repack.apk");
+        let target = out.clone();
+        let source = apk.clone();
+        let _ = tx.try_send("Verifying input and assembling changes…\n".into());
+        let mut cancel = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            use pulse_platform::project::repack;
+            let digest = match (&overlay, &index) {
+                (Some((digest, _)), _) => digest.clone(),
+                (_, Some(idx)) => idx.digest.clone(),
+                _ => repack::fingerprint(&source).map_err(|e| e.to_string())?,
+            };
+            let mut replacements = if let Some((_, changes)) = overlay {
+                changes
+            } else {
+                resources::saved_changes(&source, dir.as_deref(), &digest)?
+            };
+            let mut index = index;
+            let mut edits = edits;
+            if index.is_none()
+                && let Some(dir) = dir
+            {
+                let path = dir.join("smali").join(format!("{digest}.json"));
+                if path.is_file() {
+                    edits = Arc::new(session::read(&path).map_err(|e| e.to_string())?);
+                    if !edits.is_empty() {
+                        index = Some(Arc::new(Index::open(&source).map_err(|e| e.to_string())?))
+                    }
+                }
+            }
+            if !edits.is_empty() {
+                let idx = index.ok_or("Missing DEX index")?;
+                if idx.digest != digest {
+                    return Err("DEX source changed".into());
+                }
+                replacements.extend(idx.replacements(&edits).map_err(|e| e.to_string())?);
+            }
+            if replacements.is_empty() {
+                return Err("No changes".into());
+            }
+            repack::write(&source, &target, &digest, replacements, || {
+                matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+            })
+            .map_err(|e| e.to_string())?;
+            Ok(cancel)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let result = pulse_workflows::build::publish_repack(
+            settings.clone(),
+            out,
+            folder,
+            name,
+            tx.clone(),
+            &mut cancel,
+        )
+        .await?;
+        Ok((result, cancel))
+    }
+}
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn assemble(
     index: Arc<Index>,
@@ -151,15 +302,15 @@ pub(super) async fn assemble(
     tx: mpsc::Sender<String>,
     cancel: oneshot::Receiver<()>,
 ) -> Result<pulse_workflows::build::BuildResult, String> {
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let project = work.path().join("project");
-    let dest = project.clone();
-    tokio::task::spawn_blocking(move || {
-        index
-            .prepare(&apk, &dest, &edits)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    pulse_workflows::build::build(settings, project, folder, name, tx, cancel).await
+    let inputs = BuildInputs {
+        index: Some(index),
+        edits,
+        apk,
+        dir: None,
+        overlay: None,
+    };
+    inputs
+        .assemble(settings, folder, name, tx, cancel)
+        .await
+        .map(|v| v.0)
 }

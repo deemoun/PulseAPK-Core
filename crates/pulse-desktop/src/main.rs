@@ -704,6 +704,10 @@ impl App {
                 }
                 return Task::none();
             }
+            Msg::Close if self.resources.saving() => {
+                self.status = self.tr("ResourceBusy").into();
+                return Task::none();
+            }
             Msg::Close if self.work_prompt() || self.confirm_quit() => return Task::none(),
             Msg::Close => {
                 if !self.save_editor() {
@@ -1011,6 +1015,8 @@ impl App {
                     .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
                 {
                     return self.select_apk(path.display().to_string());
+                } else if self.page == Page::Resources {
+                    return self.resource_action(resources::Action::Replace(path));
                 }
             }
             Msg::Screenshot => {
