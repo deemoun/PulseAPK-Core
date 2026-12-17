@@ -15,6 +15,7 @@ mod overview_ui;
 mod palette;
 mod patch_ui;
 mod performance;
+mod resources;
 mod scan_details;
 mod settings_ui;
 mod source_debug;
@@ -32,6 +33,7 @@ enum Page {
     Tool(Job),
     Reports,
     Explore,
+    Resources,
     About,
 }
 use Page::{About, Explore, Reports, Tool};
@@ -150,6 +152,7 @@ enum Msg {
     Blocked,
 
     Menu(Option<usize>),
+    Resource(resources::Event),
     Archive(explorer::archive::Action),
     Palette(palette::Action),
     MenuKey(iced::keyboard::key::Named),
@@ -272,6 +275,7 @@ struct App {
     table: table::Table,
     exclude: bool,
     apk: String,
+    resources: resources::State,
     explorer: explorer::Explorer,
     tabs: Vec<(Page, navigation::TabState)>,
     project: String,
@@ -349,6 +353,7 @@ impl App {
                 .and_then(|p| p.canonicalize().ok())
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
+            resources: Default::default(),
             explorer: Default::default(),
             tabs: Vec::new(),
             project: String::new(),
@@ -536,7 +541,8 @@ impl App {
 
     fn console_visible(&self) -> bool {
         self.console_open.unwrap_or_else(|| {
-            !self.console.trim().is_empty() && !matches!(self.page, Explore | About | Reports)
+            !self.console.trim().is_empty()
+                && !matches!(self.page, Explore | Page::Resources | About | Reports)
         })
     }
 
@@ -880,6 +886,7 @@ impl App {
                     Err(e) => self.status = self.tr_error(&e),
                 }
             }
+            Msg::Resource(event) => return self.resource_event(event),
             Msg::Archive(a) => return self.archive_event(a),
             Msg::Explorer(event) => return self.dispatch_explorer(event),
             _ if self.running.is_some() => (),
@@ -1716,12 +1723,12 @@ impl App {
         let idle = self.running.is_none();
         let theme = design::selected(&self.settings.theme_mode);
         let accent = theme.palette().primary;
-        // Height here excludes the menu. Allow for the APK overview and all nine tools.
+        // Height here excludes the menu. Allow for the APK overview and all ten tools.
         let (gap, pad): (u16, u16) = if height >= 830. {
-            (9, 10)
+            (8, 8)
         } else if height >= 750. {
-            (6, 8)
-        } else if height >= 600. {
+            (5, 7)
+        } else if height >= 630. {
             (4, 5)
         } else {
             (2, 2)
@@ -1757,7 +1764,8 @@ impl App {
         if !self.apk.is_empty() {
             nav = nav.push(self.overview_button(tight))
         }
-        let pages = navigation::PAGES;
+        let mut pages = navigation::PAGES;
+        pages[2..].rotate_right(1);
         for (page, key, glyph) in pages {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
@@ -1859,7 +1867,7 @@ impl App {
             }
         }
         let welcome = self.apk.is_empty()
-            && matches!(self.page, Tool(Job::Decode) | Explore)
+            && matches!(self.page, Tool(Job::Decode) | Explore | Page::Resources)
             && self.running.is_none();
         let heading = row![
             text(if welcome { self.tr("Welcome") } else { title })
@@ -1940,6 +1948,7 @@ impl App {
                     .style(design::panel),
                 );
             }
+            Page::Resources => body = body.push(self.resource_view()),
             Explore => body = body.push(self.explorer_view()),
             Reports => body = body.push(self.report_view()),
             Tool(Job::Check) => body = body.push(self.settings_view()),
@@ -2102,7 +2111,7 @@ impl App {
                 }
             }
         }
-        let mut content = if self.page == Explore && !welcome {
+        let mut content = if matches!(self.page, Explore | Page::Resources) && !welcome {
             column![body.height(Fill)]
         } else {
             column![scrollable(body).height(Fill)]

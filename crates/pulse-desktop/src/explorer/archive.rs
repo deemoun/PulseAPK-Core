@@ -182,7 +182,7 @@ fn read_checked(
     }
     Ok(bytes)
 }
-fn source(name: &str, bytes: &[u8]) -> Result<Vec<String>> {
+pub(crate) fn source(name: &str, bytes: &[u8]) -> Result<Vec<String>> {
     if name == "resources.arsc" {
         use pulse_dex::resources::{EntryValue, ResourceTable, Value};
         // Walk borrowed values once instead of copying the table and building a second list.

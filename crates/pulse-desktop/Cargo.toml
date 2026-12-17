@@ -13,6 +13,7 @@ roxmltree = "0.20"
 regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
 pulse-dex = { workspace = true, features = ["apk","resources"] }
+pulse-inspect.workspace = true
 pulse-core.workspace = true
 pulse-workflows.workspace = true
 pulse-platform.workspace = true

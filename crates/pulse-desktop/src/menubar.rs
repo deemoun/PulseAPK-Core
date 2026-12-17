@@ -120,6 +120,7 @@ impl App {
                         add(key, &(i + 1).to_string(), Some(Msg::Page(page)))
                     }
                 }
+                add("ResourceExplorer", "0", Some(Msg::Page(Page::Resources)));
                 add("ToggleRail", "", Some(Msg::Rail));
                 add("Performance", "", Some(Msg::Monitor));
                 if explore {
@@ -137,7 +138,7 @@ impl App {
             }
             3 => {
                 let key = match self.page {
-                    Explore => "Rescan",
+                    Explore | Page::Resources => "Rescan",
                     Reports => "Structure",
                     Tool(Job::Devices) => "DeviceToolsRefreshDevices",
                     Tool(Job::Check) => "Check",

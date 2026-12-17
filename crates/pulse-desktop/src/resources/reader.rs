@@ -1,0 +1,361 @@
+//! Archive I/O and decoders run on the blocking pool. APK member names are never host paths.
+use super::*;
+use pulse_inspect::{
+    PulseInspect,
+    deep::{Document, Preview, Session},
+    desktop::Key,
+};
+use std::io::{Read, Write};
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Debug)]
+pub(crate) struct Library {
+    pub largest: Vec<usize>,
+    pub files: Vec<pulse_inspect::Entry>,
+    pub tech: Vec<String>,
+    pub summary: String,
+    pub frameworks: Vec<&'static str>,
+}
+#[derive(Debug, Default)]
+pub(crate) struct Detail {
+    pub text: String,
+    pub decoded: Option<&'static str>,
+    pub selected: Option<usize>,
+    pub doc: Option<Arc<Document>>,
+    pub png: Option<iced::widget::image::Handle>,
+    pub export: Option<(&'static str, Arc<Vec<u8>>)>,
+    pub links: Vec<String>,
+}
+#[derive(Debug)]
+pub(crate) enum Output {
+    Library(Library),
+    Detail(Detail),
+    Matches(Vec<(String, String, Option<Key>)>, bool),
+    Saved(PathBuf),
+}
+#[derive(Debug, Clone)]
+pub(crate) enum Job {
+    Load,
+    File(String, Option<Key>),
+    Hex(String),
+    Search(String),
+    Framework(&'static str),
+    Unity(String, i64, &'static str),
+    Save(String, PathBuf, Option<Arc<Vec<u8>>>),
+}
+fn picture(bytes: Vec<u8>) -> Detail {
+    let png = iced::widget::image::Handle::from_bytes(bytes.clone());
+    Detail {
+        png: Some(png),
+        export: Some(("png", Arc::new(bytes))),
+        ..Default::default()
+    }
+}
+fn body(text: String) -> Detail {
+    Detail {
+        text,
+        ..Default::default()
+    }
+}
+fn json(v: &impl serde::Serialize) -> Result<Detail> {
+    let bytes = serde_json::to_vec_pretty(v).map_err(err)?;
+    let mut d = body(String::from_utf8_lossy(&bytes[..bytes.len().min(256 << 10)]).into_owned());
+    if bytes.len() > 256 << 10 {
+        d.text.push_str("\n…");
+    }
+    d.export = Some(("json", Arc::new(bytes)));
+    Ok(d)
+}
+fn media(p: Preview) -> Detail {
+    match p {
+        Preview::Png(b) => picture(b),
+        Preview::Text(s) => body(s),
+        Preview::Hex(b) => hex(&b),
+        Preview::Audio {
+            channels,
+            rate,
+            samples,
+        } => {
+            let mut plot = ::image::RgbaImage::new(720, 140);
+            for (i, part) in samples
+                .chunks(samples.len().div_ceil(720).max(1))
+                .enumerate()
+            {
+                let amp = part
+                    .iter()
+                    .map(|v| v.unsigned_abs() as u32)
+                    .max()
+                    .unwrap_or_default()
+                    * 68
+                    / 32768;
+                for j in 69 - amp..=70 + amp {
+                    plot.put_pixel(i as u32, j, ::image::Rgba([33, 183, 204, 255]));
+                }
+            }
+            let mut out = std::io::Cursor::new(Vec::new());
+            let mut d = body(format!(
+                "{rate} Hz · {channels} ch · {:.2} s",
+                samples.len() as f64 / (channels * rate as usize).max(1) as f64
+            ));
+            if plot.write_to(&mut out, ::image::ImageFormat::Png).is_ok() {
+                d.png = Some(iced::widget::image::Handle::from_bytes(out.into_inner()))
+            }
+            d
+        }
+    }
+}
+fn hex(bytes: &[u8]) -> Detail {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for (i, row) in bytes.chunks(16).take(512).enumerate() {
+        let _ = write!(s, "{:08X}   ", i * 16);
+        for b in row {
+            let _ = write!(s, "{b:02X} ");
+        }
+        s.push_str("  ");
+        s.extend(
+            row.iter()
+                .map(|&v| if v.is_ascii_graphic() { v as char } else { '.' }),
+        );
+        s.push('\n');
+    }
+    if bytes.len() > 8192 {
+        s.push('…')
+    }
+    body(s)
+}
+fn prefix(path: &std::path::Path, p: &str) -> Result<Detail> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(err)?).map_err(err)?;
+    let mut b = Vec::new();
+    zip.by_name(p)
+        .map_err(err)?
+        .take(8193)
+        .read_to_end(&mut b)
+        .map_err(err)?;
+    Ok(hex(&b))
+}
+// The deep reader borrows a whole APK. Use it only for nested bundles and Unity objects.
+fn with_session<T>(
+    path: &std::path::Path,
+    stop: &Control,
+    f: impl FnOnce(&Session<'_>) -> Result<T>,
+) -> Result<T> {
+    const CAP: u64 = 512 << 20;
+    let file = std::fs::File::open(path).map_err(err)?;
+    if file.metadata().map_err(err)?.len() > CAP {
+        return Err("APK > 512 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    let mut input = file.take(CAP + 1);
+    while stop.running() {
+        let n = input
+            .by_ref()
+            .take(1 << 20)
+            .read_to_end(&mut bytes)
+            .map_err(err)?;
+        if n == 0 {
+            break;
+        }
+    }
+    if !stop.running() || bytes.len() as u64 > CAP {
+        return Err("Cancelled".into());
+    }
+    f(&Session::new(&bytes, Default::default()).map_err(err)?)
+}
+fn unity(s: &Session<'_>, p: &str, id: i64, kind: &str) -> Result<Detail> {
+    match kind {
+        "Texture2D" => Ok(picture(s.texture(p, id)?)),
+        "Sprite" => Ok(picture(s.sprite_png(p, id)?)),
+        "AudioClip" => {
+            let b = s.audio(p, id)?;
+            let ext = if b.starts_with(b"OggS") { "ogg" } else { "wav" };
+            let mut d = json(&s.waveform(p, id, 64)?)?;
+            d.export = Some((ext, Arc::new(b)));
+            Ok(d)
+        }
+        "Mesh" => {
+            let m = s.mesh_data(p, id)?;
+            let mut d = body(format!(
+                "Mesh #{id}\n{} vertices · {} triangles\n{} normals · {} UV",
+                m.geometry.positions.len(),
+                m.geometry.indices.len() / 3,
+                m.normals.len(),
+                m.uv.len()
+            ));
+            d.export = Some(("glb", Arc::new(m.glb()?)));
+            Ok(d)
+        }
+        "Material" => json(&(s.material(p, id)?, s.material_properties(p, id)?)),
+        "Shader" => json(&s.shader_info(p, id)?),
+        "AnimationClip" => json(&s.animation(p, id)?),
+        "Prefab" | "PrefabInstance" => json(&s.prefab_details(p, id)?),
+        "GameObject" => json(&s.scene_path(p, id)?),
+        "Transform" => json(&s.transform(p, id)?),
+        _ => json(&s.typed_object(p, id)?.0),
+    }
+}
+fn records(doc: Arc<Document>, key: Option<Key>) -> Detail {
+    let mut d = body(doc.diagnostics.join("\n"));
+    if let Some(Key::Record { kind, id, .. }) = key
+        && let Some((i, _)) = doc.items.iter().enumerate().find(|(i, r)| {
+            r.kind == kind
+                && r.fields["id"]
+                    .as_i64()
+                    .or_else(|| r.fields["index"].as_i64())
+                    .unwrap_or(*i as i64)
+                    == id
+        })
+    {
+        d.selected = Some(i)
+    }
+    d.doc = Some(doc);
+    d
+}
+fn preview(apk: &mut PulseInspect, p: &str, key: Option<Key>, stop: &Control) -> Result<Detail> {
+    if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
+        return with_session(apk.path(), stop, |s| match s.open(p) {
+            Ok(doc) if !doc.items.is_empty() => Ok(records(doc, key)),
+            _ => s.preview(p).map(media),
+        });
+    }
+    if p.ends_with(".so") {
+        let elf =
+            pulse_inspect::code::PagedElf::open(apk.path(), p, 256 << 20, |_, _| stop.running())
+                .map_err(|e| format!("{e:?}"))?;
+        return json(&elf.sections);
+    }
+    if p == "resources.arsc" || p.ends_with(".xml") {
+        let raw = apk.read(p).map_err(err)?;
+        let lines = explorer::archive::source(p, &raw)?;
+        if !lines.is_empty() {
+            let mut d = body(lines.join("\n"));
+            d.decoded = Some(if p.ends_with(".xml") { "xml" } else { "txt" });
+            return Ok(d);
+        }
+    }
+    if p.ends_with("/kernel_blob.bin") {
+        return json(&apk.dart_components(p).map_err(err)?);
+    }
+    if matches!(key, Some(Key::Record { .. })) {
+        return Ok(records(apk.document(p).map_err(err)?, key));
+    }
+    match apk.preview(p).map_err(err)? {
+        pulse_inspect::desktop::Preview::Records(_) => {
+            Ok(records(apk.document(p).map_err(err)?, None))
+        }
+        pulse_inspect::desktop::Preview::Media(value) => {
+            let mut d = media(value);
+            if (p.ends_with(".json") || p.ends_with("AssetManifest.bin"))
+                && p.starts_with("assets/flutter_assets/")
+            {
+                d.links = apk
+                    .asset_references(p)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+            }
+            Ok(d)
+        }
+    }
+}
+pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
+    let mut apk = PulseInspect::builder()
+        .memory_limit_mb(192)
+        .cancellation(stop.clone())
+        .open(&path)
+        .map_err(err)?;
+    let detail = match job {
+        Job::Load => {
+            let tech = apk
+                .technologies()
+                .iter()
+                .map(|t| format!("{t:?}"))
+                .collect();
+            let frameworks = apk
+                .capabilities()
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    (v.enabled && v.candidates > 0 && matches!(k, "flutter" | "unity" | "kernel"))
+                        .then_some(k)
+                })
+                .collect();
+            let summary = apk
+                .summary()
+                .data
+                .iter()
+                .map(|(k, v)| format!("{k:<14} {:>6}   {:>12}", v.files, size(v.unpacked)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let entries = apk.entries();
+            let mut largest: Vec<_> = (0..entries.len()).collect();
+            largest.sort_unstable_by_key(|&i| std::cmp::Reverse(entries[i].unpacked));
+            largest.truncate(8);
+            return Ok(Output::Library(Library {
+                largest,
+                tech,
+                frameworks,
+                summary,
+                files: apk.entries().to_vec(),
+            }));
+        }
+        Job::File(p, key) => preview(&mut apk, &p, key, &stop)?,
+        Job::Hex(p) => {
+            if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
+                with_session(&path, &stop, |s| Ok(hex(&s.read(&p)?)))?
+            } else {
+                prefix(&path, &p)?
+            }
+        }
+        Job::Search(q) => {
+            let m = apk.global_search(&q, 500).map_err(err)?;
+            let hits = m
+                .hits
+                .into_iter()
+                .filter_map(|n| {
+                    let p = match &n.key {
+                        Key::File { path } | Key::Record { path, .. } => path.clone(),
+                        _ => return None,
+                    };
+                    Some((p, n.label, Some(n.key)))
+                })
+                .collect();
+            return Ok(Output::Matches(hits, m.limited || !m.issues.is_empty()));
+        }
+        Job::Framework("flutter") => json(&apk.flutter(false).map_err(err)?)?,
+        Job::Framework("kernel") => json(
+            &pulse_inspect::kernel::Kernel::types(
+                &apk.read("assets/flutter_assets/kernel_blob.bin")
+                    .map_err(err)?,
+            )
+            .map_err(err)?,
+        )?,
+        Job::Framework(_) => json(&apk.unity().map_err(err)?)?,
+        Job::Unity(p, id, k) => with_session(&path, &stop, |s| unity(s, &p, id, k))?,
+        Job::Save(p, dest, bytes) => {
+            let parent = dest
+                .parent()
+                .ok_or("Invalid path")?
+                .canonicalize()
+                .map_err(err)?;
+            let mut t = tempfile::NamedTempFile::new_in(&parent).map_err(err)?;
+            if let Some(bytes) = bytes {
+                t.write_all(&bytes).map_err(err)?
+            } else if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
+                let data = with_session(&path, &stop, |s| s.read(&p))?;
+                t.write_all(&data).map_err(err)?
+            } else {
+                apk.copy_member(&p, &mut t, 512 << 20).map_err(err)?;
+            }
+            if !stop.running() {
+                return Err("Cancelled".into());
+            }
+            t.persist_noclobber(parent.join(dest.file_name().ok_or("Invalid path")?))
+                .map_err(|e| err(e.error))?;
+            return Ok(Output::Saved(dest));
+        }
+    };
+    Ok(Output::Detail(detail))
+}

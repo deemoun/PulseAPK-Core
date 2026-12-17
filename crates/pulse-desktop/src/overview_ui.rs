@@ -209,7 +209,7 @@ impl App {
             )
         ]
         .align_x(iced::Center)
-        .spacing(if height < 660. { 4 } else { 10 });
+        .spacing(if height < 705. { 4 } else { 10 });
         if self.page == Explore && !self.apk.is_empty() && !self.overview.visible {
             use explorer::archive::Action;
             items = items
@@ -224,7 +224,12 @@ impl App {
                     Some(Msg::Archive(Action::Code)),
                 ));
         }
-        for (i, (page, key, glyph)) in navigation::PAGES.into_iter().enumerate() {
+        let mut pages = navigation::PAGES
+            .into_iter()
+            .enumerate()
+            .collect::<Vec<_>>();
+        pages[2..].rotate_right(1);
+        for (i, (page, key, glyph)) in pages {
             if page == Tool(Job::Devices) && !self.settings.is_device_tools_enabled {
                 continue;
             }
@@ -240,13 +245,13 @@ impl App {
                     }),
                 )
                 .style(move |t, status| design::nav(t, status, active))
-                .padding(if height < 660. { 6 } else { 10 })
+                .padding(if height < 705. { 6 } else { 10 })
                 .on_press_maybe(idle.then_some(Msg::Page(page))),
                 container(
                     text(format!(
                         "{}   {}",
                         self.tr(key),
-                        self.keys.chord(&(i + 1).to_string())
+                        self.keys.chord(&((i + 1) % 10).to_string())
                     ))
                     .size(14),
                 )

@@ -66,6 +66,8 @@ struct Session {
     tabs: Vec<(usize, String, String)>,
     bookmark: Bookmark,
     #[serde(default)]
+    resources: crate::resources::Saved,
+    #[serde(default)]
     rail: bool,
 }
 
@@ -176,6 +178,7 @@ impl App {
         }
         if Path::new(&state.apk).is_file() {
             self.apk = state.apk;
+            self.resources.restore(state.resources);
 
             self.patch = state.patch;
             self.explorer.resume = Some(state.bookmark);
@@ -296,6 +299,7 @@ impl App {
             page: number(self.page),
             tabs,
             bookmark,
+            resources: self.resources.snapshot(),
             rail: self.rail,
         };
         let bytes = serde_json::to_vec(&state)?;

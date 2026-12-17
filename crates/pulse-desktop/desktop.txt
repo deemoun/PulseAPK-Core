@@ -411,3 +411,19 @@ ResourceMissing|Resource not found in this APK.|Ресурс не найден �
 SessionRecovered|Session damaged. Restored the last backup.|Сессия повреждена. Восстановлена последняя резервная копия.|Сеанс пошкоджено. Відновлено останню резервну копію.|Sesión dañada. Se restauró la última copia.|会话已损坏。已恢复上次备份。|Sitzung beschädigt. Letzte Sicherung wiederhergestellt.|Session endommagée. Dernière sauvegarde restaurée.|Sessão danificada. Última cópia restaurada.|الجلسة تالفة. تمت استعادة آخر نسخة احتياطية.
 ArchiveError|Cannot read this entry. Check the APK and try again.|Не удалось прочитать файл. Проверьте APK и повторите попытку.|Не вдалося прочитати файл. Перевірте APK і повторіть спробу.|No se pudo leer la entrada. Comprueba el APK e inténtalo de nuevo.|读取失败。请检查 APK 并重试。|Eintrag nicht lesbar. APK prüfen und erneut versuchen.|Lecture impossible. Vérifiez l’APK et réessayez.|Falha na leitura. Verifique o APK e tente novamente.|تعذرت قراءة الملف. تحقق من ملف APK وحاول مجددًا.
 FileExists|File already exists. Choose another folder.|Файл уже существует. Выберите другую папку.|Файл уже існує. Виберіть іншу папку.|El archivo ya existe. Elige otra carpeta.|文件已存在。请选择其他文件夹。|Datei existiert bereits. Anderen Ordner wählen.|Le fichier existe déjà. Choisissez un autre dossier.|O arquivo já existe. Escolha outra pasta.|الملف موجود بالفعل. اختر مجلدًا آخر.
+
+ResourceExplorer|Resource Explorer|Обзор ресурсов|Огляд ресурсів|Explorar recursos|资源浏览器|Ressourcen|Ressources|Explorar recursos|مستكشف الموارد
+ResourceFilter|Filter by name or path|Фильтр по имени или пути|Фільтр за назвою або шляхом|Filtrar por nombre o ruta|按名称或路径筛选|Name oder Pfad filtern|Filtrer par nom ou chemin|Filtrar por nome ou caminho|تصفية بالاسم أو المسار
+ResourceDeep|Search inside resources|Поиск внутри ресурсов|Пошук у ресурсах|Buscar en recursos|搜索资源内容|In Ressourcen suchen|Rechercher dans les ressources|Pesquisar nos recursos|البحث داخل الموارد
+ResourceSave|Export file|Извлечь файл|Витягти файл|Extraer archivo|导出文件|Datei exportieren|Exporter le fichier|Exportar arquivo|تصدير الملف
+ResourceBusy|Reading resources…|Чтение ресурсов…|Читання ресурсів…|Leyendo recursos…|正在读取资源…|Ressourcen werden gelesen…|Lecture des ressources…|Lendo recursos…|جارٍ قراءة الموارد…
+ResourceUp|Parent folder|На уровень выше|На рівень вище|Carpeta superior|上级目录|Übergeordneter Ordner|Dossier parent|Pasta superior|المجلد الأب
+ResourceFiles|All files|Все файлы|Усі файли|Todos los archivos|全部文件|Alle Dateien|Tous les fichiers|Todos os arquivos|كل الملفات
+ResourceImages|Images|Изображения|Зображення|Imágenes|图像|Bilder|Images|Imagens|الصور
+ResourceAudio|Audio|Аудио|Аудіо|Audio|音频|Audio|Audio|Áudio|الصوت
+ResourceFonts|Fonts|Шрифты|Шрифти|Fuentes|字体|Schriften|Polices|Fontes|الخطوط
+ResourceInfo|Resource overview|Сводка ресурсов|Огляд вмісту|Resumen de recursos|资源概览|Ressourcenübersicht|Aperçu des ressources|Resumo de recursos|نظرة عامة على الموارد
+ResourceRecords|Records|Записи|Записи|Registros|记录|Einträge|Entrées|Registros|السجلات
+ResourceLink|Linked resources|Связанные ресурсы|Пов’язані ресурси|Recursos vinculados|关联资源|Verknüpfte Ressourcen|Ressources liées|Recursos vinculados|الموارد المرتبطة
+ResourceRaw|Raw bytes|Исходные байты|Вихідні байти|Bytes originales|原始字节|Rohdaten|Octets bruts|Bytes originais|البايتات الأصلية
+ResourcePreview|Preview|Просмотр|Перегляд|Vista previa|预览|Vorschau|Aperçu|Prévia|معاينة

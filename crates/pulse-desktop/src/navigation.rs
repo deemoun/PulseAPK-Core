@@ -25,7 +25,7 @@ pub(super) enum Action {
     Next,
     Previous,
 }
-pub(super) const PAGES: [(Page, &str, &str); 9] = [
+pub(super) const PAGES: [(Page, &str, &str); 10] = [
     (Tool(Job::Decode), "MenuDecompile", design::DECODE),
     (
         Explore,
@@ -43,6 +43,12 @@ pub(super) const PAGES: [(Page, &str, &str); 9] = [
     (Tool(Job::Devices), "DeviceToolsHeader", design::PHONE),
     (Tool(Job::Check), "MenuSettings", design::SETTINGS),
     (About, "MenuAbout", design::INFO),
+    // Append to preserve numeric session IDs and all existing shortcuts.
+    (
+        Page::Resources,
+        "ResourceExplorer",
+        "M12 3L2 8l10 5 10-5-10-5 M2 12l10 5 10-5 M2 16l10 5 10-5",
+    ),
 ];
 
 pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Option<Msg> {
@@ -84,6 +90,7 @@ pub(super) fn shortcut(key: Key<&str>, mods: iced::keyboard::Modifiers) -> Optio
 
         Key::Character(",") => Action::Page(Tool(Job::Check)),
         Key::Named(Named::Enter) => Action::Run,
+        Key::Character("0") => Action::Page(Page::Resources),
         Key::Character(s) => Action::Page(PAGES.get(s.parse::<usize>().ok()?.checked_sub(1)?)?.0),
         _ => return None,
     };
@@ -104,6 +111,9 @@ impl App {
             Tool(Job::Check) => Some(Msg::Start(Job::Check)),
             Reports if !self.apk.is_empty() => Some(Msg::ScanApk),
             Reports if !self.project.is_empty() => Some(Msg::ScanFolder),
+            Page::Resources if !self.apk.is_empty() => {
+                Some(Msg::Resource(resources::Event::Reload))
+            }
             Explore if !self.apk.is_empty() => Some(Msg::Explorer(explorer::Event::Reload)),
             _ => None,
         }
@@ -124,6 +134,9 @@ impl App {
                 return self.explorer_event(explorer::Event::Selection(
                     explorer::selection::Action::Find,
                 ));
+            }
+            Action::Find | Action::Code if self.page == Page::Resources => {
+                return iced::widget::operation::focus("resource-filter");
             }
             Action::Find if self.page == Explore => {
                 let _ = self.browse(explorer::browser::Action::Tab(
@@ -171,6 +184,9 @@ impl App {
         ));
         self.explorer.reset_modifier();
         self.page = page;
+        if page == Page::Resources {
+            return self.ensure_resources();
+        }
         if page == Tool(Job::Patch) && self.script_support.is_none() {
             return self.check_script_support();
         }
@@ -208,6 +224,7 @@ impl App {
                 generation: self.overview.generation.wrapping_add(1),
                 ..Default::default()
             };
+            self.resources = Default::default();
             self.apk = value;
             self.report = None;
             self.patch = Default::default();
@@ -223,6 +240,8 @@ impl App {
         let summary = self.load_overview();
         let page = if self.page == Tool(Job::Patch) {
             self.check_script_support()
+        } else if self.page == Page::Resources {
+            self.ensure_resources()
         } else if self.page == Explore {
             self.explore()
         } else {
