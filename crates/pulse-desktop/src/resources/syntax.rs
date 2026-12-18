@@ -56,7 +56,60 @@ pub fn format(k: &usize, t: &Theme) -> Format<Font> {
         font: None,
     }
 }
-pub fn view(s: String, light: bool) -> Element<'static, Msg> {
+pub fn view(s: String, light: bool, catalog: Option<&inspect::Catalog>) -> Element<'static, Msg> {
+    use iced::widget::{Column, tooltip};
+    let Some(catalog) = catalog else {
+        return rich(s, light);
+    };
+    static IDS: OnceLock<regex::Regex> = OnceLock::new();
+    let re = IDS.get_or_init(|| regex::Regex::new(r"(?i)\b0x[0-9a-f]{8}\b").unwrap());
+    if !re.is_match(&s) {
+        return rich(s, light);
+    }
+    let mut lines = Column::new();
+    let mut budget = 500;
+    for line in s.split('\n') {
+        let mut pos = 0;
+        let mut parts = row![].align_y(iced::Center);
+        for id in re.find_iter(line).take(budget) {
+            let Some(name) = catalog
+                .resolve(id.as_str())
+                .and_then(|n| catalog.names.get(&n))
+            else {
+                continue;
+            };
+            if pos < id.start() {
+                parts = parts.push(rich(line[pos..id.start()].to_owned(), light));
+            }
+            parts = parts.push(tooltip(
+                rich(id.as_str().to_owned(), light),
+                container(text(name.clone()).size(13))
+                    .padding(6)
+                    .style(design::popup),
+                tooltip::Position::FollowCursor,
+            ));
+            pos = id.end();
+            budget -= 1;
+        }
+        if pos == 0 {
+            lines = lines.push(rich(
+                if line.is_empty() {
+                    " ".into()
+                } else {
+                    line.into()
+                },
+                light,
+            ));
+        } else {
+            if pos < line.len() {
+                parts = parts.push(rich(line[pos..].to_owned(), light));
+            }
+            lines = lines.push(parts.wrap());
+        }
+    }
+    lines.into()
+}
+fn rich(s: String, light: bool) -> Element<'static, Msg> {
     static ID: OnceLock<regex::Regex> = OnceLock::new();
     let re = ID.get_or_init(|| regex::Regex::new(r"(?i)\b0x[0-9a-f]{8}\b").unwrap());
     let mut spans: Vec<iced::widget::text::Span<'_, String>> = vec![];

@@ -79,6 +79,13 @@ pub(super) fn flutter(
         .open(path)
         .map_err(err)?;
     let info = apk.flutter(true).map_err(err)?;
+    for p in names.iter().filter(|p| group(9, p)) {
+        out.access[match access(p) {
+            "AssetEditable" => 0,
+            "AssetReplace" => 1,
+            _ => 2,
+        }] += 1;
+    }
     out.sections.push(("ResourceInfo", 0));
     revisions(path, names, out)?;
     let notes = licenses(path, names);
@@ -170,10 +177,11 @@ pub(super) fn flutter(
         {
             out.add(&spec, format!("{pkg} · {}", v.trim()))
         }
+        let start = out.rows.len();
         let prefix = format!("{ROOT}packages/{pkg}/");
         out.add(
             if files.is_empty() { "" } else { &prefix },
-            format!("▸ {pkg}  ·  {}", files.len()),
+            format!("{pkg}  ·  {}", files.len()),
         );
         if let Some(note) = notes.get(&pkg) {
             out.add("", format!("   ├─ NOTICES · {note}"))
@@ -181,16 +189,20 @@ pub(super) fn flutter(
         for p in files {
             out.add(&p, format!("  ↳ {}", p.trim_start_matches(ROOT)))
         }
+        out.end_branch(start);
     }
     out.sections.push(("FlutterPlugins", out.rows.len()));
     registrations(&mut apk, names, stop, out)?;
     for (dex, items) in info.plugins {
+        let start = out.rows.len();
+        out.add("", format!("{dex} · {}", items.len()));
         for class in items {
             out.add(
                 &dex,
                 format!("Plugin?   {class}   ·   {dex} · class / interface"),
             )
         }
+        out.end_branch(start);
     }
     for warning in info.warnings {
         out.add("", format!("⚠ {warning}"));
@@ -391,5 +403,118 @@ pub(super) fn registrations(
             }
         }
     }
+    Ok(())
+}
+
+impl Report {
+    fn end_branch(&mut self, start: usize) {
+        if self.rows.len() > start + 1 {
+            self.branches.insert(start, self.rows.len());
+        }
+    }
+    pub(super) fn visible(
+        &self,
+        start: usize,
+        len: usize,
+        expanded: &BTreeSet<usize>,
+    ) -> Vec<usize> {
+        let mut result = vec![];
+        let mut i = start;
+        while i < start + len {
+            result.push(i - start);
+            i = match self.branches.get(&i) {
+                Some(&end) if !expanded.contains(&i) => end,
+                _ => i + 1,
+            };
+        }
+        result
+    }
+}
+pub(super) fn asset_tree(
+    entries: BTreeMap<String, BTreeSet<String>>,
+    names: &BTreeSet<String>,
+    stop: &Control,
+    progress: &AtomicU64,
+    out: &mut Report,
+) -> R<()> {
+    out.add("", "AssetManifest");
+    let mut missing = BTreeSet::new();
+    let mut dirs: Vec<(String, usize)> = vec![];
+    for (key, links) in entries {
+        checked(stop)?;
+        progress.fetch_add(1, Ordering::Relaxed);
+        if out.rows.len() >= 10000 {
+            out.partial = true;
+            break;
+        }
+        let name = key.trim_start_matches(ROOT);
+        let mut prefix = String::new();
+        let mut parts = name.split_terminator('/').peekable();
+        let mut depth = 0;
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() || depth >= 24 || key.starts_with("Font: ") {
+                break;
+            }
+            prefix.push_str(part);
+            prefix.push('/');
+            if dirs.get(depth).is_none_or(|(p, _)| p != &prefix) {
+                for (_, i) in dirs.drain(depth..) {
+                    out.end_branch(i);
+                }
+                dirs.push((prefix.clone(), out.rows.len()));
+                out.add("", format!("{}{part}/", "  ".repeat(depth)));
+            }
+            depth += 1;
+        }
+        for (_, i) in dirs.drain(depth..) {
+            out.end_branch(i);
+        }
+        let start = out.rows.len();
+        let exists = names.contains(&key);
+        let missing_key = !exists && links.is_empty() && key.starts_with(ROOT);
+        if missing_key {
+            missing.insert(key.clone());
+        }
+        out.add(
+            if exists { &key } else { "" },
+            format!(
+                "{}{}{}",
+                "  ".repeat(depth),
+                if missing_key { "⚠ " } else { "" },
+                name.trim_start_matches(&prefix)
+            ),
+        );
+        if exists {
+            out.uses
+                .entry(key.clone())
+                .or_default()
+                .push(if names.contains(BIN) { BIN } else { JSON }.into());
+        }
+        for link in links {
+            if out.rows.len() >= 10000 {
+                out.partial = true;
+                break;
+            }
+            let ok = names.contains(&link);
+            if !ok {
+                missing.insert(link.clone());
+            }
+            out.uses.entry(link.clone()).or_default().push(key.clone());
+            out.add(
+                if ok { &link } else { "" },
+                format!(
+                    "{}{} {}",
+                    "  ".repeat(depth + 1),
+                    if ok { "↳" } else { "⚠" },
+                    link.trim_start_matches(ROOT)
+                ),
+            );
+        }
+        out.end_branch(start);
+    }
+    for (_, i) in dirs {
+        out.end_branch(i)
+    }
+    out.rows[0].1 = format!("AssetManifest   ·   ⚠ {}", missing.len());
     Ok(())
 }

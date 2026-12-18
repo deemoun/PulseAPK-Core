@@ -6,6 +6,7 @@ type Handle = iced::widget::image::Handle;
 #[derive(Default)]
 pub(super) struct Lab {
     pub cache: inspect::Cache,
+    usage: usize,
     pub thumb_stop: Control,
     pub loading: Option<String>,
     previews: VecDeque<(String, Arc<Output>, usize)>,
@@ -140,6 +141,7 @@ pub(crate) enum Action {
     Locale(String),
     Apply,
     Close,
+    Usage(usize),
     Page(usize),
     Cell(usize),
 }
@@ -341,6 +343,13 @@ impl App {
                 }
                 l.page = 0
             }
+            Usage(n) => {
+                l.usage = n;
+                l.page = 0;
+                if let Some(v) = l.reports.get_mut(&2) {
+                    v.1 = 0;
+                }
+            }
             Page(n) => {
                 l.page = n;
                 if let Some(k) = s.detail().and_then(|d| d.report.as_ref()).map(|r| r.kind)
@@ -375,6 +384,47 @@ impl App {
     pub(super) fn report_panel<'a>(&'a self, d: &'a Detail) -> Element<'a, Msg> {
         let r = d.report.as_ref().unwrap();
         let page = self.resources.lab.page;
+        let mut groups: [Vec<usize>; 4] = Default::default();
+        let mut filters = row![].spacing(4);
+        let mut order = vec![];
+        if r.kind == 2 {
+            for (i, (p, _, _)) in r.rows.iter().enumerate() {
+                let g = if r.hits.contains_key(&i) {
+                    1
+                } else if p.starts_with("assets/flutter_assets/") {
+                    2
+                } else if group(5, p) {
+                    0
+                } else {
+                    3
+                };
+                groups[g].push(i);
+            }
+            let selected = self.resources.lab.usage;
+            filters = filters.push(chrome::label(
+                self.tr("ResourceFiles"),
+                send(Action::Usage(0)),
+                selected == 0,
+            ));
+            for (i, (items, name)) in groups
+                .iter()
+                .zip(["XML", "Smali", "Flutter", self.tr("OtherAssets")])
+                .enumerate()
+            {
+                if !items.is_empty() {
+                    filters = filters.push(chrome::label(
+                        format!("{name} · {}", items.len()),
+                        send(Action::Usage(i + 1)),
+                        selected == i + 1,
+                    ));
+                }
+                if selected == 0 || selected == i + 1 {
+                    order.extend(items.iter().copied());
+                }
+            }
+        } else {
+            order.extend(0..r.rows.len());
+        }
         let mut head = row![
             text(if r.heading.is_empty() {
                 self.tr(MENU[r.kind]).to_owned()
@@ -404,7 +454,7 @@ impl App {
                 Some(send(Action::Page(page.saturating_sub(PAGE)))),
             ))
         }
-        if page + PAGE < r.rows.len() {
+        if page + PAGE < order.len() {
             head = head.push(design::tool(
                 chrome::NEXT,
                 self.tr("ResNextPage"),
@@ -416,7 +466,18 @@ impl App {
         if r.partial {
             rows = rows.push(text(self.tr("ArchivePartial")))
         }
-        for (i, (p, title, n)) in r.rows.iter().enumerate().skip(page).take(PAGE) {
+        for &i in order.iter().skip(page).take(PAGE) {
+            let (p, title, n) = &r.rows[i];
+            if r.kind == 2
+                && self.resources.lab.usage == 0
+                && let Some(g) = groups.iter().position(|v| v.first() == Some(&i))
+            {
+                rows = rows.push(
+                    text(["XML", "Smali", "Flutter", self.tr("OtherAssets")][g])
+                        .font(BOLD)
+                        .size(13),
+                );
+            }
             let mut line = column![text(title).size(13)].spacing(3);
             if max > 0 {
                 line = line.push(iced::widget::progress_bar(0.0..=max as f32, *n as f32).girth(5))
@@ -438,10 +499,14 @@ impl App {
                     }),
             )
         }
-        column![head.align_y(iced::Center), scrollable(rows).height(Fill)]
-            .spacing(7)
-            .height(Fill)
-            .into()
+        column![
+            head.align_y(iced::Center),
+            filters.wrap(),
+            scrollable(rows).height(Fill)
+        ]
+        .spacing(7)
+        .height(Fill)
+        .into()
     }
     pub(super) fn lab_panel(&self) -> Option<Element<'_, Msg>> {
         let s = &self.resources;
@@ -616,6 +681,7 @@ impl State {
     }
     fn analyse(&mut self, apk: &str, mode: Mode) -> Task<Msg> {
         self.reset_detail();
+        self.lab.usage = 0;
         self.selected.clear();
         self.start(apk, Job::Inspect(mode, self.studio.changes.clone()))
     }

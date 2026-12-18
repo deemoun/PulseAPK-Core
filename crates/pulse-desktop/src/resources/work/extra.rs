@@ -280,7 +280,7 @@ impl Request {
                                     .map_err(err)?;
                             }
                             if let Ok(img) = assets::image(&data) {
-                                let b = img.thumbnail(96, 72).to_rgba8();
+                                let b = img.thumbnail(180, 180).to_rgba8();
                                 out.thumbs.insert(
                                     f.into(),
                                     Handle::from_rgba(b.width(), b.height(), b.into_raw()),
@@ -376,6 +376,11 @@ impl Request {
                 out.partial = true;
                 continue;
             };
+            if self.mode == TranslateTable
+                && serde_json::from_str::<serde_json::Value>(s).is_ok_and(|v| v.is_object())
+            {
+                by_file.entry(p.clone()).or_insert_with(BTreeMap::new);
+            }
             for cell in assets::fields(p, s) {
                 budget = budget
                     .checked_sub(p.len() + cell.name.len() + cell.text.len() + 128)
@@ -427,12 +432,24 @@ impl Request {
             .iter()
             .flat_map(|p| by_file[p].keys())
             .collect::<BTreeSet<_>>();
+        out.coverage = files
+            .iter()
+            .map(|p| {
+                (
+                    by_file[p].values().filter(|v| !v.trim().is_empty()).count(),
+                    keys.len(),
+                )
+            })
+            .collect();
         let limit = (200_000 / files.len()).min(10000);
         out.partial |= keys.len() > limit;
         for k in keys.into_iter().take(limit) {
             checked(&self.stop)?;
             let mut row = vec![k.clone()];
             for f in &files {
+                if by_file[f].get(k).is_none_or(|v| v.trim().is_empty()) {
+                    out.gaps.insert((out.table.len(), row.len()));
+                }
                 row.push(
                     by_file[f]
                         .get(k)
@@ -446,6 +463,7 @@ impl Request {
 
     fn diff(&self, out: &mut Report, path: &Path) -> R<()> {
         let open = |p: &Path| zip::ZipArchive::new(File::open(p).map_err(err)?).map_err(err);
+        out.other_apk = Some(path.to_path_buf());
         let mut a = open(&self.path)?;
         let mut b = open(path)?;
         let names = a

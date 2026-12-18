@@ -224,13 +224,13 @@ fn dashboard_layout() {
     let theme = design::theme(false);
     let original = app.resources.work.report.clone();
     for (width, height) in [(900, 620), (360, 510), (1120, 720)] {
-        for i in 0..original.sections.len() + 4 {
+        for i in 0..original.sections.len() + 5 {
             app.resources.work.mode = Some(Flutter);
             app.resources.work.report = original.clone();
             if i >= original.sections.len() {
                 let name = format!("{ROOT}assets/img/logo-128.png");
-                let mode =
-                    [Gallery, Families, Transform, Compatibility][i - original.sections.len()];
+                let mode = [Gallery, Families, Transform, Compatibility, Manifest]
+                    [i - original.sections.len()];
                 let mut req = request(&path, mode);
                 req.p = name.clone();
                 req.find.clear();
@@ -543,6 +543,35 @@ fn real_flutter_editors() {
         .clone();
     req.value = "44".into();
     assert_eq!(req.run(None).unwrap().images.len(), 1);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut preview = request(&apk, Dropped);
+    preview.p = format!("{ROOT}packages/yaru/assets/fonts/Ubuntu-R.ttf");
+    let font = assets::read(
+        &apk,
+        &format!("{ROOT}packages/yaru/assets/fonts/Ubuntu-B.ttf"),
+    )
+    .unwrap();
+    let replacement = tmp.path().join("font.ttf");
+    std::fs::write(&replacement, &font).unwrap();
+    let result = preview.run(Some(replacement)).unwrap();
+    assert_eq!(result.images.len(), 2);
+    assert_eq!(
+        result.changes.unwrap().values().next().unwrap().as_ref(),
+        &font
+    );
+    let runtime = request(&apk, Compatibility).run(None).unwrap();
+    assert!(
+        runtime
+            .rows
+            .iter()
+            .any(|(_, v)| v.starts_with("ABI · arm64-v8a"))
+    );
+    assert!(
+        runtime
+            .rows
+            .iter()
+            .any(|(_, v)| v.contains("librhttp.so") && v.contains("4096"))
+    );
     let info = request(&apk, Flutter).run(None).unwrap();
     assert!(info.rows.iter().any(|(_, v)| v.contains("NOTICES")));
     assert!(info.rows.iter().any(|(_, v)| v.contains("Ubuntu")));
@@ -741,6 +770,38 @@ fn locale_matrix_and_config_exclusion() {
     q.find.clear();
     q.value.clear();
     let result = q.run(None).unwrap();
+    let target = format!("{ROOT}assets/en.json");
+    let j = result.table[0].iter().position(|v| v == &target).unwrap();
+    assert_eq!(result.coverage[j - 1], (1, 2));
+    assert!(result.gaps.contains(&(1, j)));
+    let fill = |s: &str| {
+        assets::change(
+            &apk,
+            "",
+            Default::default(),
+            assets::Op::Translation {
+                target: target.clone(),
+                reference: format!("{ROOT}assets/fr.json"),
+                key: "greeting".into(),
+                value: s.into(),
+            },
+            "",
+        )
+    };
+    assert!(fill("Hi").is_err());
+    let changes = fill("Hello {name}").unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&changes[&target]).unwrap();
+    assert_eq!(v["greeting"], "Hello {name}");
+    assert_eq!(v["count"], 2);
+    let mut work = Work {
+        mode: Some(TranslateTable),
+        report: Arc::new(result.clone()),
+        filling: Some((1, j, "Hello {name}".into())),
+        ..Default::default()
+    };
+    work.cell_saved();
+    assert_eq!(work.report.coverage[j - 1], (2, 2));
+    assert!(!work.report.gaps.contains(&(1, j)));
     assert_eq!(result.table[0].len(), 5);
     assert!(result.table[0].iter().all(|p| !p.contains("config")));
     assert!(result.table.iter().any(|r| r.iter().any(|v| v == "⚠ —")));
@@ -754,4 +815,162 @@ fn locale_matrix_and_config_exclusion() {
         )
         .is_err()
     )
+}
+
+#[test]
+fn nested_locales_and_non_string_conflicts() {
+    use serde_json::json;
+    let template = json!({"a/b":{"~x":"Hi %s"}});
+    let mut empty = json!({});
+    locales::fill(&mut empty, &template, "a~1b/~0x", "Hey %s").unwrap();
+    assert_eq!(empty["a/b"]["~x"], "Hey %s");
+    assert!(locales::fill(&mut empty, &template, "a~1b/~0x", "Overwrite %s").is_err());
+    assert!(locales::fill(&mut json!({"a/b":42}), &template, "a~1b/~0x", "Hi %s").is_err());
+    let mut blank = json!({"a/b":{"~x":" "}});
+    locales::fill(&mut blank, &template, "a~1b/~0x", "Привет %s").unwrap();
+}
+#[test]
+fn manifest_folding_and_reverse_usage() {
+    let mut out = Report::default();
+    let key = format!("{ROOT}img/logo.png");
+    let variant = format!("{ROOT}img/2.0x/logo.png");
+    let names = BTreeSet::from([key.clone(), variant.clone(), JSON.into()]);
+    bundle::asset_tree(
+        BTreeMap::from([(key.clone(), BTreeSet::from([variant.clone()]))]),
+        &names,
+        &Control::default(),
+        &AtomicU64::default(),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out.visible(0, out.rows.len(), &BTreeSet::new()), [0, 1]);
+    assert_eq!(
+        out.visible(0, out.rows.len(), &BTreeSet::from([1, 2])),
+        [0, 1, 2, 3]
+    );
+    assert_eq!(out.uses[&variant], [key]);
+}
+#[test]
+fn layout_modes_keep_selection() {
+    let mut app = App::new();
+    app.session = None;
+    app.resources.selected = "assets/image.png".into();
+    for (idx, group) in [(2, 2), (1, 1), (0, 0)] {
+        let _ = app.resource_work_event(Cmd::Layout(idx));
+        assert_eq!(app.resources.group, group);
+        assert_eq!(app.resources.studio.grid, idx == 2);
+        assert_eq!(app.resources.selected, "assets/image.png");
+    }
+    let _ = app.resource_work_event(Cmd::Fold(2));
+    assert_eq!(app.resources.work.collapsed, 2);
+}
+
+#[test]
+fn export_matches_and_changes_tree() {
+    let temp = tempfile::tempdir().unwrap();
+    let apk = sample(temp.path());
+    let mut app = App::new();
+    app.session = None;
+    app.resources.lib = Some(request(&apk, Export).lib);
+    for cmd in [
+        Cmd::Show(Export),
+        Cmd::Bulk(2),
+        Cmd::Find("ext:PNG path:2.0x size:>1b".into()),
+        Cmd::MatchFiles,
+    ] {
+        let _ = app.resource_work_event(cmd);
+    }
+    assert_eq!(
+        app.resources.work.selected,
+        BTreeSet::from([format!("{ROOT}2.0x/icon.png")])
+    );
+    let mut req = request(&apk, Export);
+    req.selected = app.resources.work.selected.clone();
+    let dest = temp.path().join("out.zip");
+    req.run(Some(dest.clone())).unwrap();
+    assert_eq!(
+        zip::ZipArchive::new(File::open(dest).unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+    let s = &mut app.resources;
+    s.close_tool();
+    s.studio
+        .changes
+        .insert("assets/sub/a.txt".into(), Arc::new(vec![]));
+    s.work.filter = 1;
+    s.list();
+    assert_eq!(s.rows[0].0, "assets/");
+    s.studio
+        .expanded
+        .extend(["assets/".into(), "assets/sub/".into()]);
+    s.list();
+    assert_eq!(s.rows.len(), 3);
+    assert_eq!(s.rows[2].0, "assets/sub/a.txt");
+}
+#[test]
+fn preflight_reports_all_and_keeps_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let apk = sample(temp.path());
+    let edits = Changes::from([
+        (
+            JSON.into(),
+            Arc::new(br#"{"a":["a.png","b.png"]}"#.to_vec()),
+        ),
+        ("assets/broken.xml".into(), Arc::new(b"<open>".to_vec())),
+    ]);
+    let issues = inspect::diagnostics(&apk, &edits).unwrap();
+    assert_eq!(issues.len(), 3);
+    let mut s = State::default();
+    s.show_issues(&issues);
+    assert_eq!(s.detail().unwrap().report.as_ref().unwrap().rows.len(), 3);
+    assert!(s.rows.iter().any(|v| v.0 == JSON));
+}
+#[test]
+fn compare_apks_images_and_drop_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let apk = sample(temp.path());
+    let mut compare = request(&apk, Compare);
+    compare.p = format!("{ROOT}icon.png");
+    compare.edits.insert(
+        compare.p.clone(),
+        Arc::new(assets::read(&apk, &format!("{ROOT}2.0x/icon.png")).unwrap()),
+    );
+    let report = compare.run(Some(apk.clone())).unwrap();
+    assert_eq!(report.images.len(), 2);
+    assert!(report.rows[0].1.starts_with("20 × 20"));
+    assert!(report.rows[1].1.starts_with("10 × 10"));
+    let mut req = request(&apk, Dropped);
+    req.p = format!("{ROOT}assets/a.txt");
+    let file = temp.path().join("change.txt");
+    std::fs::write(&file, "replacement").unwrap();
+    let report = req.run(Some(file)).unwrap();
+    assert!(
+        report
+            .rows
+            .iter()
+            .any(|(_, v)| v.starts_with('+') && v.contains("replacement"))
+    );
+}
+#[test]
+fn recent_files_follow_successful_opens() {
+    let mut app = App::new();
+    app.session = None;
+    for (id, path) in ["a", "b", "a"].into_iter().enumerate() {
+        app.resources.selected = path.into();
+        app.resources.pending = Some((id as u64, Control::default()));
+        let _ = app.resource_event(Event::Ready(
+            id as u64,
+            Ok(Arc::new(Output::Detail(Detail::default()))),
+        ));
+    }
+    let mut state = State::default();
+    state.restore(app.resources.snapshot());
+    state.work.filter = 4;
+    state.list();
+    assert_eq!(
+        state.rows.iter().map(|v| v.0.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
 }

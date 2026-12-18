@@ -154,35 +154,80 @@ pub fn check_links(xml: &str, index: &Catalog) -> BTreeSet<String> {
     }
     missing
 }
-pub fn validate_edits(path: &Path, edits: &Changes) -> Result<()> {
+pub(crate) fn diagnostics(path: &Path, edits: &Changes) -> Result<Vec<(String, String)>> {
+    let mut issues = Vec::new();
     let cache = Cache::default();
-    if edits.keys().any(|p| {
-        matches!(
-            p.as_str(),
-            "assets/flutter_assets/AssetManifest.json" | "assets/flutter_assets/FontManifest.json"
-        )
-    }) {
+    let fonts = "assets/flutter_assets/FontManifest.json";
+    let manifest = "assets/flutter_assets/AssetManifest.json";
+    if edits.contains_key(fonts) || edits.contains_key(manifest) {
         let mut z = Zip::new(File::open(path).map_err(err)?).map_err(err)?;
         let names = metadata(&mut z)?.into_keys().collect::<BTreeSet<_>>();
-        let map = super::work::manifest(path, edits, &names, &Control::default())?;
-        for (name, paths) in map {
-            if let Some(missing) = paths.iter().find(|p| !names.contains(*p)) {
-                return Err(format!("{name} → {missing}"));
+        for key in [manifest, fonts]
+            .into_iter()
+            .filter(|k| edits.contains_key(*k))
+        {
+            let scope = BTreeSet::from([key.to_owned()]);
+            match super::work::manifest(path, edits, &scope, &Control::default()) {
+                Ok(map) => {
+                    for (name, paths) in map {
+                        for missing in paths.iter().filter(|p| !names.contains(*p)) {
+                            issues.push((key.to_owned(), format!("{name} → {missing}")));
+                            if issues.len() >= 2000 {
+                                return Ok(issues);
+                            }
+                        }
+                    }
+                }
+                Err(e) => issues.push((key.to_owned(), e)),
             }
         }
     }
     for (p, data) in edits {
-        if p.ends_with(".xml") && data.starts_with(&[3, 0, 8, 0]) {
-            let xml = assets::decode(data)?;
-            if xml.contains("@0x7f") {
-                let index = catalog(&cache, path, edits)?;
-                if let Some(missing) = check_links(&xml, index).first() {
-                    return Err(format!("{p} → {missing}"));
+        if issues.len() >= 2000 {
+            break;
+        }
+        if p.ends_with(".xml") || p.ends_with(".svg") {
+            let xml = match assets::decode(data) {
+                Ok(x) => x,
+                Err(e) => {
+                    issues.push((p.clone(), e));
+                    continue;
+                }
+            };
+            if let Err(e) = roxmltree::Document::parse(&xml) {
+                issues.push((p.clone(), e.to_string()));
+            } else if xml.contains("@0x7f") {
+                match catalog(&cache, path, edits) {
+                    Ok(index) => {
+                        for missing in check_links(&xml, index)
+                            .into_iter()
+                            .take(2000 - issues.len())
+                        {
+                            issues.push((p.clone(), format!("→ {missing}")))
+                        }
+                    }
+                    Err(e) => issues.push((p.clone(), e)),
                 }
             }
+        } else if super::group(6, p)
+            && let Err(e) = serde_json::from_slice::<serde::de::IgnoredAny>(data)
+        {
+            issues.push((p.clone(), e.to_string()));
         }
     }
-    Ok(())
+    Ok(issues)
+}
+pub fn validate_edits(path: &Path, edits: &Changes) -> Result<()> {
+    let issues = diagnostics(path, edits)?;
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(issues
+            .into_iter()
+            .map(|(p, v)| format!("{p} · {v}"))
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
 }
 pub fn run(
     path: &Path,
@@ -316,7 +361,11 @@ pub fn run(
                 }
                 changes.extend(idx.replacements(&edits).map_err(err)?)
             }
-            validate_edits(path, &changes)?;
+            let issues = diagnostics(path, &changes)?;
+            for (p, msg) in issues {
+                report.add(&p, format!("⚠ {p} · {msg}"), 0);
+            }
+
             let mut total = std::fs::metadata(path).map_err(err)?.len();
             for (p, b) in &changes {
                 cancel()?;
@@ -450,7 +499,16 @@ pub fn run(
                         for (key, links) in map {
                             for link in links {
                                 if !files.contains_key(&link) {
-                                    report.add("", format!("{key} -> {link} ?"), 0)
+                                    let source = if key.starts_with("Font: ") {
+                                        "assets/flutter_assets/FontManifest.json"
+                                    } else if files
+                                        .contains_key("assets/flutter_assets/AssetManifest.json")
+                                    {
+                                        "assets/flutter_assets/AssetManifest.json"
+                                    } else {
+                                        "assets/flutter_assets/AssetManifest.bin"
+                                    };
+                                    report.add(source, format!("{key} -> {link} ?"), 0)
                                 }
                             }
                         }

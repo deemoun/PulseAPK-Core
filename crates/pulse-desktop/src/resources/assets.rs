@@ -25,6 +25,12 @@ pub struct Cell {
 }
 #[derive(Clone, Debug)]
 pub enum Op {
+    Translation {
+        target: String,
+        reference: String,
+        key: String,
+        value: String,
+    },
     Bulk(Vec<Cell>),
     Text(String),
     Value(Cell),
@@ -222,6 +228,34 @@ fn audio_type(b: &[u8]) -> Option<u8> {
     }
 }
 pub fn change(apk: &Path, p: &str, mut edits: Changes, op: Op, digest: &str) -> Result<Changes> {
+    if let Op::Translation {
+        target,
+        reference,
+        key,
+        value,
+    } = op
+    {
+        let load = |name: &str| -> Result<serde_json::Value> {
+            if !editable(name) || !super::work::locales::candidate(name) {
+                return Err(err(name));
+            }
+            let data = match edits.get(name) {
+                Some(v) => v.clone(),
+                None => Arc::new(read(apk, name)?),
+            };
+            serde_json::from_slice(&data).map_err(err)
+        };
+        let mut json = load(&target)?;
+        let template = load(&reference)?;
+        super::work::locales::fill(&mut json, &template, &key, &value)?;
+        return change(
+            apk,
+            &target,
+            edits,
+            Op::Text(serde_json::to_string_pretty(&json).map_err(err)?),
+            digest,
+        );
+    }
     if let Op::Restore(map) = op {
         return Ok(map);
     }

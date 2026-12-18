@@ -280,15 +280,57 @@ impl Request {
                 }
                 let mut apk =
                     zip::ZipArchive::new(File::open(&self.path).map_err(err)?).map_err(err)?;
+                let mut abis = BTreeMap::<&str, (usize, bool, bool)>::new();
+                for f in &lib.files {
+                    if let Some((abi, name)) =
+                        f.path.strip_prefix("lib/").and_then(|v| v.split_once('/'))
+                        && name.ends_with(".so")
+                    {
+                        let info = abis.entry(abi).or_default();
+                        info.0 += 1;
+                        info.1 |= name == "libflutter.so";
+                        info.2 |= name == "libapp.so";
+                    }
+                }
+                let kernel = names.contains("assets/flutter_assets/kernel_blob.bin");
+                for (abi, (count, engine, app)) in abis {
+                    let mark = |present| if present { "✓" } else { "—" };
+                    out.add(
+                        "",
+                        format!(
+                            "ABI · {abi} · {count} ELF · {} libflutter.so · {} libapp.so{}",
+                            mark(engine),
+                            mark(app),
+                            if engine && !app && !kernel {
+                                " ⚠"
+                            } else {
+                                ""
+                            }
+                        ),
+                    );
+                }
                 let mut counts = [0usize; 3];
                 let mut budget = 16u64 << 20;
                 for f in &lib.files {
                     let k = &f.path;
                     checked(&self.stop)?;
+                    if group(9, k) {
+                        counts[match access(k) {
+                            "AssetEditable" => 0,
+                            "AssetReplace" => 1,
+                            _ => 2,
+                        }] += 1;
+                    }
                     if (k.starts_with("lib/arm64-v8a/") || k.starts_with("lib/x86_64/"))
                         && k.ends_with(".so")
                     {
                         let mut entry = apk.by_name(k).map_err(err)?;
+                        if entry.compression() == zip::CompressionMethod::Stored
+                            && let Some(offset) = entry.data_start()
+                            && !offset.is_multiple_of(16384)
+                        {
+                            out.add(k, format!("⚠ ZIP · {k} · {offset} % 16 KiB ≠ 0"));
+                        }
                         let mut buf = Vec::new();
                         let n = entry
                             .by_ref()
@@ -309,13 +351,6 @@ impl Request {
                     }
                     if !group(9, k) {
                         continue;
-                    }
-                    if assets::editable(k) {
-                        counts[0] += 1
-                    } else if assets::replaceable(k) {
-                        counts[1] += 1
-                    } else {
-                        counts[2] += 1
                     }
                     if k.ends_with("libapp.so") || k.ends_with("libflutter.so") {
                         out.add(k, format!("ELF · {k} · {}", size(f.unpacked)))
@@ -467,6 +502,31 @@ impl Selection {
         (width > 0 && height > 0).then(|| format!("{x},{y},{width},{height}"))
     }
 }
+fn scroll_image(content: Element<'static, Msg>) -> Element<'static, Msg> {
+    scrollable(content)
+        .direction(iced::widget::scrollable::Direction::Both {
+            vertical: Default::default(),
+            horizontal: Default::default(),
+        })
+        .width(Fill)
+        .height(Fill)
+        .into()
+}
+pub(super) fn zoom_image(handle: Handle, scale: u16) -> Element<'static, Msg> {
+    iced::widget::responsive(move |size| {
+        let factor = scale as f32 / 100.;
+        let img = iced::widget::image(handle.clone())
+            .width((size.width * factor).max(1.))
+            .height((size.height * factor).max(1.));
+        scroll_image(
+            container(img)
+                .center_x(size.width * factor.max(1.))
+                .center_y(size.height * factor.max(1.))
+                .into(),
+        )
+    })
+    .into()
+}
 pub(super) fn picture(w: &Work) -> Element<'static, Msg> {
     use iced::widget::{image, mouse_area, responsive, stack};
     let before = w.report.images[0].clone();
@@ -475,8 +535,14 @@ pub(super) fn picture(w: &Work) -> Element<'static, Msg> {
     let divider = w.divider.clamp(0.01, 0.99);
     let bounds = w.region.bounds();
     let show = other.is_some();
+    let factor = if show {
+        w.scale.clamp(25, 500) as f32 / 100.
+    } else {
+        1.
+    };
     responsive(move |size| {
-        let scale = (size.width / dims.0.max(1) as f32).min(size.height / dims.1.max(1) as f32);
+        let scale =
+            factor * (size.width / dims.0.max(1) as f32).min(size.height / dims.1.max(1) as f32);
         let width = (dims.0 as f32 * scale).max(1.);
         let height = (dims.1 as f32 * scale).max(1.);
         let mut layers = stack![
@@ -534,7 +600,16 @@ pub(super) fn picture(w: &Work) -> Element<'static, Msg> {
             .on_press(send(Cmd::Drag(true)))
             .on_release(send(Cmd::Drag(false)))
             .on_exit(send(Cmd::Drag(false)));
-        container(area).center(Fill).into()
+        if show {
+            scroll_image(
+                container(area)
+                    .center_x(width.max(size.width))
+                    .center_y(height.max(size.height))
+                    .into(),
+            )
+        } else {
+            container(area).center(Fill).into()
+        }
     })
     .into()
 }

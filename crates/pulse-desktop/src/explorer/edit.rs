@@ -139,8 +139,24 @@ impl App {
         self.reveal = None;
         self.console.clear();
         let folder = PathBuf::from(&self.folder);
-        Task::perform(
-            async move {
+        Task::future(async move {
+            if let Some((_, changes)) = &overlay
+                && !changes.is_empty()
+            {
+                let edits = changes.clone();
+                let source = apk.clone();
+                match tokio::task::spawn_blocking(move || resources::diagnostics(&source, &edits))
+                    .await
+                {
+                    Ok(Ok(issues)) if !issues.is_empty() => {
+                        return Msg::BuildIssues(Arc::new(issues));
+                    }
+                    Ok(Ok(_)) => (),
+                    Ok(Err(e)) => return Msg::Built(Err(e)),
+                    Err(e) => return Msg::Built(Err(e.to_string())),
+                }
+            }
+            let result=async move {
                 let mut dialog = rfd::AsyncFileDialog::new()
                     .add_filter("APK", &["apk"])
                     .set_file_name("edited.apk");
@@ -215,9 +231,9 @@ impl App {
                     }
                 }
                 Ok(result)
-            },
-            Msg::Built,
-        )
+            }.await;
+            Msg::Built(result)
+        })
     }
 }
 

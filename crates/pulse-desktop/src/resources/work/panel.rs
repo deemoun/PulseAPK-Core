@@ -101,10 +101,11 @@ impl App {
             )
         }
         if m == Compatibility {
-            for (v, k) in report
-                .cards
-                .iter()
-                .zip(["EditSmali", "ReplaceText", "ResourcePreview"])
+            for (v, k) in
+                report
+                    .cards
+                    .iter()
+                    .zip(["AssetEditable", "AssetReplace", "AssetReadOnly"])
             {
                 panel = panel.push(text(format!("{} · {v}", self.tr(k))))
             }
@@ -174,6 +175,18 @@ impl App {
                     .style(design::popup),
                 )
             }
+            if w.section == 0 {
+                for (key, n) in ["AssetEditable", "AssetReplace", "AssetReadOnly"]
+                    .iter()
+                    .zip(report.access)
+                {
+                    cards = cards.push(
+                        container(text(format!("{} · {n}", self.tr(key))).size(13))
+                            .padding(7)
+                            .style(design::popup),
+                    );
+                }
+            }
             panel = panel.push(cards.wrap())
         }
         let mut rows = report.rows.as_slice();
@@ -197,33 +210,40 @@ impl App {
                 rows = &rows[*start..end];
             }
             panel = panel.push(tabs.wrap());
-            panel = panel.push(
-                row![
-                    button(text(self.tr("ProjectTree")).size(13))
-                        .style(design::secondary)
-                        .on_press(msg(Event::Folder(ROOT.to_owned()))),
-                    button(text(self.tr("FamilySamples")).size(13))
-                        .style(design::secondary)
-                        .on_press(show(Families)),
-                    button(text(self.tr("FlutterSupport")).size(13))
-                        .style(design::secondary)
-                        .on_press(show(Compatibility)),
-                    button(text(self.tr("FlutterGallery")).size(13))
-                        .style(design::secondary)
-                        .on_press(show(Gallery)),
-                    button(text(self.tr("FlutterManifest")).size(13))
-                        .style(design::secondary)
-                        .on_press(show(Manifest)),
-                    button(text(self.tr("FlutterLocales")).size(13))
-                        .style(design::secondary)
-                        .on_press(show(Locales)),
-                    button(text(self.tr("ResValidate")).size(13))
-                        .style(design::secondary)
-                        .on_press(lab::send(lab::Action::Menu(7)))
-                ]
-                .spacing(6)
-                .wrap(),
-            );
+            if w.section == 0
+                || report
+                    .sections
+                    .get(w.section)
+                    .is_some_and(|v| v.0 == "FlutterAssets")
+            {
+                panel = panel.push(
+                    row![
+                        button(text(self.tr("ProjectTree")).size(13))
+                            .style(design::secondary)
+                            .on_press(msg(Event::Folder(ROOT.to_owned()))),
+                        button(text(self.tr("FamilySamples")).size(13))
+                            .style(design::secondary)
+                            .on_press(show(Families)),
+                        button(text(self.tr("FlutterSupport")).size(13))
+                            .style(design::secondary)
+                            .on_press(show(Compatibility)),
+                        button(text(self.tr("FlutterGallery")).size(13))
+                            .style(design::secondary)
+                            .on_press(show(Gallery)),
+                        button(text(self.tr("FlutterManifest")).size(13))
+                            .style(design::secondary)
+                            .on_press(show(Manifest)),
+                        button(text(self.tr("FlutterLocales")).size(13))
+                            .style(design::secondary)
+                            .on_press(show(Locales)),
+                        button(text(self.tr("ResValidate")).size(13))
+                            .style(design::secondary)
+                            .on_press(lab::send(lab::Action::Menu(7)))
+                    ]
+                    .spacing(6)
+                    .wrap(),
+                );
+            }
         }
         if m == Unused {
             panel = panel.push(text(self.tr("StaticOnly")).size(13))
@@ -259,6 +279,31 @@ impl App {
             ))
         }
         if m == Export {
+            let choices = GROUPS[1..=7]
+                .iter()
+                .map(|&k| {
+                    if matches!(k, "XML" | "JSON" | "ELF") {
+                        k
+                    } else {
+                        self.tr(k)
+                    }
+                })
+                .collect::<Vec<_>>();
+            let current = choices[w.bulk.clamp(1, 7) - 1];
+            panel = panel.push(
+                row![
+                    pick_list(choices.clone(), Some(current), move |v| send(Cmd::Bulk(
+                        1 + choices.iter().position(|&x| x == v).unwrap_or(0)
+                    )))
+                    .text_size(13),
+                    iced::widget::text_input("ext:png size:>50kb path:assets/", &w.find)
+                        .on_input(|s| send(Cmd::Find(s)))
+                        .on_submit(send(Cmd::MatchFiles)),
+                    button(self.tr("Filter")).on_press(send(Cmd::MatchFiles))
+                ]
+                .spacing(4)
+                .wrap(),
+            );
             panel = panel.push(
                 row![
                     button(self.tr("ToggleSelection")).on_press(send(Cmd::SelectVisible)),
@@ -279,6 +324,17 @@ impl App {
                 ))
         }
         if matches!(m, Compare | Dropped) && report.images.len() == 2 {
+            let scale = w.scale.clamp(25, 500);
+            panel = panel.push(
+                row![
+                    button("−").on_press(send(Cmd::Scale(scale - 25))),
+                    iced::widget::slider(25..=500, scale, |v| send(Cmd::Scale(v))).width(Fill),
+                    button("+").on_press(send(Cmd::Scale(scale + 25))),
+                    button(text(format!("{scale}%"))).on_press(send(Cmd::Scale(100)))
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            );
             if report.dims.0 > 1 {
                 return panel
                     .push(
@@ -299,7 +355,7 @@ impl App {
                     column![
                         text(self.tr(if i == 0 { "ResBefore" } else { "ResAfter" })),
                         text(&report.rows[i].1).size(13),
-                        iced::widget::image(h.clone()).width(Fill).height(Fill)
+                        finish::zoom_image(h.clone(), scale)
                     ]
                     .width(Fill)
                     .height(Fill),
@@ -332,25 +388,75 @@ impl App {
                     .height(if m == Font { 160. } else { 300. }),
             )
         }
+        let visible = report
+            .table
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(i, _)| {
+                !w.missing_only
+                    || report
+                        .gaps
+                        .range((*i, 0)..=(*i, usize::MAX))
+                        .next()
+                        .is_some()
+            })
+            .collect::<Vec<_>>();
         if m == TranslateTable && !report.table.is_empty() {
+            panel = panel.push(
+                iced::widget::checkbox(w.missing_only)
+                    .label(self.tr("translation_fallback"))
+                    .on_toggle(|_| send(Cmd::Missing)),
+            );
+            if let Some((i, j, v)) = &w.filling
+                && report.gaps.contains(&(*i, *j))
+            {
+                panel = panel
+                    .push(
+                        text(format!("{} · {}", report.table[0][*j], report.table[*i][0])).size(13),
+                    )
+                    .push(
+                        row![
+                            iced::widget::text_input("", v)
+                                .on_input(|v| send(Cmd::Input(v)))
+                                .on_submit(send(Cmd::CommitCell)),
+                            button(self.tr("ApplyChanges")).on_press_maybe(
+                                (!v.trim().is_empty()).then(|| send(Cmd::CommitCell))
+                            )
+                        ]
+                        .spacing(5),
+                    );
+            }
             let head = &report.table[0];
             let mut matrix = column![].spacing(4);
-            for (i, cells) in report
-                .table
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i == 0 || *i > w.offset && *i <= w.offset + PAGE)
+            for (i, cells) in
+                std::iter::once((0, head)).chain(visible.iter().skip(w.offset).take(PAGE).copied())
             {
                 let mut line = row![].spacing(4);
                 for (j, v) in cells.iter().enumerate() {
+                    let gap = report.gaps.contains(&(i, j));
+                    let label = if i == 0 && j > 0 {
+                        let (done, total) = report.coverage[j - 1];
+                        format!(
+                            "{}\n{done}/{total} · {}%",
+                            v.trim_start_matches(ROOT),
+                            done * 100 / total.max(1)
+                        )
+                    } else if gap {
+                        "＋  —".into()
+                    } else {
+                        v.clone()
+                    };
                     let mut cell = button(
-                        text(v)
+                        text(label)
                             .size(13)
                             .wrapping(iced::widget::text::Wrapping::Glyph),
                     )
                     .width(194)
                     .style(design::secondary);
-                    if i > 0 && j > 0 && v != "⚠ —" {
+                    if gap {
+                        cell = cell.on_press(send(Cmd::Fill(i, j)))
+                    } else if i > 0 && j > 0 {
                         cell =
                             cell.on_press(send(Cmd::Translate(head[j].clone(), cells[0].clone())))
                     }
@@ -366,12 +472,38 @@ impl App {
                     .width(Fill),
             );
         }
+        if let Some(path) = &w.usage
+            && let Some(links) = report.uses.get(path)
+        {
+            let mut usage = column![
+                row![
+                    text(self.tr("AssetUsage")).width(Fill),
+                    design::tool(
+                        design::CLOSE,
+                        self.tr("CloseTab"),
+                        Some(send(Cmd::Usage(String::new())))
+                    )
+                ],
+                text(path).size(13)
+            ]
+            .spacing(4);
+            for link in links.iter().take(PAGE) {
+                usage = usage.push(text(format!("↳ {link}")).size(12))
+            }
+            panel = panel.push(scrollable(usage).height(100));
+        }
+        let base = if m == Flutter {
+            report.sections.get(w.section).map_or(0, |v| v.1)
+        } else {
+            0
+        };
+        let indices = report.visible(base, rows.len(), &w.expanded);
         let len = if m == TranslateTable {
-            report.table.len().saturating_sub(1)
+            visible.len()
         } else if m == Export {
             w.selected.len()
         } else {
-            rows.len()
+            indices.len()
         };
         if len > PAGE {
             panel = panel.push(
@@ -409,7 +541,16 @@ impl App {
                     .style(design::muted),
                 )
             } else {
-                list = list.push(text(self.tr("CodeEmpty")).size(13));
+                let hint = if matches!(m, Locales | TranslateTable)
+                    && report.table.is_empty()
+                    && s.library()
+                        .is_some_and(|l| l.files.iter().any(|f| f.path.ends_with("/libapp.so")))
+                {
+                    "AssetLocaleHint"
+                } else {
+                    "CodeEmpty"
+                };
+                list = list.push(text(self.tr(hint)).size(13));
                 if matches!(m, Locales | Families | Gallery | TranslateTable) {
                     list = list.push(
                         button(self.tr("ProjectTree"))
@@ -418,7 +559,63 @@ impl App {
                 }
             }
         }
-        for (i, (p, label)) in rows.iter().enumerate().skip(w.offset).take(PAGE) {
+        let mut gallery = row![].spacing(6);
+        let zoom = if w.zoom == 0 { 120 } else { w.zoom };
+        if m == Gallery {
+            panel = panel.push(
+                row![
+                    text("−"),
+                    iced::widget::slider(56..=176, zoom, |v| send(Cmd::Zoom(v))).width(175),
+                    text("+")
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            );
+        }
+        for &i in indices.iter().skip(w.offset).take(PAGE) {
+            let (p, label) = &rows[i];
+            let id = base + i;
+            let branch = report.branches.contains_key(&id);
+            if branch || m == Manifest {
+                let mut line = row![].spacing(4).align_y(iced::Center);
+                if branch {
+                    line = line.push(chrome::label(
+                        if w.expanded.contains(&id) {
+                            "▾"
+                        } else {
+                            "▸"
+                        },
+                        send(Cmd::Branch(id)),
+                        false,
+                    ));
+                }
+                let action = if p.ends_with('/') {
+                    Some(msg(Event::Folder(p.clone())))
+                } else if !p.is_empty() {
+                    Some(msg(Event::Open(p.clone(), None)))
+                } else {
+                    branch.then(|| send(Cmd::Branch(id)))
+                };
+                if let Some(a) = action {
+                    line = line.push(
+                        button(text(label).size(13))
+                            .style(design::secondary)
+                            .width(Fill)
+                            .on_press(a),
+                    );
+                } else {
+                    line = line.push(text(label).size(13).width(Fill));
+                }
+                if report.uses.contains_key(p) {
+                    line = line.push(design::tool(
+                        design::SEARCH,
+                        self.tr("AssetUsage"),
+                        Some(send(Cmd::Usage(p.clone()))),
+                    ));
+                }
+                list = list.push(line);
+                continue;
+            }
             if m == Review
                 || matches!(m, Replace | TranslationsIn | Variants) && report.changes.is_some()
             {
@@ -430,15 +627,44 @@ impl App {
                 );
                 continue;
             }
-            if matches!(m, Gallery | Families)
+            if m == Gallery {
+                let name = p.rsplit('/').next().unwrap_or(p);
+                let mut tile = column![].spacing(5).align_x(iced::Center);
+                if let Some(img) = report.thumbs.get(p) {
+                    tile = tile.push(
+                        iced::widget::image(img.clone())
+                            .width(Fill)
+                            .height(zoom as f32),
+                    );
+                } else {
+                    tile = tile.push(container(text("—")).center_x(Fill).height(zoom as f32));
+                }
+                let marker = if s.studio.changes.contains_key(p) {
+                    "● "
+                } else {
+                    ""
+                };
+                let tile =
+                    tile.push(text(format!("{marker}{}", short(name, zoom as usize / 8))).size(12));
+                gallery = gallery.push(iced::widget::tooltip(
+                    button(tile)
+                        .width(zoom as f32 + 28.)
+                        .style(design::secondary)
+                        .on_press(msg(Event::Open(p.clone(), None))),
+                    container(text(label).size(12))
+                        .padding(5)
+                        .style(design::popup),
+                    iced::widget::tooltip::Position::FollowCursor,
+                ));
+                continue;
+            }
+            if m == Families
                 && let Some(img) = report.thumbs.get(p)
             {
                 list = list.push(
                     button(
                         row![
-                            iced::widget::image(img.clone())
-                                .width(if m == Families { 245 } else { 96 })
-                                .height(72),
+                            iced::widget::image(img.clone()).width(245).height(72),
                             text(label).size(13)
                         ]
                         .align_y(iced::Center)
@@ -451,7 +677,16 @@ impl App {
                 );
                 continue;
             }
-            if m == Diff && (label.starts_with('+') || label.starts_with('-')) {
+            if m == Diff && label.starts_with('Δ') && image_file(p) {
+                list = list.push(
+                    button(text(format!("◫  {label}")).size(13))
+                        .style(design::secondary)
+                        .width(Fill)
+                        .on_press(send(Cmd::DiffImage(p.clone()))),
+                );
+                continue;
+            }
+            if matches!(m, Diff | Dropped) && (label.starts_with('+') || label.starts_with('-')) {
                 list = list.push(text(label).font(design::CODE).size(13).style(
                     if label.starts_with('+') {
                         iced::widget::text::success
@@ -506,6 +741,9 @@ impl App {
                         .push(space().height(6))
                 }
             }
+        }
+        if m == Gallery {
+            list = list.push(gallery.wrap())
         }
         panel
             .push(

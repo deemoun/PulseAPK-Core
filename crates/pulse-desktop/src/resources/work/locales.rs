@@ -108,7 +108,9 @@ pub(in crate::resources) fn validate_json(a: &[u8], b: &[u8]) -> Result<(), Stri
     fn walk(a: &serde_json::Value, b: &serde_json::Value) -> Result<(), String> {
         match a {
             serde_json::Value::String(v) => {
-                if let Some(s) = b.as_str() {
+                if !v.trim().is_empty()
+                    && let Some(s) = b.as_str()
+                {
                     verify(v, s)?
                 }
             }
@@ -130,6 +132,54 @@ pub(in crate::resources) fn validate_json(a: &[u8], b: &[u8]) -> Result<(), Stri
     }
     walk(&old, &new)
 }
+pub(in crate::resources) fn fill(
+    target: &mut serde_json::Value,
+    reference: &serde_json::Value,
+    key: &str,
+    value: &str,
+) -> Result<(), String> {
+    use serde_json::Value;
+    let pointer = format!("/{key}");
+    let sample = reference
+        .pointer(&pointer)
+        .and_then(Value::as_str)
+        .ok_or_else(|| key.to_owned())?;
+    if !sample.trim().is_empty() {
+        verify(sample, value)?;
+    }
+    if value.trim().is_empty() {
+        return Err(key.into());
+    }
+    let mut field = target;
+    let mut src = reference;
+    for part in key.split('/') {
+        let name = part.replace("~1", "/").replace("~0", "~");
+        field = match (&mut *field, src) {
+            (Value::Object(map), Value::Object(obj)) => {
+                src = obj.get(&name).ok_or_else(|| key.to_owned())?;
+                map.entry(name).or_insert_with(|| {
+                    if src.is_object() {
+                        serde_json::json!({})
+                    } else {
+                        Value::String(String::new())
+                    }
+                })
+            }
+            (Value::Array(items), Value::Array(other)) => {
+                let i = part.parse::<usize>().map_err(|_| key.to_owned())?;
+                src = other.get(i).ok_or_else(|| key.to_owned())?;
+                items.get_mut(i).ok_or_else(|| key.to_owned())?
+            }
+            _ => return Err(key.into()),
+        };
+    }
+    if !field.as_str().is_some_and(|s| s.trim().is_empty()) {
+        return Err(key.into());
+    }
+    *field = Value::String(value.into());
+    Ok(())
+}
+
 #[test]
 fn locales_and_placeholders() {
     for name in [

@@ -161,6 +161,13 @@ impl App {
             ))
         }
         if s.library().is_some() && idle {
+            if width >= 900. && !busy && !s.selected.is_empty() && s.detail().is_some() {
+                bar = bar.push(design::tool(
+                    PICTURE,
+                    format!("{} · Space", self.tr("ResourcePreview")),
+                    Some(work::send(work::Cmd::Quick)),
+                ));
+            }
             if width >= 1000. && (s.studio.can_undo() || s.studio.can_redo()) {
                 bar = bar
                     .push(design::tool(
@@ -362,7 +369,9 @@ impl App {
                 .height(30)
                 .align_y(iced::Center)
                 .clip(true),
-            container(text(p).size(12)).padding(5).style(design::panel),
+            container(text(format!("{p} · {}", self.tr(access(p)))).size(12))
+                .padding(5)
+                .style(design::panel),
             tooltip::Position::Bottom,
         ));
         let Some(d) = s.detail().filter(|_| s.studio.plain()) else {
@@ -521,7 +530,16 @@ impl App {
             if let Some((w, h)) = s.detail().and_then(|d| d.dimensions) {
                 parts.push(format!("{w} × {h}"))
             }
-            parts.push(size(f.unpacked));
+            if let Some(data) = s.studio.changes.get(&s.selected) {
+                parts.push(format!(
+                    "● {} → {}",
+                    size(f.unpacked),
+                    size(data.len() as u64)
+                ));
+            } else {
+                parts.push(size(f.unpacked));
+            }
+            parts.push(self.tr(access(&s.selected)).into());
             if width > 510. {
                 parts.push(format!(
                     "ZIP {} ({}%)",
@@ -752,9 +770,7 @@ impl App {
                     if d.audio.is_some() && (context || pane < 355.) {
                         add(PICTURE, "ResPlay", act(Action::Play))
                     }
-                    if assets::replaceable(p)
-                        && (context || pane < 355. || d.source || !d.cells.is_empty())
-                    {
+                    if assets::replaceable(p) {
                         add(design::REPLACE, "ReplaceText", act(Action::Pick(0)));
                     }
                     if d.original.is_some() {

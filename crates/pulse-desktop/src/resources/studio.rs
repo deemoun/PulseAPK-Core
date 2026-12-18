@@ -238,7 +238,7 @@ impl State {
                                 .map(Arc::new)
                         });
                         if let Some(img) = data.and_then(|b| assets::image(&b).ok()) {
-                            let t = img.thumbnail(104, 84).into_rgba8();
+                            let t = img.thumbnail(180, 180).into_rgba8();
                             out.insert(p, Handle::from_rgba(t.width(), t.height(), t.into_raw()));
                         }
                     }
@@ -366,7 +366,9 @@ impl App {
                     move |v| act(Picked(id, v)),
                 );
             }
-            Picked(n, Some(Op::Replace(file))) if n == id && work::image_file(&p) => {
+            Picked(n, Some(Op::Replace(file)))
+                if n == id && (work::image_file(&p) || group(4, &p)) =>
+            {
                 s.work.dropped = Some(file);
                 return self.resource_work_event(work::Cmd::Show(work::Mode::Dropped));
             }
@@ -437,6 +439,8 @@ impl App {
             Switched(..) | Confirmed(_) => {}
             Changes => {
                 s.studio.grid = false;
+                s.work.filter = 0;
+                s.group = 0;
                 s.studio.changed_only = !s.studio.changed_only;
                 s.filter.clear();
                 s.folder.clear();

@@ -1070,7 +1070,7 @@ fn responsive_resource_workspace() {
     app.resources.studio.ratio = 28;
     app.resources.list();
     let p = "res/layout/main.xml";
-    for screen in 0..5 {
+    for screen in 0..8 {
         if screen == 1 {
             app.resources.studio.tabs = vec![
                 "AndroidManifest.xml".into(),
@@ -1107,6 +1107,34 @@ fn responsive_resource_workspace() {
                 )),
                 ..Default::default()
             })))
+        }
+        if screen == 5 {
+            app.resources.work.hover = true;
+        }
+        if screen == 6 {
+            app.resources.work.hover = false;
+            let _ = app.resource_work_event(work::Cmd::Show(work::Mode::Export));
+        }
+        if screen == 7 {
+            app.resources.close_tool();
+            app.resources.selected.clear();
+            let mut report = inspect::Report {
+                kind: 2,
+                ..Default::default()
+            };
+            for p in [
+                "res/layout/main.xml",
+                "assets/flutter_assets/lang/en.json",
+                "assets/settings.json",
+                "",
+            ] {
+                report.rows.push((p.into(), format!("{p} · 0x7f010000"), 0));
+            }
+            report.hits.insert(3, (0, 5));
+            app.resources.content = Some(Arc::new(Output::Detail(Detail {
+                report: Some(Box::new(report)),
+                ..Default::default()
+            })));
         }
         for (width, height, lang) in [
             (560, 420, "de-DE"),

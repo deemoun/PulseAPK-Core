@@ -27,6 +27,7 @@ pub(crate) struct Library {
 }
 #[derive(Debug, Default)]
 pub(crate) struct Detail {
+    pub binary: bool,
     pub text: String,
     pub report: Option<Box<inspect::Report>>,
     pub drawing: Option<iced::widget::svg::Handle>,
@@ -148,7 +149,28 @@ fn hex(bytes: &[u8]) -> Detail {
     if bytes.len() > 8192 {
         s.push('…')
     }
-    body(s)
+    Detail {
+        binary: true,
+        ..body(s)
+    }
+}
+fn smart(data: &[u8]) -> Detail {
+    if let Some((w, h)) = dimensions(data)
+        .filter(|&(w, h)| w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 24 << 20)
+    {
+        return Detail {
+            png: Some(iced::widget::image::Handle::from_bytes(data.to_vec())),
+            dimensions: Some((w, h)),
+            ..Default::default()
+        };
+    }
+    if data.len() <= 256 << 10
+        && let Ok(s) = assets::decode(data)
+        && !s.chars().any(|c| c.is_control() && !c.is_whitespace())
+    {
+        return body(s);
+    }
+    hex(data)
 }
 fn prefix(path: &std::path::Path, p: &str) -> Result<Detail> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(err)?).map_err(err)?;
@@ -438,20 +460,47 @@ pub(super) fn cached(
                         ..Default::default()
                     }
                 } else {
-                    preview(&mut apk, &p, key, &stop)?
+                    smart(&bytes)
                 }
             } else if assets::editable(&p) && !p.ends_with(".svg") {
                 let raw = assets::read(&path, &p)?;
-                let mut d = body(assets::decode(&raw)?);
+                let mut d = match assets::decode(&raw) {
+                    Ok(text) if !text.contains('\0') => body(text),
+                    _ => return Ok(Output::Detail(smart(&raw))),
+                };
                 if raw.starts_with(&[3, 0, 8, 0]) {
                     d.links = repack::links(&path, &raw, false).unwrap_or_default();
                     d.decoded = Some("xml")
                 }
                 d
             } else {
-                preview(&mut apk, &p, key, &stop)?
+                if group(4, &p)
+                    && !p.contains("!/")
+                    && let Ok(bytes) = assets::read(&path, &p)
+                    && let Ok(font) = work::font_preview(&bytes)
+                {
+                    font
+                } else {
+                    match preview(&mut apk, &p, key, &stop) {
+                        Ok(d) => d,
+                        Err(_) if stop.running() && !p.contains("!/") && !p.ends_with(".so") => {
+                            prefix(&path, &p)?
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
             };
-            if assets::editable(&p) {
+            if d.binary
+                && !p.contains("!/")
+                && apk
+                    .entries()
+                    .iter()
+                    .any(|f| f.path == p && f.unpacked <= 256 << 10)
+                && let Ok(raw) = assets::read(&path, &p)
+            {
+                d = smart(&raw);
+            }
+            if assets::editable(&p) && !d.binary && (d.png.is_none() || p.ends_with(".svg")) {
                 if p.ends_with(".svg") {
                     d.text = assets::decode(&assets::read(&path, &p)?)?
                 }
@@ -504,6 +553,8 @@ pub(super) fn cached(
                 d.before = Some(iced::widget::image::Handle::from_bytes(old));
             } else if group(3, &p) {
                 d.audio = Some(b)
+            } else if group(4, &p) {
+                d = work::font_preview(&b).unwrap_or_else(|_| hex(&b))
             } else {
                 d = hex(&b)
             }
@@ -602,6 +653,9 @@ pub(super) fn cached(
             return Ok(Output::Saved(dest));
         }
     };
+    if detail.text.contains("0x") || detail.text.contains("0X") {
+        let _ = inspect::catalog(&cache, &path, &changes);
+    }
     Ok(Output::Detail(detail))
 }
 
@@ -661,4 +715,15 @@ fn edited_links(text: &str, apk: &PulseInspect) -> Vec<String> {
         }
     }
     found.into_iter().collect()
+}
+
+#[test]
+fn smart_fallback_detects_content() {
+    assert_eq!(smart(b"plain text").text, "plain text");
+    assert!(smart(b"abc\0xx").binary);
+    let mut bytes = std::io::Cursor::new(vec![]);
+    ::image::RgbaImage::new(2, 3)
+        .write_to(&mut bytes, ::image::ImageFormat::Png)
+        .unwrap();
+    assert_eq!(smart(bytes.get_ref()).dimensions, Some((2, 3)));
 }

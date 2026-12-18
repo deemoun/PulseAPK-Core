@@ -204,6 +204,7 @@ enum Msg {
     Apktool(bool),
     Name(String),
     Reveal,
+    BuildIssues(Arc<Vec<(String, String)>>),
     Built(Result<pulse_workflows::build::BuildResult, String>),
     Sources(bool),
     Resources(bool),
@@ -850,6 +851,13 @@ impl App {
                     }
                     Err(e) => self.tr_error(&e),
                 }
+            }
+            Msg::BuildIssues(issues) => {
+                self.drain();
+                self.running = None;
+                self.status = format!("{} · {}", self.tr("ProblemsPanel"), issues.len());
+                self.resources.show_issues(&issues);
+                self.page = Page::Resources;
             }
             Msg::Built(result) => {
                 self.drain();

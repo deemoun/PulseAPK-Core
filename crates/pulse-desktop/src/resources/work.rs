@@ -72,7 +72,7 @@ impl Mode {
         }
     }
 }
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub(crate) struct Report {
     rows: Vec<(String, String)>,
     partial: bool,
@@ -85,8 +85,30 @@ pub(crate) struct Report {
     sections: Vec<(&'static str, usize)>,
     external: Option<Arc<tempfile::TempPath>>,
     stamp: Option<(std::time::SystemTime, u64)>,
+    other_apk: Option<PathBuf>,
+    branches: BTreeMap<usize, usize>,
+    uses: BTreeMap<String, Vec<String>>,
+    access: [usize; 3],
+    gaps: BTreeSet<(usize, usize)>,
+    coverage: Vec<(usize, usize)>,
     table: Vec<Vec<String>>,
     cards: Vec<String>,
+}
+impl Work {
+    pub(super) fn cell_saved(&mut self) {
+        if self.mode == Some(TranslateTable)
+            && let Some((i, j, value)) = self.filling.take()
+        {
+            let report = Arc::make_mut(&mut self.report);
+            if report.gaps.remove(&(i, j)) {
+                report.table[i][j] = short(&value, 240);
+                report.coverage[j - 1].0 += 1;
+                if self.missing_only {
+                    self.offset = 0;
+                }
+            }
+        }
+    }
 }
 impl Report {
     fn add(&mut self, p: &str, title: impl Into<String>) {
@@ -103,6 +125,15 @@ pub(super) struct Work {
     pub mods: iced::keyboard::Modifiers,
     pub hover: bool,
     pub pinned: bool,
+    pub zoom: u16,
+    bulk: usize,
+    scale: u16,
+    diff_return: Option<(Arc<Report>, usize)>,
+    pub collapsed: u8,
+    expanded: BTreeSet<usize>,
+    usage: Option<String>,
+    missing_only: bool,
+    filling: Option<(usize, usize, String)>,
     region: finish::Selection,
     dragging: bool,
     divider: f32,
@@ -140,6 +171,19 @@ pub(crate) enum Cmd {
     Exclude(String),
     Section(usize),
     Close,
+    Bulk(usize),
+    MatchFiles,
+    DiffImage(String),
+    Scale(u16),
+    Layout(u8),
+    Zoom(u16),
+    Fold(u8),
+    Branch(usize),
+    Usage(String),
+    Missing,
+    Fill(usize, usize),
+    Input(String),
+    CommitCell,
     Quick,
     FocusImage,
     Pointer(iced::Point),
@@ -189,6 +233,12 @@ pub(super) fn fingerprint(path: &Path, stop: &Control) -> R<String> {
         h.update(&buf[..n]);
     }
     Ok(format!("{:x}", h.finalize()))
+}
+pub(super) fn font_preview(bytes: &[u8]) -> R<Detail> {
+    Ok(Detail {
+        png: Some(extra::sample(bytes, "PulseAPK  Aa Бб 123", "64")?),
+        ..Default::default()
+    })
 }
 mod extra;
 pub(super) mod finish;
@@ -364,38 +414,15 @@ impl Request {
             Flutter => flutter(path, &edits, &names, &stop, &mut out)?,
             Manifest => {
                 let entries = manifest(path, &edits, &names, &stop)?;
-                bundle::fonts(path, &edits, &names, &mut out)?;
-                out.add("", "AssetManifest → assets");
-                let mut missing = 0;
-                for (key, links) in entries {
-                    progress.fetch_add(1, Ordering::Relaxed);
-                    checked(&stop)?;
-                    out.add(
-                        if names.contains(&key) { &key } else { "" },
-                        key.trim_start_matches(ROOT),
-                    );
-                    for link in links {
-                        let ok = names.contains(&link);
-                        if !ok {
-                            missing += 1
-                        }
-                        out.add(
-                            if ok { &link } else { "" },
-                            format!(
-                                "   {} {}",
-                                if ok { "↳" } else { "⚠" },
-                                link.trim_start_matches(ROOT)
-                            ),
-                        );
-                    }
-                }
-                out.rows.insert(
-                    0,
-                    (String::new(), format!("AssetManifest   ·   ⚠ {missing}")),
-                );
+                bundle::asset_tree(entries, &names, &stop, &progress, &mut out)?;
             }
             Compare => {
-                for b in [assets::read(path, &p)?, bytes(path, &edits, &p)?] {
+                let pair = if let Some(other) = chosen {
+                    [bytes(path, &edits, &p)?, assets::read(&other, &p)?]
+                } else {
+                    [assets::read(path, &p)?, bytes(path, &edits, &p)?]
+                };
+                for b in pair {
                     let img = assets::image(&b)?;
                     out.add(
                         "",
@@ -755,6 +782,35 @@ impl Request {
                         ))
                     }
                 }
+                if assets::editable(&p)
+                    && old.len().max(after.len()) <= 1 << 20
+                    && let (Ok(x), Ok(y)) = (assets::decode(&old), assets::decode(&after))
+                {
+                    for change in similar::TextDiff::configure()
+                        .timeout(std::time::Duration::from_millis(100))
+                        .diff_lines(&x, &y)
+                        .iter_all_changes()
+                        .filter(|c| c.tag() != similar::ChangeTag::Equal)
+                        .take(1001)
+                    {
+                        if out.rows.len() > 1000 {
+                            out.partial = true;
+                            break;
+                        }
+                        out.add(
+                            "",
+                            format!("{} {}", change.tag(), short(change.value(), 200)),
+                        );
+                    }
+                }
+                if group(4, &p) {
+                    for data in [&old, &after] {
+                        out.images
+                            .push(extra::sample(data, "PulseAPK  Aa Бб 123", "64")?);
+                    }
+                    out.add("", format!("{p} · {}", size(after.len() as u64)));
+                    out.rows[0].1 = format!("{p} · {}", size(old.len() as u64));
+                }
                 if old != after {
                     out.changes = Some(next);
                 }
@@ -822,6 +878,11 @@ impl State {
             self.cancel()
         }
         self.work.section = 0;
+        self.work.filling = None;
+        self.work.diff_return = None;
+        self.work.expanded.clear();
+        self.work.usage = None;
+        self.work.missing_only = false;
         self.work.report = Arc::default();
         if let Some(prev) = self.work.focus_image.take() {
             self.lab.full = prev
@@ -845,7 +906,11 @@ impl State {
             progress: self.work.progress.clone(),
             mode,
             path: apk.into(),
-            p: self.selected.clone(),
+            p: if mode == Compare && self.work.diff_return.is_some() {
+                self.work.anchor.clone()
+            } else {
+                self.selected.clone()
+            },
             digest,
             edits,
             lib: self.lib.clone().unwrap(),
@@ -937,6 +1002,103 @@ impl App {
         match c {
             Cmd::Mods(m) => s.work.mods = m,
             Cmd::Hover(v) => s.work.hover = v,
+            Cmd::DiffImage(path) => {
+                if s.work.mode == Some(Diff)
+                    && let Some(other) = s.work.report.other_apk.clone()
+                {
+                    s.work.diff_return = Some((s.work.report.clone(), s.work.offset));
+                    s.work.mode = Some(Compare);
+                    s.work.anchor = path;
+                    s.work.scale = 100;
+                    s.work.divider = 0.5;
+                    s.work.dropped = Some(other);
+                    s.work.report = Arc::default();
+                    return s.execute(&self.apk, Compare);
+                }
+            }
+            Cmd::Scale(scale) => s.work.scale = scale.clamp(25, 500),
+            Cmd::Bulk(group) => s.work.bulk = group,
+            Cmd::MatchFiles => {
+                if let Some(lib) = s.library() {
+                    let query = s.work.find.to_lowercase();
+                    let chosen = lib
+                        .files
+                        .iter()
+                        .filter(|f| {
+                            !f.path.ends_with('/')
+                                && !f.path.contains("!/")
+                                && group(s.work.bulk, &f.path)
+                                && finish::matches_filter(
+                                    &query,
+                                    &f.path,
+                                    s.studio
+                                        .changes
+                                        .get(&f.path)
+                                        .map_or(f.unpacked, |v| v.len() as u64),
+                                )
+                        })
+                        .map(|f| f.path.clone())
+                        .collect();
+                    s.work.selected = chosen;
+                    s.work.offset = 0;
+                    s.work.report = Arc::default();
+                }
+            }
+            Cmd::Layout(n) => {
+                s.studio.grid = n == 2;
+                s.work.filter = 0;
+                s.studio.changed_only = false;
+                s.group = if n == 1 {
+                    1
+                } else if n == 2 {
+                    2
+                } else {
+                    0
+                };
+                s.folder.clear();
+                s.list();
+                return s.tree_start(&self.apk);
+            }
+            Cmd::Zoom(n) => s.work.zoom = n,
+            Cmd::Fold(bit) => s.work.collapsed ^= bit,
+            Cmd::Branch(i) => {
+                if !s.work.expanded.remove(&i) {
+                    s.work.expanded.insert(i);
+                }
+            }
+            Cmd::Usage(p) => {
+                s.work.usage = (!p.is_empty()).then_some(p);
+            }
+            Cmd::Missing => {
+                s.work.missing_only = !s.work.missing_only;
+                s.work.offset = 0;
+            }
+            Cmd::Fill(i, j) => {
+                s.work.filling = Some((i, j, String::new()));
+                s.notice.clear();
+            }
+            Cmd::Input(v) => {
+                if let Some(cell) = &mut s.work.filling {
+                    cell.2 = v
+                }
+            }
+            Cmd::CommitCell => {
+                if let Some((i, j, value)) = s.work.filling.clone() {
+                    let report = &s.work.report;
+                    if !value.trim().is_empty() && report.gaps.contains(&(i, j)) {
+                        let k = (1..report.table[0].len())
+                            .find(|k| !report.gaps.contains(&(i, *k)))
+                            .unwrap_or(j);
+                        let op = assets::Op::Translation {
+                            target: report.table[0][j].clone(),
+                            reference: report.table[0][k].clone(),
+                            key: report.table[i][0].clone(),
+                            value,
+                        };
+                        return s.modify(&self.apk, op, 0);
+                    }
+                }
+            }
             Cmd::Pin => s.work.pinned = !s.work.pinned,
             Cmd::Range(p) => {
                 let pos = |k: &str| s.rows.iter().position(|v| v.0 == k);
@@ -955,7 +1117,14 @@ impl App {
             Cmd::Filter(v) => {
                 s.studio.changed_only = false;
                 s.work.filter = if s.work.filter == v { 0 } else { v };
-                s.list()
+                s.studio.grid = false;
+                s.filter.clear();
+                if v == 1 {
+                    s.group = 0;
+                    s.folder.clear();
+                }
+                s.list();
+                return s.tree_start(&self.apk);
             }
             Cmd::Exclude(p) => {
                 if !s.work.excluded.remove(&p) {
@@ -1077,11 +1246,23 @@ impl App {
                     s.close_tool();
                     return Task::none();
                 }
-                if !s.selected.is_empty() && s.detail().is_some() && s.work.mode.is_none() {
+                if s.pending.is_none()
+                    && !s.selected.is_empty()
+                    && s.detail().is_some()
+                    && s.work.mode.is_none()
+                {
                     s.work.quick = !s.work.quick
                 }
             }
-            Cmd::Close => s.close_tool(),
+            Cmd::Close => {
+                let prev = s.work.diff_return.take();
+                s.close_tool();
+                if let Some((report, offset)) = prev {
+                    s.work.mode = Some(Diff);
+                    s.work.report = report;
+                    s.work.offset = offset;
+                }
+            }
             Cmd::Translate(p, key) => {
                 let task = self.resource_event(Event::Open(p, None));
                 self.resources.work.translation = Some((self.resources.generation, key));
@@ -1125,11 +1306,19 @@ impl App {
                 s.work.section = 0;
                 s.work.mode = Some(mode);
                 s.work.divider = 0.5;
+                s.work.scale = 100;
+                s.work.bulk = 1;
                 s.work.dragging = false;
                 s.work.region = Default::default();
                 s.work.excluded.clear();
                 s.work.find.clear();
                 s.work.replacement.clear();
+                if mode == Export {
+                    s.work.find = s.filter.clone();
+                    if (2..=7).contains(&s.group) {
+                        s.work.bulk = s.group;
+                    }
+                }
                 if mode == SaveTree {
                     s.work.find = s.folder.clone()
                 }
@@ -1223,6 +1412,7 @@ impl App {
             }
             Cmd::Find(_) | Cmd::Value(_) => {
                 s.cancel();
+                s.work.filling = None;
                 if s.work.mode != Some(Transform) || s.work.report.changes.is_some() {
                     s.work.report = Arc::default()
                 }
