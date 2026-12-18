@@ -4582,6 +4582,7 @@ name = "pulse-desktop"
 version = "3.3.0"
 dependencies = [
  "arboard",
+ "flate2",
  "frida",
  "iced",
  "iced_runtime",

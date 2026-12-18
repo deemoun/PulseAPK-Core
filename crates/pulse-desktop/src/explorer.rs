@@ -301,6 +301,9 @@ pub(super) fn short(s: &str, n: usize) -> String {
     )
 }
 impl Explorer {
+    pub(crate) fn resource_inputs(&self) -> Option<ResourceInputs> {
+        Some((self.index.clone()?, self.edits.clone()))
+    }
     pub fn has_changes(&self) -> bool {
         self.dirty || !self.edits.is_empty()
     }
@@ -1765,6 +1768,26 @@ impl App {
         Task::batch([navigate, self.tools_event(tools::Action::Search)])
     }
 }
+pub(crate) type ResourceInputs = (Arc<Index>, Arc<Edits>);
+pub(crate) fn saved_resource_inputs(
+    source: &std::path::Path,
+    dir: &std::path::Path,
+    digest: &str,
+) -> Result<Option<ResourceInputs>, String> {
+    let path = dir.join("smali").join(format!("{digest}.json"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let edits: Edits = session::read(&path).map_err(|e| e.to_string())?;
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((
+        Arc::new(Index::open(source).map_err(|e| e.to_string())?),
+        Arc::new(edits),
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

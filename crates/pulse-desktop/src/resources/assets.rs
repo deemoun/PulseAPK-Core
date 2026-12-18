@@ -25,6 +25,7 @@ pub struct Cell {
 }
 #[derive(Clone, Debug)]
 pub enum Op {
+    Bulk(Vec<Cell>),
     Text(String),
     Value(Cell),
     Replace(PathBuf),
@@ -225,6 +226,18 @@ pub fn change(apk: &Path, p: &str, mut edits: Changes, op: Op, digest: &str) -> 
     let old = read(apk, p)?;
     let current = edits.get(p).map_or(&old, |v| v.as_ref());
     let data = match op {
+        Op::Bulk(cells) if p == TABLE => {
+            if cells.is_empty() || cells.len() > 256 {
+                return Err("1–256".into());
+            }
+            let mut table = AndroidResources::from_arsc(current.clone()).map_err(err)?;
+            for cell in cells {
+                table
+                    .set_string_by_id(cell.id, &cell.qualifier, &cell.text)
+                    .map_err(err)?
+            }
+            table.as_arsc().to_vec()
+        }
         Op::Text(s) if editable(p) => {
             if old.starts_with(&[3, 0, 8, 0]) {
                 let table = edits

@@ -582,13 +582,16 @@ impl App {
         {
             self.explorer.stop_glide();
         }
-        let was_full = self.explorer.fullscreen();
+        let was_full = self.explorer.fullscreen() || self.resources.full();
         let frame = matches!(msg, Msg::Tick);
         let task = self.handle(msg);
         if self.page != Page::Explore || self.overview.visible {
             self.explorer.exit_fullscreen();
         }
-        let full = self.explorer.fullscreen();
+        if self.page != Page::Resources || self.overview.visible {
+            self.resources.exit_full()
+        }
+        let full = self.explorer.fullscreen() || self.resources.full();
         let task = if full != was_full {
             Task::batch([
                 task,
@@ -1841,6 +1844,15 @@ impl App {
         let idle = self.running.is_none();
         let theme = design::selected(&self.settings.theme_mode);
         let accent = theme.palette().primary;
+        if self.page == Page::Resources && self.resources.full() && !self.overview.visible {
+            return self.with_startup_dialog(
+                container(self.resource_view())
+                    .padding(10)
+                    .width(Fill)
+                    .height(Fill)
+                    .into(),
+            );
+        }
         if self.page == Explore
             && self.explorer.fullscreen()
             && !self.overview.visible

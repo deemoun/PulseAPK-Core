@@ -143,6 +143,19 @@ fn resource_corpus() {
                 );
                 assert_eq!(node.size(), Size::new(w, h));
             }
+            if p == assets::TABLE {
+                let _ = app.lab_event(lab::Action::Menu(3));
+                assert!(app.lab_panel().is_some());
+                let mut view = app.view();
+                let mut tree = Tree::new(view.as_widget());
+                let size = Size::new(1024., 600.);
+                assert_eq!(
+                    view.as_widget_mut()
+                        .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, size))
+                        .size(),
+                    size
+                );
+            }
             app.resources.reset_detail();
         }
     }
@@ -383,7 +396,52 @@ fn real_resource_edit() {
         .unwrap()
         .clone();
     let mut color = rows.iter().find(|c| c.color).unwrap().clone();
+    let cache = inspect::Cache::default();
+    let original = repack::Changes::default();
+    let catalog = inspect::catalog(&cache, &path, &original).unwrap();
+    let name = &catalog.names[&label.id];
+    assert_eq!(catalog.resolve(name), Some(label.id));
+    assert!(std::ptr::eq(
+        catalog,
+        inspect::catalog(&cache, &path, &original).unwrap()
+    ));
+    for mode in [
+        inspect::Mode::Resolve(name.clone()),
+        inspect::Mode::Sizes,
+        inspect::Mode::Validate,
+        inspect::Mode::References(name.clone()),
+    ] {
+        assert!(
+            inspect::run(&path, mode, &original, &cache, &Control::default())
+                .unwrap()
+                .report
+                .is_some()
+        )
+    }
     label.text = "Pulse тест".into();
+    let bulk = assets::change(
+        &path,
+        assets::TABLE,
+        original,
+        assets::Op::Bulk(vec![label.clone()]),
+        &hash,
+    )
+    .unwrap();
+    assert!(
+        assets::cells(&bulk[assets::TABLE])
+            .unwrap()
+            .iter()
+            .any(|c| c.id == label.id && c.text == label.text)
+    );
+    let preview = inspect::run(
+        &path,
+        inspect::Mode::Build(None, None),
+        &bulk,
+        &Default::default(),
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(preview.report.unwrap().rows.len(), 1);
     color.text = "#FF112233".into();
     let mut changes = repack::Changes::new();
     for cell in [label.clone(), color.clone()] {
@@ -427,6 +485,17 @@ fn real_resource_edit() {
     .unwrap();
     let target = dir.path().join("result.apk");
     repack::write(&path, &target, &hash, changes, || true).unwrap();
+    let diff = inspect::run(
+        &path,
+        inspect::Mode::Diff(target.clone()),
+        &Default::default(),
+        &Default::default(),
+        &Control::default(),
+    )
+    .unwrap()
+    .report
+    .unwrap();
+    assert!(diff.rows.iter().any(|r| r.1.contains("Pulse тест")));
     let new = assets::cells(&assets::read(&target, assets::TABLE).unwrap()).unwrap();
     for cell in [label, color] {
         assert!(
@@ -823,4 +892,125 @@ fn replacement_validates_media_and_keeps_original_encoding() {
     std::fs::write(&f, audio).unwrap();
     assert_eq!(apply("assets/test.wav").unwrap()["assets/test.wav"][44], 8);
     assert!(!assets::replaceable("res/drawable/a.9.png"));
+}
+
+#[test]
+fn report_locations_diff_and_corrupt_zip() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("one.apk");
+    let other = dir.path().join("two.apk");
+    for (p, text) in [
+        (&path, "<a>\n@string/app\n@string/app2</a>"),
+        (&other, "<b/>"),
+    ] {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(p).unwrap());
+        z.start_file(
+            "res/layout/test.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        z.write_all(text.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let run = |mode| {
+        inspect::run(
+            &path,
+            mode,
+            &Default::default(),
+            &Default::default(),
+            &Control::default(),
+        )
+    };
+    let r = run(inspect::Mode::References("@string/app".into()))
+        .unwrap()
+        .report
+        .unwrap();
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.lines[&0], 1);
+    assert_eq!(
+        run(inspect::Mode::Diff(other))
+            .unwrap()
+            .report
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+    std::fs::write(&path, b"PK").unwrap();
+    assert!(run(inspect::Mode::Sizes).is_err());
+}
+#[test]
+fn schematic_and_invalid_links() {
+    let t = inspect::Catalog::default();
+    for xml in [
+        r##"<vector><path pathData="M0 0L2 2" fillColor="#fff"/></vector>"##,
+        "<shape/>",
+        "<selector><item><shape/></item></selector>",
+        "<LinearLayout><Button text='A &amp; B'/></LinearLayout>",
+    ] {
+        let svg = render::preview("res/drawable/test.xml", xml, &t).unwrap();
+        roxmltree::Document::parse(&svg).unwrap();
+    }
+    assert!(render::preview("test.xml", "<", &t).is_none());
+    assert_eq!(inspect::check_links("<a id='@0x7f010001'/>", &t).len(), 1);
+}
+#[test]
+fn resource_tabs_and_cache() {
+    let mut app = App::new();
+    app.session = None;
+    app.resources.studio.tabs = vec!["a".into(), "b".into(), "c".into()];
+    for action in [
+        lab::Action::Pin("c".into()),
+        lab::Action::Drag("a".into()),
+        lab::Action::Drop("b".into()),
+    ] {
+        let _ = app.lab_event(action);
+    }
+    assert_eq!(app.resources.studio.tabs, ["c", "b", "a"]);
+    let mut s = State::default();
+    s.restore(app.resources.snapshot());
+    assert!(s.lab.pins.contains("c"));
+    for i in 0..13 {
+        s.lab.loading = Some(i.to_string());
+        s.lab.store(&Arc::new(Output::Detail(Default::default())));
+    }
+    assert!(s.lab.cached("0").is_none());
+    assert!(s.lab.cached("1").is_some());
+    s.lab.invalidate();
+    assert!(s.lab.cached("1").is_none());
+}
+
+#[test]
+fn all_resource_tools_have_labels_and_scroll_tracks_rows() {
+    let mut app = App::new();
+    app.session = None;
+    for (code, _) in i18n::LANGUAGES {
+        app.settings.selected_language = code.into();
+        for k in [
+            "ResTools",
+            "ResResolve",
+            "ResRefs",
+            "ResMatrix",
+            "ResSizes",
+            "ResCompare",
+            "ResBuild",
+            "ResValidate",
+            "ResBulkHint",
+            "ResDraw",
+            "ResDetails",
+            "ResFit",
+            "ResQuery",
+        ] {
+            assert!(!app.tr(k).is_empty())
+        }
+    }
+    let _ = app.lab_event(lab::Action::Scroll(4200.));
+    assert_eq!(app.resources.lab.offset, 100);
+    let _ = app.lab_event(lab::Action::Resize(true));
+    let _ = app.lab_event(lab::Action::Move(99));
+    let _ = app.lab_event(lab::Action::Resize(false));
+    assert_eq!(app.resources.studio.ratio, 56);
+    let _ = app.lab_event(lab::Action::Move(25));
+    assert_eq!(app.resources.studio.ratio, 56);
 }

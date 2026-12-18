@@ -6,11 +6,34 @@ use pulse_platform::project::repack::Changes;
 use std::collections::BTreeMap;
 use std::path::Path;
 type Handle = iced::widget::image::Handle;
+type Delta = BTreeMap<String, Option<Arc<Vec<u8>>>>;
+fn reverse(current: &Changes, next: &Changes) -> Delta {
+    current
+        .keys()
+        .chain(next.keys())
+        .filter(|k| match (current.get(*k), next.get(*k)) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            _ => true,
+        })
+        .map(|k| (k.clone(), current.get(k).cloned()))
+        .collect()
+}
+fn restore(current: &Changes, delta: &Delta) -> Changes {
+    let mut map = current.clone();
+    for (k, v) in delta {
+        if let Some(v) = v {
+            map.insert(k.clone(), v.clone());
+        } else {
+            map.remove(k);
+        }
+    }
+    map
+}
 #[derive(Default)]
 pub(super) struct Studio {
     pub changes: Changes,
-    undo: Vec<Changes>,
-    redo: Vec<Changes>,
+    undo: Vec<Delta>,
+    redo: Vec<Delta>,
     pub writing: bool,
     direction: i8,
     pub tabs: Vec<String>,
@@ -62,7 +85,7 @@ pub(crate) enum Action {
     Changes,
     Context(String),
     Close(String),
-    Split(u16),
+
     Grid,
     Thumbs(u64, BTreeMap<String, Handle>),
     Play,
@@ -87,16 +110,21 @@ impl Studio {
         self.angle = 0;
         self.mesh = None;
     }
-    pub fn opened(&mut self, p: &str) {
+    pub fn opened(&mut self, p: &str, pins: &BTreeSet<String>) {
         if !self.tabs.iter().any(|t| t == p) {
             if self.tabs.len() >= 12 {
-                self.tabs.remove(0);
+                if let Some(i) = self.tabs.iter().position(|k| !pins.contains(k)) {
+                    self.tabs.remove(i);
+                } else {
+                    return;
+                }
             }
             self.tabs.push(p.into())
         }
     }
     pub fn commit(&mut self, next: Changes) {
-        let prev = std::mem::replace(&mut self.changes, next);
+        let prev = reverse(&self.changes, &next);
+        self.changes = next;
         if self.direction == 1 {
             self.undo.pop();
             self.redo.push(prev)
@@ -111,7 +139,7 @@ impl Studio {
                 || self
                     .undo
                     .iter()
-                    .flat_map(|c| c.values())
+                    .flat_map(|c| c.values().flatten())
                     .map(|v| v.len())
                     .sum::<usize>()
                     > 384 << 20
@@ -137,7 +165,7 @@ impl State {
         self.library()
             .map(|l| (l.digest.clone(), self.studio.changes.clone()))
     }
-    fn modify(&mut self, apk: &str, op: Op, direction: i8) -> Task<Msg> {
+    pub(super) fn modify(&mut self, apk: &str, op: Op, direction: i8) -> Task<Msg> {
         let Some((hash, edits)) = self.overlay() else {
             return Task::none();
         };
@@ -154,28 +182,49 @@ impl State {
             ),
         )
     }
-    pub fn thumbs(&self, apk: &str) -> Task<Msg> {
-        if !self.studio.grid {
-            return Task::none();
-        }
+    pub fn thumbs(&mut self, apk: &str) -> Task<Msg> {
         let path = PathBuf::from(apk);
-        let id = self.generation;
+        self.lab.thumb_stop.cancel();
+        self.lab.thumb_stop = Control::default();
+        let stop = self.lab.thumb_stop.clone();
+        self.lab.ticket = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = self.lab.ticket;
+        let mut cached = BTreeMap::new();
         let paths = self
             .rows
             .iter()
-            .skip(self.offset)
+            .skip(if self.studio.grid {
+                self.offset
+            } else {
+                self.lab.offset.saturating_sub(6)
+            })
             .take(PAGE)
             .filter(|(p, ..)| group(2, p))
-            .map(|(p, ..)| (p.clone(), self.studio.changes.get(p).cloned()))
+            .filter_map(|(p, ..)| {
+                if let Some((_, v)) = self.lab.thumbs.iter().find(|(k, _)| k == p) {
+                    cached.insert(p.clone(), v.clone());
+                    None
+                } else {
+                    Some((p.clone(), self.studio.changes.get(p).cloned()))
+                }
+            })
             .collect::<Vec<_>>();
+        if paths.is_empty() {
+            self.lab.remember(&cached);
+            self.studio.thumbnails = cached;
+            return Task::none();
+        }
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let mut out = BTreeMap::new();
+                    let mut out = cached;
                     let mut zip = std::fs::File::open(path)
                         .ok()
                         .and_then(|f| zip::ZipArchive::new(f).ok());
                     for (p, b) in paths {
+                        if !stop.running() {
+                            break;
+                        }
                         let data = b.or_else(|| {
                             assets::bounded(zip.as_mut()?.by_name(&p).ok()?)
                                 .ok()
@@ -317,12 +366,12 @@ impl App {
             }
             Undo => {
                 if let Some(map) = s.studio.undo.last().cloned() {
-                    return s.modify(&self.apk, Op::Restore(map), 1);
+                    return s.modify(&self.apk, Op::Restore(restore(&s.studio.changes, &map)), 1);
                 }
             }
             Redo => {
                 if let Some(map) = s.studio.redo.last().cloned() {
-                    return s.modify(&self.apk, Op::Restore(map), 2);
+                    return s.modify(&self.apk, Op::Restore(restore(&s.studio.changes, &map)), 2);
                 }
             }
             Revert(k) => {
@@ -378,6 +427,7 @@ impl App {
                 }
             }
             Close(k) => {
+                s.lab.pins.remove(&k);
                 s.studio.tabs.retain(|t| t != &k);
                 if k == p {
                     let event = s
@@ -389,15 +439,19 @@ impl App {
                     return self.resource_event(event);
                 }
             }
-            Split(n) => s.studio.ratio = n,
+
             Grid => {
+                s.lab.details = false;
                 s.studio.grid = !s.studio.grid;
                 s.studio.changed_only = false;
                 s.group = if s.studio.grid { 2 } else { 0 };
                 s.list();
-                return s.thumbs(&self.apk);
+                return s.tree_start(&self.apk);
             }
-            Thumbs(n, t) if id == n => s.studio.thumbnails = t,
+            Thumbs(n, t) if n == s.lab.ticket => {
+                s.lab.remember(&t);
+                s.studio.thumbnails = t
+            }
             Thumbs(..) => {}
             Play => {
                 if let Some((_, player)) = &s.studio.audio
@@ -452,7 +506,7 @@ pub(crate) fn saved_changes(
     Ok(Changes::new())
 }
 
-fn chip(label: impl Into<String>, a: Action, on: bool) -> Element<'static, Msg> {
+pub(super) fn chip(label: impl Into<String>, a: Action, on: bool) -> Element<'static, Msg> {
     button(text(label.into()).size(13))
         .padding([5, 8])
         .style(design::secondary)
@@ -531,17 +585,31 @@ impl App {
                     name
                 };
                 tabs = tabs.push(
-                    row![
-                        button(text(name).size(13))
-                            .padding([5, 7])
-                            .style(move |theme, status| design::nav(theme, status, active))
-                            .on_press(msg(Event::Open(path.clone(), None))),
-                        button(text("×").size(15))
-                            .padding([3, 5])
-                            .style(button::text)
-                            .on_press(act(Close(path.clone())))
-                    ]
-                    .align_y(iced::Center),
+                    iced::widget::mouse_area(
+                        row![
+                            iced::widget::mouse_area(text("⠿").size(17))
+                                .interaction(iced::mouse::Interaction::Grab)
+                                .on_press(lab::send(lab::Action::Drag(path.clone()))),
+                            lab::tool(
+                                if s.lab.pins.contains(path) {
+                                    "◆"
+                                } else {
+                                    "◇"
+                                },
+                                lab::Action::Pin(path.clone())
+                            ),
+                            button(text(name).size(13))
+                                .padding([5, 7])
+                                .style(move |theme, status| design::nav(theme, status, active))
+                                .on_press(msg(Event::Open(path.clone(), None))),
+                            button(text("×").size(15))
+                                .padding([3, 5])
+                                .style(button::text)
+                                .on_press(act(Close(path.clone())))
+                        ]
+                        .align_y(iced::Center),
+                    )
+                    .on_release(lab::send(lab::Action::Drop(path.clone()))),
                 )
             }
             area = area.push(
@@ -597,6 +665,7 @@ impl App {
                 .first()
                 .map(|n| format!("0x{n:08x}"))
                 .unwrap_or_else(|| p.trim_start_matches("assets/").into());
+            bar = bar.push(lab::tool(self.tr("ResRefs"), lab::Action::Query(q.clone())));
             bar = bar.push(chip(format!("Smali › {}", short(&q, 20)), Lookup(q), idle))
         }
         bar.wrap().into()
@@ -641,6 +710,10 @@ impl App {
                 }
                 body = body.push(
                     text_editor(editor)
+                        .highlight_with::<syntax::Editor>(
+                            self.settings.theme_mode == "light_mode",
+                            syntax::format,
+                        )
                         .font(design::CODE)
                         .size(14)
                         .height(Fill)
@@ -690,6 +763,14 @@ impl App {
                             .style(design::secondary)
                             .width(Fill)
                             .on_press(act(Select(i))),
+                            lab::tool(
+                                "↗",
+                                lab::Action::Query(if c.id == 0 {
+                                    c.text.clone()
+                                } else {
+                                    id.clone()
+                                })
+                            ),
                             chip(
                                 "Smali",
                                 Lookup(if c.id == 0 { c.text.clone() } else { id }),
@@ -780,7 +861,7 @@ impl App {
         let mut controls = column![
             row![
                 chip(if s.studio.grid { "☰" } else { "▦" }, Grid, true),
-                slider(20..=56, s.studio.ratio.max(20), |v| act(Split(v)))
+                lab::tool(self.tr("ResDetails"), lab::Action::Details)
             ]
             .spacing(8)
             .align_y(iced::Center)
@@ -845,7 +926,7 @@ impl App {
         controls.push(crumbs.wrap()).into()
     }
 }
-pub fn picture(handle: Handle) -> Element<'static, Msg> {
+pub fn picture(handle: Handle, zoom: u16, dimensions: Option<(u32, u32)>) -> Element<'static, Msg> {
     static TILE: std::sync::OnceLock<Handle> = std::sync::OnceLock::new();
     let tile = TILE
         .get_or_init(|| {
@@ -857,12 +938,34 @@ pub fn picture(handle: Handle) -> Element<'static, Msg> {
             Handle::from_rgba(840, 600, tile.into_raw())
         })
         .clone();
+    let image: Element<'static, Msg> = if let Some((w, h)) = dimensions
+        && zoom > 0
+    {
+        let z = zoom as f32 / 100.;
+        scrollable(
+            iced::widget::image(handle)
+                .width(w as f32 * z)
+                .height(h as f32 * z),
+        )
+        .direction(iced::widget::scrollable::Direction::Both {
+            vertical: Default::default(),
+            horizontal: Default::default(),
+        })
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else {
+        iced::widget::image::viewer(handle)
+            .width(Fill)
+            .height(Fill)
+            .into()
+    };
     iced::widget::stack![
         iced::widget::image(tile)
             .content_fit(iced::ContentFit::Fill)
             .width(Fill)
             .height(Fill),
-        iced::widget::image::viewer(handle).width(Fill).height(Fill)
+        image
     ]
     .width(Fill)
     .height(Fill)
@@ -979,4 +1082,15 @@ impl State {
         self.studio.panel = Panel::Edit;
         self.studio.editor = Some(text_editor::Content::with_text(&d.text));
     }
+}
+
+#[test]
+fn undo_delta_keeps_only_changed_paths() {
+    let a = Arc::new(vec![1]);
+    let b = Arc::new(vec![2]);
+    let before = Changes::from([("a".into(), a.clone()), ("b".into(), b.clone())]);
+    let after = Changes::from([("a".into(), a), ("c".into(), b)]);
+    let delta = reverse(&before, &after);
+    assert_eq!(delta.len(), 2);
+    assert_eq!(restore(&after, &delta), before);
 }

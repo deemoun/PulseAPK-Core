@@ -251,14 +251,11 @@ impl BuildInputs {
             let mut edits = edits;
             if index.is_none()
                 && let Some(dir) = dir
+                && let Some((saved_index, saved_edits)) =
+                    saved_resource_inputs(&source, &dir, &digest)?
             {
-                let path = dir.join("smali").join(format!("{digest}.json"));
-                if path.is_file() {
-                    edits = Arc::new(session::read(&path).map_err(|e| e.to_string())?);
-                    if !edits.is_empty() {
-                        index = Some(Arc::new(Index::open(&source).map_err(|e| e.to_string())?))
-                    }
-                }
+                index = Some(saved_index);
+                edits = saved_edits;
             }
             if !edits.is_empty() {
                 let idx = index.ok_or("Missing DEX index")?;
@@ -270,6 +267,7 @@ impl BuildInputs {
             if replacements.is_empty() {
                 return Err("No changes".into());
             }
+            resources::validate_edits(&source, &replacements)?;
             repack::write(&source, &target, &digest, replacements, || {
                 matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty))
             })

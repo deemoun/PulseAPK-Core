@@ -413,7 +413,7 @@ ArchiveError|Cannot read this entry. Check the APK and try again.|Не удал�
 FileExists|File already exists. Choose another folder.|Файл уже существует. Выберите другую папку.|Файл уже існує. Виберіть іншу папку.|El archivo ya existe. Elige otra carpeta.|文件已存在。请选择其他文件夹。|Datei existiert bereits. Anderen Ordner wählen.|Le fichier existe déjà. Choisissez un autre dossier.|O arquivo já existe. Escolha outra pasta.|الملف موجود بالفعل. اختر مجلدًا آخر.
 
 ResourceExplorer|Resource Explorer|Обзор ресурсов|Огляд ресурсів|Explorar recursos|资源浏览器|Ressourcen|Ressources|Explorar recursos|مستكشف الموارد
-ResourceFilter|Filter by name or path|Фильтр по имени или пути|Фільтр за назвою або шляхом|Filtrar por nombre o ruta|按名称或路径筛选|Name oder Pfad filtern|Filtrer par nom ou chemin|Filtrar por nome ou caminho|تصفية بالاسم أو المسار
+ResourceFilter|Filter by name, path or resource ID|Фильтр по имени, пути или ID ресурса|Фільтр за назвою, шляхом чи ID ресурсу|Filtrar por nombre, ruta o ID|按名称、路径或资源 ID 筛选|Name, Pfad oder Ressourcen-ID|Filtrer par nom, chemin ou ID|Filtrar por nome, caminho ou ID|تصفية بالاسم أو المسار أو معرّف المورد
 ResourceDeep|Search inside resources|Поиск внутри ресурсов|Пошук у ресурсах|Buscar en recursos|搜索资源内容|In Ressourcen suchen|Rechercher dans les ressources|Pesquisar nos recursos|البحث داخل الموارد
 ResourceSave|Export file|Извлечь файл|Витягти файл|Extraer archivo|导出文件|Datei exportieren|Exporter le fichier|Exportar arquivo|تصدير الملف
 ResourceBusy|Reading resources…|Чтение ресурсов…|Читання ресурсів…|Leyendo recursos…|正在读取资源…|Ressourcen werden gelesen…|Lecture des ressources…|Lendo recursos…|جارٍ قراءة الموارد…
@@ -439,3 +439,17 @@ ResRevert|Revert file|Вернуть оригинал|Відновити фай�
 ResBefore|Original|Оригинал|Оригінал|Original|原始|Original|Original|Original|الأصل
 ResAfter|Modified|После изменений|Змінено|Modificado|修改后|Geändert|Modifié|Modificado|المعدّل
 ResourceIcon|App icon|Иконка приложения|Значок застосунку|Icono de la app|应用图标|App-Symbol|Icône de l’application|Ícone do aplicativo|أيقونة التطبيق
+
+ResTools|Resource tools|Инструменты ресурсов|Інструменти ресурсів|Herramientas de recursos|资源工具|Ressourcenwerkzeuge|Outils de ressources|Ferramentas de recursos|أدوات الموارد
+ResResolve|Find ID or name|Найти ID или имя|Знайти ID чи назву|Buscar ID o nombre|查找 ID 或名称|ID oder Name suchen|Rechercher ID ou nom|Buscar ID ou nome|البحث بالمعرّف أو الاسم
+ResRefs|References|Где используется|Де використано|Referencias|引用|Verweise|Références|Referências|المراجع
+ResMatrix|Translations|Переводы|Переклади|Traducciones|翻译|Übersetzungen|Traductions|Traduções|الترجمات
+ResSizes|APK size|Размер APK|Розмір APK|Tamaño del APK|APK 大小|APK-Größe|Taille de l’APK|Tamanho do APK|حجم APK
+ResCompare|Compare resources…|Сравнить ресурсы…|Порівняти ресурси…|Comparar recursos…|比较资源…|Ressourcen vergleichen…|Comparer les ressources…|Comparar recursos…|مقارنة الموارد…
+ResBuild|Build preview|Оценка сборки|Оцінка збірки|Vista previa de compilación|构建预览|Build-Vorschau|Aperçu de compilation|Prévia da compilação|معاينة البناء
+ResValidate|Validate resources|Проверить ресурсы|Перевірити ресурси|Validar recursos|验证资源|Ressourcen prüfen|Vérifier les ressources|Validar recursos|التحقق من الموارد
+ResBulkHint|Select languages for replacement (up to 256 cells)|Выбери языки для замены (до 256 ячеек)|Вибери мови для заміни (до 256 клітинок)|Elige idiomas (hasta 256 celdas)|选择替换语言（最多 256 个单元格）|Sprachen auswählen (bis zu 256 Zellen)|Choisir les langues (256 cellules max.)|Escolha os idiomas (até 256 células)|اختر لغات الاستبدال (حتى 256 خلية)
+ResDraw|Schematic preview|Схема|Схема|Vista esquemática|示意图|Schema|Schéma|Esquema|رسم تخطيطي
+ResDetails|Details|Подробности|Подробиці|Detalles|详情|Details|Détails|Detalhes|التفاصيل
+ResFit|Fit|Вписать|Вмістити|Ajustar|适应窗口|Einpassen|Ajuster|Ajustar|احتواء
+ResQuery|Enter a name, path or ID in the filter|Введи имя, путь или ID в фильтр|Введи назву, шлях або ID у фільтр|Introduce nombre, ruta o ID en el filtro|在筛选框输入名称、路径或 ID|Name, Pfad oder ID im Filter eingeben|Saisir un nom, chemin ou ID dans le filtre|Digite nome, caminho ou ID no filtro|أدخل الاسم أو المسار أو المعرّف في عامل التصفية

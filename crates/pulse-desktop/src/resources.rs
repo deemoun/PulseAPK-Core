@@ -1,4 +1,4 @@
-//! One read-only resource browser per shared APK.
+//! One resource workspace per shared APK.
 use super::*;
 use iced::widget::column;
 use pulse_inspect::{deep::Control, desktop::Key};
@@ -10,7 +10,12 @@ mod reader;
 mod studio;
 pub(crate) use studio::{Action, saved_changes};
 mod assets;
+mod inspect;
+pub(crate) use inspect::validate_edits;
 mod colors;
+mod lab;
+mod render;
+mod syntax;
 use reader::{Detail, Job, Output};
 static NEXT: AtomicU64 = AtomicU64::new(1);
 const PAGE: usize = 48;
@@ -83,6 +88,8 @@ pub(crate) struct Saved {
     #[serde(default)]
     tabs: Vec<String>,
     #[serde(default)]
+    pins: BTreeSet<String>,
+    #[serde(default)]
     expanded: BTreeSet<String>,
     #[serde(default)]
     ratio: u16,
@@ -92,6 +99,7 @@ pub(crate) struct Saved {
 #[derive(Default)]
 pub(super) struct State {
     studio: studio::Studio,
+    lab: lab::Lab,
     pub(crate) lookup: Option<String>,
     lib: Option<Arc<Output>>,
     content: Option<Arc<Output>>,
@@ -117,6 +125,7 @@ pub(super) struct State {
 }
 impl Drop for State {
     fn drop(&mut self) {
+        self.lab.thumb_stop.cancel();
         self.cancel()
     }
 }
@@ -126,6 +135,7 @@ impl State {
             draft: self.draft(),
             folder: self.folder.clone(),
             tabs: self.studio.tabs.clone(),
+            pins: self.lab.pins.clone(),
             expanded: self.studio.expanded.clone(),
             ratio: self.studio.ratio,
             group: self.group,
@@ -136,6 +146,11 @@ impl State {
     pub(crate) fn restore(&mut self, v: Saved) {
         self.studio.resume = v.draft;
         self.studio.tabs = v.tabs.into_iter().take(12).collect();
+        self.lab.pins = v
+            .pins
+            .into_iter()
+            .filter(|k| self.studio.tabs.contains(k))
+            .collect();
         self.studio.expanded = v.expanded;
         if (20..=56).contains(&v.ratio) {
             self.studio.ratio = v.ratio;
@@ -189,7 +204,18 @@ impl State {
             _ => None,
         }
     }
+    fn tree_start(&mut self, apk: &str) -> Task<Msg> {
+        self.lab.offset = 0;
+        Task::batch([
+            self.thumbs(apk),
+            iced::widget::operation::scroll_to(
+                "resource-tree",
+                iced::widget::scrollable::AbsoluteOffset::<f32>::default(),
+            ),
+        ])
+    }
     fn list(&mut self) {
+        self.lab.offset = 0;
         if self.search_pending {
             self.cancel()
         }
@@ -276,6 +302,7 @@ impl State {
     }
     fn reset_detail(&mut self) {
         self.studio.reset();
+        self.lab.reset_view();
         self.content = None;
         self.lines.clear();
         self.records.clear();
@@ -289,10 +316,15 @@ impl State {
         self.notice.clear();
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         self.generation = id;
+        self.lab.loading = if let Job::File(p, None) = &job {
+            Some(p.clone())
+        } else {
+            None
+        };
         let job = match job {
             Job::Load => self.studio.root.clone().map_or(Job::Load, Job::Resume),
             Job::File(p, key) => {
-                self.studio.opened(&p);
+                self.studio.opened(&p, &self.lab.pins);
                 if let Some(b) = self.studio.changes.get(&p) {
                     Job::Edited(p, b.clone())
                 } else {
@@ -308,10 +340,18 @@ impl State {
         self.search_pending = matches!(job, Job::Search(_));
         let stop = Control::default();
         self.pending = Some((id, stop.clone()));
+        if let Some(p) = self.lab.loading.clone()
+            && let Some(hit) = self.lab.cached(&p)
+        {
+            self.lab.loading = None;
+            return Task::done(msg(Event::Ready(id, Ok(hit))));
+        }
         let path = PathBuf::from(apk);
+        let cache = self.lab.cache.clone();
+        let changes = self.studio.changes.clone();
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || reader::run(path, job, stop))
+                tokio::task::spawn_blocking(move || reader::cached(path, job, stop, cache, changes))
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r)
@@ -324,6 +364,7 @@ impl State {
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
     Studio(Action),
+    Lab(lab::Action),
     Reload,
     Ready(u64, Result<Arc<Output>, String>),
     Cancel,
@@ -373,6 +414,7 @@ impl App {
             return Task::none();
         }
         match event {
+            Lab(a) => return self.lab_event(a),
             Studio(a) => return self.resource_action(a),
             Reload => {
                 let saved = s.snapshot();
@@ -392,6 +434,7 @@ impl App {
                     Err(e) => s.notice = e,
                     Ok(r) => match &*r {
                         Output::Changed(c) => {
+                            s.lab.invalidate();
                             s.studio.commit(c.clone());
                             s.reset_detail();
                             s.list();
@@ -426,22 +469,31 @@ impl App {
                                 if let Some(i) = s.rows.iter().position(|r| r.0 == path) {
                                     s.offset = i / PAGE * PAGE
                                 }
-                                return s.start(&self.apk, Job::File(path, None));
+                                return Task::batch([
+                                    s.start(&self.apk, Job::File(path, None)),
+                                    s.thumbs(&self.apk),
+                                ]);
                             }
+                            return s.thumbs(&self.apk);
                         }
                         Output::Detail(d) => {
+                            s.lab.store(&r);
                             s.record = d.selected;
                             s.studio.mesh = d.mesh.as_ref().map(|g| studio::wireframe(g, 0));
                             s.content = Some(r);
                             s.index_detail();
                             s.resume_draft();
-                            s.detail_page = s.record.unwrap_or(0) / PAGE * PAGE;
+                            s.detail_page = s
+                                .lab
+                                .line
+                                .unwrap_or_else(|| s.record.unwrap_or(0) / PAGE * PAGE);
                         }
                         Output::Matches(rows, limited) => {
                             s.rows = rows.clone();
                             s.deep = true;
                             s.partial = *limited;
-                            s.offset = 0
+                            s.offset = 0;
+                            return s.tree_start(&self.apk);
                         }
                         Output::Saved(path) => s.notice = path.display().to_string(),
                     },
@@ -452,13 +504,17 @@ impl App {
                 s.studio.grid = false;
                 s.group = g;
                 s.folder.clear();
-                s.list()
+                s.list();
+                return s.tree_start(&self.apk);
             }
             Toggle(k) => {
+                let first = s.lab.offset;
                 if !s.studio.expanded.remove(&k) {
                     s.studio.expanded.insert(k);
                 }
-                s.list()
+                s.list();
+                s.lab.offset = first.min(s.rows.len().saturating_sub(1));
+                return s.thumbs(&self.apk);
             }
             Folder(p) => {
                 s.studio.context = None;
@@ -467,18 +523,28 @@ impl App {
                 s.folder = p;
                 s.group = 0;
                 s.filter.clear();
-                s.list()
+                s.list();
+                return s.tree_start(&self.apk);
             }
             Filter(q) => {
                 s.filter = q;
                 s.list();
-                return s.thumbs(&self.apk);
+                return s.tree_start(&self.apk);
             }
             Next(n) => {
                 s.offset = n;
                 return s.thumbs(&self.apk);
             }
             Search if s.lib.is_some() && !s.filter.trim().is_empty() => {
+                let q = s.filter.trim().trim_start_matches('@');
+                if q.strip_prefix("0x")
+                    .or_else(|| q.strip_prefix("0X"))
+                    .is_some_and(|v| v.len() == 8 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+                    || s.filter.trim().starts_with('@') && q.contains('/')
+                    || q.len() == 10 && q.parse::<u32>().is_ok()
+                {
+                    return self.lab_event(lab::Action::Menu(1));
+                }
                 return s.start(&self.apk, Job::Search(s.filter.trim().into()));
             }
             Search => s.list(),
@@ -634,6 +700,12 @@ fn code(s: String) -> Element<'static, Msg> {
 }
 impl App {
     pub(super) fn resource_view(&self) -> Element<'_, Msg> {
+        iced::widget::responsive(move |size| self.resource_area(size.width)).into()
+    }
+    fn resource_area(&self, width: f32) -> Element<'_, Msg> {
+        let light = !design::selected(&self.settings.theme_mode)
+            .extended_palette()
+            .is_dark;
         use Event::*;
         let s = &self.resources;
         let busy = s.pending.is_some();
@@ -657,6 +729,9 @@ impl App {
         ]
         .spacing(6)
         .align_y(iced::Center);
+        if s.library().is_some() {
+            top = top.push(self.lab_menu())
+        }
         if busy && !s.studio.writing {
             top = top.push(
                 button(self.tr("Cancel"))
@@ -675,6 +750,9 @@ impl App {
             return body.into();
         };
         body = body.push(self.asset_bar());
+        if let Some(panel) = self.lab_panel() {
+            return body.push(panel).height(Fill).into();
+        }
         let label = |key: &'static str| match key {
             "ELF" | "XML" | "JSON" | "Flutter" | "Unity" | "React Native" => key,
             _ => self.tr(key),
@@ -711,13 +789,24 @@ impl App {
         if s.partial {
             left = left.push(text(self.tr("ArchivePartial")).size(12))
         }
-        let mut list = Column::new().spacing(3);
+        let mut list = Column::new();
         let mut grid = iced::widget::Grid::new().columns(2).spacing(4).height(105.);
 
         if s.rows.is_empty() {
             list = list.push(text(self.tr("CodeEmpty")).size(13).style(design::muted))
         }
-        for (p, name, key) in s.rows.iter().skip(s.offset).take(PAGE) {
+        let start = if s.studio.grid {
+            s.offset
+        } else {
+            s.lab
+                .offset
+                .saturating_sub(6)
+                .min(s.rows.len().saturating_sub(PAGE))
+        };
+        if !s.studio.grid && start > 0 {
+            list = list.push(space().height(42. * start as f32))
+        }
+        for (p, name, key) in s.rows.iter().skip(start).take(PAGE) {
             let dir = p.ends_with('/');
             let active = s.selected == *p;
             let mut title =
@@ -728,7 +817,17 @@ impl App {
                 ]
                 .spacing(2)
                 .width(Fill);
-            if !dir && (s.group != 0 || !s.filter.is_empty() || s.deep) {
+            if !dir
+                && s.lab.details
+                && let Ok(i) = lib.files.binary_search_by(|f| f.path.cmp(p))
+            {
+                let f = &lib.files[i];
+                title = title.push(
+                    text(format!("{}  →  {}", size(f.packed), size(f.unpacked)))
+                        .size(11)
+                        .style(design::muted),
+                )
+            } else if !dir && (s.group != 0 || !s.filter.is_empty() || s.deep) {
                 title = title.push(text(short(p, 36)).size(11).style(design::muted))
             }
             let action = if dir {
@@ -766,14 +865,26 @@ impl App {
                     } else {
                         glyph.to_string()
                     })
-                    .size(13),
+                    .size(13)
+                    .color(syntax::color(
+                        if dir {
+                            3
+                        } else if group(2, p) {
+                            2
+                        } else {
+                            4
+                        },
+                        light
+                    )),
                     title
                 ]
                 .spacing(6)
                 .align_y(iced::Center),
             )
             .width(Fill)
-            .padding(iced::Padding::from(6).left((6 + indent) as f32))
+            .height(42)
+            .clip(true)
+            .padding(iced::Padding::from(3).left((6 + indent) as f32))
             .on_press(msg(action.clone()))
             .style(move |t, status| {
                 if active {
@@ -796,25 +907,37 @@ impl App {
                         .on_press(msg(action)),
                 );
             } else {
-                list = list.push(
-                    iced::widget::mouse_area(item)
-                        .on_right_press(studio::act(Action::Context(p.clone()))),
-                )
+                let item = iced::widget::mouse_area(item)
+                    .on_right_press(studio::act(Action::Context(p.clone())));
+                list = if let Some(h) = s.studio.thumbnails.get(p) {
+                    list.push(iced::widget::tooltip(
+                        item,
+                        iced::widget::image(h.clone()).width(104).height(84),
+                        iced::widget::tooltip::Position::Right,
+                    ))
+                } else {
+                    list.push(item)
+                }
             }
         }
         if s.studio.grid && !s.rows.is_empty() {
             list = list.push(grid)
+        } else if s.rows.len() > start + PAGE {
+            list = list.push(space().height((s.rows.len() - start - PAGE) as f32 * 42.))
         }
-        left = left
-            .push(
-                scrollable(
-                    container(list)
-                        .padding(iced::Padding::default().right(13))
-                        .width(Fill),
-                )
-                .height(Fill),
+        left = left.push(
+            scrollable(
+                container(list)
+                    .padding(iced::Padding::default().right(13))
+                    .width(Fill),
             )
-            .push(pager(s.offset, s.rows.len(), false));
+            .id("resource-tree")
+            .on_scroll(|v| lab::send(lab::Action::Scroll(v.absolute_offset().y)))
+            .height(Fill),
+        );
+        if s.studio.grid {
+            left = left.push(pager(s.offset, s.rows.len(), false))
+        }
         let mut right = Column::new().spacing(8).width(Fill);
         if !s.selected.is_empty() {
             let p = &s.selected;
@@ -854,6 +977,10 @@ impl App {
             right = right.push(bar);
         }
         if let Some(d) = s.detail()
+            && d.report.is_some()
+        {
+            right = right.push(self.report_panel(d))
+        } else if let Some(d) = s.detail()
             && let Some(panel) = self.asset_panel(d)
         {
             right = right.push(panel)
@@ -885,7 +1012,37 @@ impl App {
                     Some(msg(CopyText)),
                 ))
             }
+            if d.drawing.is_some() {
+                actions = actions.push(lab::tool(
+                    if s.lab.preview {
+                        "XML"
+                    } else {
+                        self.tr("ResDraw")
+                    },
+                    lab::Action::Draw,
+                ))
+            }
+            if let Some((w, h)) = d.dimensions {
+                let z = if s.lab.zoom == 0 { 100 } else { s.lab.zoom };
+                actions = actions
+                    .push(text(format!("{w}×{h}")).size(12))
+                    .push(lab::tool(self.tr("ResFit"), lab::Action::Zoom(0)))
+                    .push(lab::tool(
+                        "−",
+                        lab::Action::Zoom(z.saturating_sub(25).max(25)),
+                    ))
+                    .push(lab::tool("1:1", lab::Action::Zoom(100)))
+                    .push(lab::tool("+", lab::Action::Zoom(z + 25)));
+                if s.lab.zoom > 0 {
+                    actions = actions.push(text(format!("{z}%")).size(12))
+                }
+            }
             right = right.push(self.asset_actions(d)).push(actions.wrap());
+            if s.lab.preview
+                && let Some(svg) = &d.drawing
+            {
+                right = right.push(iced::widget::svg(svg.clone()).width(Fill).height(Fill))
+            }
             if let Some(mesh) = &s.studio.mesh {
                 right = right.push(studio::mesh_view(mesh.clone(), s.studio.angle))
             }
@@ -898,14 +1055,14 @@ impl App {
                         ])
                         .push(
                             row![
-                                studio::picture(before.clone()),
-                                studio::picture(png.clone())
+                                studio::picture(before.clone(), s.lab.zoom, d.dimensions),
+                                studio::picture(png.clone(), s.lab.zoom, d.dimensions)
                             ]
                             .spacing(6)
                             .height(Fill),
                         )
                 } else {
-                    right = right.push(studio::picture(png.clone()))
+                    right = right.push(studio::picture(png.clone(), s.lab.zoom, d.dimensions))
                 }
             }
             if let Some(doc) = &d.doc {
@@ -983,9 +1140,12 @@ impl App {
                             .height(Fill),
                     );
                 }
-            } else if d.mesh.is_none() && (!d.text.is_empty() || !d.links.is_empty()) {
+            } else if !s.lab.preview
+                && d.mesh.is_none()
+                && (!d.text.is_empty() || !d.links.is_empty())
+            {
                 let mut view = Column::new().spacing(5);
-                if !d.links.is_empty() {
+                if !d.links.is_empty() && s.lab.line.is_none() {
                     view = view.push(text(self.tr("ResourceLink")).font(BOLD));
                     for p in d.links.iter().take(100) {
                         view = view.push(
@@ -1007,9 +1167,18 @@ impl App {
                     .iter()
                     .skip(s.detail_page)
                     .take(PAGE)
-                    .map(|range| short(d.text[range.clone()].trim_end_matches(['\r', '\n']), 2048))
+                    .enumerate()
+                    .map(|(i, range)| {
+                        let line =
+                            short(d.text[range.clone()].trim_end_matches(['\r', '\n']), 2048);
+                        if s.lab.line == Some(s.detail_page + i) && s.within.is_empty() {
+                            format!("▶ {}  {line}", s.detail_page + i + 1)
+                        } else {
+                            line
+                        }
+                    })
                     .collect::<Vec<_>>();
-                view = view.push(code(lines.join("\n")));
+                view = view.push(syntax::view(lines.join("\n"), light));
                 if d.png.is_some() {
                     right = right.push(text(short(&d.text, 80)).size(12))
                 } else {
@@ -1096,24 +1265,53 @@ impl App {
         } else if !busy {
             right = right.push(button(self.tr("ResourceRaw")).on_press(msg(Hex)))
         }
-        body.push(
-            row![
-                container(left)
-                    .padding(8)
-                    .width(iced::Length::FillPortion(s.studio.ratio.max(20)))
-                    .height(Fill)
-                    .style(design::panel),
-                container(right)
-                    .padding(12)
-                    .width(iced::Length::FillPortion(100 - s.studio.ratio.max(20)))
-                    .height(Fill)
-                    .style(design::panel)
-            ]
-            .spacing(9)
-            .height(Fill),
-        )
-        .height(Fill)
-        .into()
+        let area = body
+            .push(
+                row![
+                    container(left)
+                        .padding(8)
+                        .width(iced::Length::FillPortion(s.studio.ratio.max(20)))
+                        .height(Fill)
+                        .style(design::panel),
+                    s.divider(),
+                    container(right)
+                        .padding(12)
+                        .width(iced::Length::FillPortion(100 - s.studio.ratio.max(20)))
+                        .height(Fill)
+                        .style(design::panel)
+                ]
+                .spacing(3)
+                .height(Fill),
+            )
+            .push({
+                let mut status = format!(
+                    "{} / {}   ·   Δ {}",
+                    s.rows.len(),
+                    lib.files.len(),
+                    s.studio.changes.len()
+                );
+                if let Ok(i) = lib.files.binary_search_by(|e| e.path.cmp(&s.selected)) {
+                    let f = &lib.files[i];
+                    status.push_str(&format!(
+                        "   ·   {}   ·   {} → {} ZIP ({}%)",
+                        short(&s.selected, 48),
+                        size(f.unpacked),
+                        size(f.packed),
+                        f.packed.saturating_mul(100) / f.unpacked.max(1)
+                    ))
+                }
+                text(status).size(12).font(design::CODE)
+            })
+            .height(Fill);
+        let area = iced::widget::mouse_area(area);
+        if s.lab.resizing {
+            area.on_move(move |p| lab::send(lab::Action::Move((p.x * 100. / width.max(1.)) as u16)))
+                .on_release(lab::send(lab::Action::Resize(false)))
+                .on_exit(lab::send(lab::Action::Resize(false)))
+                .into()
+        } else {
+            area.into()
+        }
     }
 }
 

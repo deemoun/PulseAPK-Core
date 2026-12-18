@@ -9,6 +9,7 @@ publish.workspace = true
 arboard = { version = "3.6", default-features = false }
 rayon = "1"
 ttf-parser = "0.25"
+flate2 = "1"
 sha2 = "0.10"
 rodio = { version = "0.22", default-features = false, features = ["playback","wav","vorbis","mp3","flac"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

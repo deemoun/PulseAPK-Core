@@ -26,6 +26,9 @@ pub(crate) struct Library {
 #[derive(Debug, Default)]
 pub(crate) struct Detail {
     pub text: String,
+    pub report: Option<Box<inspect::Report>>,
+    pub drawing: Option<iced::widget::svg::Handle>,
+    pub dimensions: Option<(u32, u32)>,
     pub source: bool,
     pub cells: Vec<assets::Cell>,
     pub mesh: Option<Arc<pulse_inspect::deep::Geometry>>,
@@ -51,6 +54,7 @@ pub(crate) enum Output {
 #[derive(Debug, Clone)]
 pub(crate) enum Job {
     Load,
+    Inspect(inspect::Mode, Changes),
     Resume(PathBuf),
     Modify(String, assets::Op, Changes, String, Option<PathBuf>),
     Edited(String, Arc<Vec<u8>>),
@@ -65,6 +69,7 @@ pub(crate) enum Job {
 fn picture(bytes: Vec<u8>) -> Detail {
     let png = iced::widget::image::Handle::from_bytes(bytes.clone());
     Detail {
+        dimensions: dimensions(&bytes),
         png: Some(png),
         export: Some(("png", Arc::new(bytes))),
         ..Default::default()
@@ -279,7 +284,20 @@ fn preview(apk: &mut PulseInspect, p: &str, key: Option<Key>, stop: &Control) ->
         }
     }
 }
+#[cfg(test)]
 pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
+    cached(path, job, stop, Default::default(), Default::default())
+}
+pub(super) fn cached(
+    path: PathBuf,
+    job: Job,
+    stop: Control,
+    cache: inspect::Cache,
+    changes: Changes,
+) -> Result<Output> {
+    if let Job::Inspect(mode, overlay) = job {
+        return inspect::run(&path, mode, &overlay, &cache, &stop).map(Output::Detail);
+    }
     if let Job::Modify(p, op, edits, digest, dir) = job {
         if let assets::Op::Export(file) = op {
             assets::save(&file, &digest, &edits, false)?;
@@ -303,7 +321,7 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
         .open(&path)
         .map_err(err)?;
     let detail = match job {
-        Job::Modify(..) => unreachable!(),
+        Job::Inspect(..) | Job::Modify(..) => unreachable!(),
         Job::Load | Job::Resume(_) => {
             let digest = repack::fingerprint(&path).map_err(err)?;
             let mut restored = Changes::new();
@@ -350,7 +368,20 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
             }));
         }
         Job::File(p, key) => {
-            let mut d = if assets::editable(&p) && !p.ends_with(".svg") {
+            let mut d = if group(2, &p) && !p.ends_with(".svg") && !p.contains("!/") {
+                let bytes = assets::read(&path, &p)?;
+                if let Some((w, h)) = dimensions(&bytes).filter(|&(w, h)| {
+                    w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 24 << 20
+                }) {
+                    Detail {
+                        dimensions: Some((w, h)),
+                        png: Some(iced::widget::image::Handle::from_bytes(bytes)),
+                        ..Default::default()
+                    }
+                } else {
+                    preview(&mut apk, &p, key, &stop)?
+                }
+            } else if assets::editable(&p) && !p.ends_with(".svg") {
                 let raw = assets::read(&path, &p)?;
                 let mut d = body(assets::decode(&raw)?);
                 if raw.starts_with(&[3, 0, 8, 0]) {
@@ -382,7 +413,7 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
                     .collect();
             }
             if p.starts_with("res/") {
-                d.ids = ids(&path, &p)
+                decorate(&path, &p, &mut d, &cache, &changes)
             }
             d
         }
@@ -404,6 +435,7 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
                     d.decoded = Some("xml")
                 }
             } else if group(2, &p) {
+                d.dimensions = dimensions(&b);
                 d.png = Some(iced::widget::image::Handle::from_bytes(b.as_ref().clone()));
                 d.before = Some(iced::widget::image::Handle::from_bytes(old));
             } else if group(3, &p) {
@@ -412,7 +444,7 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
                 d = hex(&b)
             }
             if p.starts_with("res/") {
-                d.ids = ids(&path, &p)
+                decorate(&path, &p, &mut d, &cache, &changes)
             }
             d
         }
@@ -475,19 +507,23 @@ pub(super) fn run(path: PathBuf, job: Job, stop: Control) -> Result<Output> {
     Ok(Output::Detail(detail))
 }
 
-fn ids(path: &std::path::Path, p: &str) -> Vec<u32> {
-    let Ok(bytes) = assets::read(path, assets::TABLE) else {
-        return vec![];
-    };
-    let Ok(t) = pulse_dex::resources::ResourceTable::parse(&bytes) else {
-        return vec![];
-    };
-    use pulse_dex::resources::{EntryValue, Value};
-    t.resources()
-        .filter(|r| {
-            r.values()
-                .any(|(_, v)| matches!(v,EntryValue::Simple(Value::String(s)) if s==p))
-        })
-        .map(|r| r.id().0)
-        .collect()
+fn dimensions(b: &[u8]) -> Option<(u32, u32)> {
+    ::image::ImageReader::new(std::io::Cursor::new(b))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+fn decorate(
+    path: &std::path::Path,
+    p: &str,
+    d: &mut Detail,
+    cache: &inspect::Cache,
+    changes: &Changes,
+) {
+    let empty = inspect::Catalog::default();
+    let t = inspect::catalog(cache, path, changes).unwrap_or(&empty);
+    d.ids = t.paths.get(p).cloned().unwrap_or_default();
+    d.drawing = render::preview(p, &d.text, t)
+        .map(|s| iced::widget::svg::Handle::from_memory(s.into_bytes()));
 }
