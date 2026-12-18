@@ -11,7 +11,24 @@ pub(super) struct State {
 #[derive(Debug)]
 pub(super) struct Info {
     pub data: Overview,
+    pub dart: Option<String>,
     pub icon: Option<Handle>,
+}
+pub(super) fn dart_sdk(path: &std::path::Path, data: &Overview) -> Option<String> {
+    let f = data.flutter.as_ref()?;
+    if f.engine_bytes == 0 || f.engine_bytes.saturating_add(f.app_bytes) > 128 << 20 {
+        return None;
+    }
+    let mut apk = pulse_inspect::PulseInspect::builder()
+        .memory_limit_mb(192)
+        .open(path)
+        .ok()?;
+    apk.flutter(false)
+        .ok()?
+        .versions
+        .into_iter()
+        .find(|v| v.component == "Dart SDK")
+        .map(|v| v.version)
 }
 fn decode(bytes: Vec<u8>) -> Option<Handle> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -47,7 +64,8 @@ impl App {
                 tokio::task::spawn_blocking(move || {
                     let mut data = overview::read(&path).map_err(|err| err.to_string())?;
                     let icon = data.icon.take().and_then(decode);
-                    Ok(Arc::new(Info { data, icon }))
+                    let dart = dart_sdk(&path, &data);
+                    Ok(Arc::new(Info { data, icon, dart }))
                 })
                 .await
                 .map_err(|err| err.to_string())?
@@ -142,6 +160,37 @@ impl App {
                     .style(design::panel)
                     .width(Fill)
                 };
+                if let Some(f) = &d.flutter {
+                    let mut title = String::from("Flutter");
+                    if let Some(v) = &info.dart {
+                        title.push_str(&format!("  ·  Dart SDK {v}"))
+                    }
+                    if f.kernel {
+                        title.push_str("  ·  Dart Kernel")
+                    }
+                    let mut parts = vec![format!("{}  {}", self.tr("FlutterAssets"), f.assets)];
+                    for (name, bytes) in [
+                        ("libapp.so", f.app_bytes),
+                        ("libflutter.so", f.engine_bytes),
+                    ] {
+                        if bytes > 0 {
+                            parts.push(format!("{name}  {:.2} MiB", bytes as f64 / 1048576.))
+                        }
+                    }
+                    body = body.push(
+                        container(
+                            column![
+                                text(title).font(BOLD).size(19),
+                                text(parts.join("   ·   ")).size(14),
+                                text(self.tr("FlutterDex")).style(design::muted).size(13)
+                            ]
+                            .spacing(7),
+                        )
+                        .width(Fill)
+                        .style(design::panel)
+                        .padding(14),
+                    );
+                }
                 body = body.push(
                     row![
                         stat("APK", format!("{:.2} MiB", d.size as f64 / 1048576.)),
@@ -296,6 +345,41 @@ mod tests {
         }
         let result = app.overview.result.as_ref().unwrap().as_ref().unwrap();
         assert!(result.data.classes > 0);
+        if let Some(root) = std::env::var_os("PULSE_UI_PREVIEW") {
+            use iced::{Pixels, Renderer, Size};
+            use iced_runtime::{
+                UserInterface,
+                core::{
+                    mouse::Cursor,
+                    renderer::{Headless, Style},
+                },
+            };
+            let mut renderer = Renderer::new(design::UI, Pixels(16.));
+            let mut ui = UserInterface::build(
+                app.overview_view(),
+                Size::new(940., 790.),
+                Default::default(),
+                &mut renderer,
+            );
+            let theme = design::theme(false);
+            ui.draw(
+                &mut renderer,
+                &theme,
+                &Style {
+                    text_color: theme.palette().text,
+                },
+                Cursor::Unavailable,
+            );
+            let pixels = renderer.screenshot(Size::new(940, 790), 1., theme.palette().background);
+            ::image::save_buffer(
+                PathBuf::from(root).join("overview.png"),
+                &pixels,
+                940,
+                790,
+                ::image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
         eprintln!(
             "{} · icon={} certificate={}",
             result.data.label,
@@ -321,7 +405,9 @@ mod tests {
         app.apk = format!("{}.apk", "W".repeat(36));
         app.overview.result = Some(Ok(Arc::new(Info {
             icon: Some(Handle::from_rgba(1, 1, vec![0; 4])),
+            dart: None,
             data: Overview {
+                flutter: None,
                 label: "W".repeat(24),
                 package: String::new(),
                 version: String::new(),

@@ -1,6 +1,5 @@
 use super::{BTreeSet, File, Path, Read, Result, ZipArchive};
 use apk::{
-    Apk,
     manifest::SdkVersion,
     res::{EntryValue, ResourceRef, ResourceTable, Value},
 };
@@ -9,6 +8,7 @@ use std::io::Seek;
 
 #[derive(Debug)]
 pub struct Overview {
+    pub flutter: Option<Flutter>,
     pub label: String,
     pub package: String,
     pub version: String,
@@ -22,6 +22,33 @@ pub struct Overview {
     pub sha: String,
     pub certificate: Option<String>,
     pub icon: Option<Vec<u8>>,
+}
+#[derive(Debug, Default)]
+pub struct Flutter {
+    pub assets: usize,
+    pub engine_bytes: u64,
+    pub app_bytes: u64,
+    pub kernel: bool,
+}
+impl Flutter {
+    fn record(&mut self, name: &str, size: u64) {
+        if name.starts_with("assets/flutter_assets/") && !name.ends_with('/') {
+            self.assets += 1;
+            self.kernel |= name == "assets/flutter_assets/kernel_blob.bin";
+        }
+        if let Some((abi, lib)) = name.strip_prefix("lib/").and_then(|v| v.split_once('/'))
+            && !abi.is_empty()
+        {
+            match lib {
+                "libflutter.so" => self.engine_bytes = self.engine_bytes.saturating_add(size),
+                "libapp.so" => self.app_bytes = self.app_bytes.saturating_add(size),
+                _ => (),
+            }
+        }
+    }
+    fn detected(&self) -> bool {
+        self.engine_bytes > 0 || self.kernel || (self.assets > 0 && self.app_bytes > 0)
+    }
 }
 fn sdk(v: SdkVersion) -> String {
     match v {
@@ -75,15 +102,48 @@ fn counts(bytes: &[u8]) -> Result<(u64, u64)> {
     }
     Ok((count as u64, methods))
 }
-fn icon(apk: &mut Apk<File>, m: &apk::Manifest) -> Option<Vec<u8>> {
+// Read metadata from the central directory. Some Android builds include
+// unlisted ZIP padding before the first entry. Signature verification below
+// still runs on the unmodified file with the strict APK parser.
+fn member(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u8>> {
+    let f = zip.by_name(name)?;
+    if f.size() > limit {
+        return Err("Overview entry too large".into());
+    }
+    let mut bytes = Vec::new();
+    f.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err("Overview entry too large".into());
+    }
+    Ok(bytes)
+}
+fn label(m: &apk::Manifest, table: Option<&ResourceTable<'_>>) -> Option<String> {
+    let mut id = match m.label()? {
+        Value::String(s) => return Some(s.clone()),
+        Value::Reference(ResourceRef::Id(id)) => *id,
+        _ => return None,
+    };
+    let table = table?;
+    for _ in 0..32 {
+        match table.get(id)?.default_value()? {
+            EntryValue::Simple(Value::String(s)) => return Some(s),
+            EntryValue::Simple(Value::Reference(ResourceRef::Id(next))) => id = next,
+            _ => break,
+        }
+    }
+    None
+}
+fn icon(
+    zip: &mut ZipArchive<File>,
+    m: &apk::Manifest,
+    table: &ResourceTable<'_>,
+) -> Option<Vec<u8>> {
     let Value::Reference(ResourceRef::Id(id)) = m
         .application()?
         .attr(Some("http://schemas.android.com/apk/res/android"), "icon")?
     else {
         return None;
     };
-    let bytes = apk.read_limited("resources.arsc", 128 << 20).ok()?;
-    let table = ResourceTable::parse(&bytes).ok()?;
     let resource = table.get(*id)?;
     let path = resource
         .values()
@@ -98,7 +158,7 @@ fn icon(apk: &mut Apk<File>, m: &apk::Manifest) -> Option<Vec<u8>> {
         })
         .max_by_key(|v| v.0)?
         .1;
-    apk.read_limited(&path, 4 << 20).ok()
+    member(zip, &path, 4 << 20).ok()
 }
 pub fn read(path: &Path) -> Result<Overview> {
     let mut file = File::open(path)?;
@@ -108,11 +168,13 @@ pub fn read(path: &Path) -> Result<Overview> {
     file.rewind()?;
     let mut zip = ZipArchive::new(file)?;
     let (mut dex, mut classes, mut methods) = (0, 0, 0);
+    let mut flutter = Flutter::default();
     let mut abis = BTreeSet::new();
     let mut budget = 512u64 << 20;
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
         let name = f.name()?;
+        flutter.record(&name, f.size());
         if let Some(rest) = name.strip_prefix("lib/")
             && let Some((abi, lib)) = rest.split_once('/')
             && lib.ends_with(".so")
@@ -147,14 +209,11 @@ pub fn read(path: &Path) -> Result<Overview> {
         classes += c;
         methods += m;
     }
-    let mut apk = Apk::open(path)?;
-    let manifest = apk.manifest()?;
+    let manifest = apk::Manifest::decode(&member(&mut zip, "AndroidManifest.xml", 16 << 20)?)?;
     let package = manifest.package().unwrap_or("—").to_owned();
-    let label = apk
-        .label()
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| package.clone());
+    let bytes = member(&mut zip, "resources.arsc", 128 << 20).ok();
+    let table = bytes.as_deref().and_then(|b| ResourceTable::parse(b).ok());
+    let label = label(&manifest, table.as_ref()).unwrap_or_else(|| package.clone());
     let certificate = apk::sign::verify(path).ok().map(|v| {
         v.signers()
             .iter()
@@ -171,7 +230,8 @@ pub fn read(path: &Path) -> Result<Overview> {
             .join("\n")
     });
     Ok(Overview {
-        icon: icon(&mut apk, &manifest),
+        flutter: flutter.detected().then_some(flutter),
+        icon: table.as_ref().and_then(|t| icon(&mut zip, &manifest, t)),
         label,
         package,
         version: format!(
@@ -195,6 +255,23 @@ pub fn read(path: &Path) -> Result<Overview> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flutter_evidence_and_abi_totals() {
+        let mut f = Flutter::default();
+        f.record("lib/x86/libapp.so", 30);
+        f.record("lib/x86/nested/libflutter.so", 1);
+        f.record("assets/flutter_assets/", 0);
+        assert!(!f.detected());
+        f.record("lib/x86/libflutter.so", 90);
+        f.record("lib/arm64-v8a/libflutter.so", 80);
+        f.record("assets/flutter_assets/AssetManifest.bin", 6);
+        assert!(f.detected());
+        assert_eq!((f.engine_bytes, f.app_bytes, f.assets), (170, 30, 1));
+        assert!(!f.kernel);
+        let mut debug = Flutter::default();
+        debug.record("assets/flutter_assets/kernel_blob.bin", 3);
+        assert!(debug.detected() && debug.kernel);
+    }
     #[test]
     fn definitions_exclude_external_references() {
         let bytes=pulse_dex::assemble(&[".class public Ldemo/A;\n.super Ljava/lang/Object;\n.method public static f()V\n    .locals 0\n    invoke-static {}, Lexternal/B;->other()V\n    return-void\n.end method\n"]).unwrap();

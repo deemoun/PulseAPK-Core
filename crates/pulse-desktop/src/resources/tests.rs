@@ -1236,6 +1236,15 @@ fn localsend_arm64() {
     const BIN: &str = "assets/flutter_assets/AssetManifest.bin";
     const WEB: &str = "assets/flutter_assets/assets/web/index.html";
     let digest = lib.digest.clone();
+    let overview = pulse_platform::project::overview::read(&path).unwrap();
+    assert_eq!(overview.package, "org.localsend.localsend_app");
+    assert_eq!(overview.label, "LocalSend");
+    assert!(overview.icon.is_some());
+    assert_eq!(overview.flutter.as_ref().unwrap().assets, 29);
+    assert_eq!(
+        crate::overview_ui::dart_sdk(&path, &overview).as_deref(),
+        Some("3.5.4")
+    );
     assert_eq!(lib.files.len(), 1022);
     assert!(report.text.contains("3.5.4"));
     let mut renderer = Renderer::new(design::UI, Pixels(16.));
@@ -1369,8 +1378,53 @@ fn localsend_arm64() {
         &digest,
     )
     .unwrap();
+    let mut staged = staged;
+    for side in [256, 512] {
+        let name = format!("assets/flutter_assets/assets/img/logo-{side}.png");
+        let replacement = temp.path().join(format!("{side}.png"));
+        ::image::RgbaImage::from_fn(side, side, |x, y| {
+            if x.abs_diff(side / 2) < side / 12 || y.abs_diff(side / 2) < side / 12 {
+                ::image::Rgba([255, 255, 255, 255])
+            } else {
+                ::image::Rgba([0, 199, 255, 255])
+            }
+        })
+        .save(&replacement)
+        .unwrap();
+        staged = assets::change(
+            &path,
+            &name,
+            staged,
+            assets::Op::Replace(replacement),
+            &digest,
+        )
+        .unwrap();
+    }
+    const LOG: &str = "assets/flutter_assets/assets/CHANGELOG.md";
+    let original = assets::decode(&assets::read(&path, LOG).unwrap()).unwrap();
+    let edited = original.replacen("\n\n", "\n\n- PulseAPK 3.3.0 runtime check\n", 1);
+    assert_ne!(original, edited);
+    let staged = assets::change(
+        &path,
+        LOG,
+        staged,
+        assets::Op::Text(edited.clone()),
+        &digest,
+    )
+    .unwrap();
     let target = temp.path().join("rebuilt.apk");
     repack::write(&path, &target, &digest, staged, || true).unwrap();
+    assert_eq!(assets::read(&target, LOG).unwrap(), edited.as_bytes());
+    if let Some(dir) = std::env::var_os("PULSE_LOCALSEND_OUTPUT") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir(&dir).unwrap();
+        let signer = pulse_dex::ApkSigner::ephemeral().unwrap();
+        let baseline = temp.path().join("baseline.apk");
+        repack::write(&path, &baseline, &digest, Default::default(), || true).unwrap();
+        signer.sign(&baseline, dir.join("original.apk")).unwrap();
+        signer.sign(&target, dir.join("rebuilt.apk")).unwrap();
+        assert!(repack::compatible(&dir.join("original.apk"), &dir.join("rebuilt.apk")).unwrap());
+    }
     assert_eq!(assets::read(&target, WEB).unwrap(), html.as_bytes());
     assert_eq!(
         assets::image(&assets::read(&target, LOGO).unwrap())
