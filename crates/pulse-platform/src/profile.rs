@@ -4,6 +4,40 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn android_sdk() -> Option<PathBuf> {
+    std::env::var_os("ANDROID_HOME")
+        .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            if cfg!(windows) {
+                dirs::data_local_dir().map(|p| p.join("Android/Sdk"))
+            } else {
+                dirs::home_dir().map(|p| {
+                    p.join(if cfg!(target_os = "macos") {
+                        "Library/Android/sdk"
+                    } else {
+                        "Android/Sdk"
+                    })
+                })
+            }
+        })
+}
+pub fn sdk_signer() -> Option<PathBuf> {
+    let sdk = android_sdk()?;
+    if !sdk.is_absolute() {
+        return None;
+    }
+    fs::read_dir(sdk.join("build-tools"))
+        .ok()?
+        .flatten()
+        .filter_map(|dir| {
+            let version = semver::Version::parse(dir.file_name().to_str()?).ok()?;
+            let jar = dir.path().join("lib/apksigner.jar");
+            jar.is_file().then_some((version, jar))
+        })
+        .max()
+        .map(|v| v.1)
+}
 pub fn root() -> io::Result<PathBuf> {
     dirs::data_local_dir()
         .map(|p| p.join("PulseAPK"))
@@ -56,22 +90,7 @@ pub fn load(root: &Path, legacy: Option<&Path>) -> io::Result<(Settings, String)
         }
     }
     if prefs.adb_path.is_empty() {
-        let sdk = std::env::var_os("ANDROID_HOME")
-            .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
-            .map(PathBuf::from)
-            .or_else(|| {
-                if cfg!(windows) {
-                    dirs::data_local_dir().map(|p| p.join("Android/Sdk"))
-                } else {
-                    dirs::home_dir().map(|p| {
-                        p.join(if cfg!(target_os = "macos") {
-                            "Library/Android/sdk"
-                        } else {
-                            "Android/Sdk"
-                        })
-                    })
-                }
-            });
+        let sdk = android_sdk();
         if let Some(p) = sdk
             .map(|p| {
                 p.join("platform-tools")

@@ -9,6 +9,7 @@ use std::{
 mod chrome;
 mod reader;
 mod studio;
+pub(crate) mod work;
 pub(crate) use studio::{Action, saved_changes};
 mod assets;
 mod inspect;
@@ -107,6 +108,7 @@ pub(crate) struct Saved {
 }
 #[derive(Default)]
 pub(super) struct State {
+    work: work::Work,
     studio: studio::Studio,
     lab: lab::Lab,
     pub(crate) lookup: Option<String>,
@@ -383,6 +385,7 @@ impl State {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
+    Work(work::Cmd),
     Studio(Action),
     Screen,
     Lab(lab::Action),
@@ -414,6 +417,10 @@ fn msg(e: Event) -> Msg {
 }
 impl App {
     pub(super) fn resource_key(&mut self, full: bool) {
+        if !full && (self.resources.work.mode.is_some() || self.resources.work.quick) {
+            self.resources.close_tool();
+            return;
+        }
         let l = &mut self.resources.lab;
         if full {
             l.full = !l.full;
@@ -455,7 +462,27 @@ impl App {
         if s.studio.editor.is_some() && !matches!(event, Ready(..) | Studio(_)) {
             return Task::none();
         }
+        if matches!(
+            event,
+            Open(..)
+                | Info
+                | Framework(..)
+                | Group(..)
+                | Folder(..)
+                | Lab(lab::Action::Menu(_))
+                | Studio(
+                    Action::Build(..)
+                        | Action::Undo
+                        | Action::Redo
+                        | Action::Clear
+                        | Action::Revert(..)
+                        | Action::Picked(..)
+                )
+        ) {
+            s.close_tool()
+        }
         match event {
+            Work(c) => return self.resource_work_event(c),
             Screen => {}
             Lab(a) => return self.lab_event(a),
             Studio(a) => return self.resource_action(a),
@@ -507,6 +534,10 @@ impl App {
                             }
                             s.lib = Some(r);
                             s.list();
+                            if std::mem::take(&mut s.work.enter_flutter) {
+                                return self
+                                    .resource_work_event(work::Cmd::Show(work::Mode::Flutter));
+                            }
                             if !s.selected.is_empty() {
                                 let path = s.selected.clone();
                                 if let Some(i) = s.rows.iter().position(|r| r.0 == path) {
@@ -536,6 +567,14 @@ impl App {
                             s.content = Some(r);
                             s.index_detail();
                             s.resume_draft();
+                            if let Some((job, name)) = s.work.translation.take()
+                                && id == job
+                                && let Some(i) = s
+                                    .detail()
+                                    .and_then(|d| d.cells.iter().position(|v| v.name == name))
+                            {
+                                return self.resource_action(Action::Select(i));
+                            }
                             s.detail_page = s
                                 .lab
                                 .line
@@ -787,7 +826,10 @@ impl App {
         use Event::*;
         let s = &self.resources;
         let busy = s.pending.is_some();
-        let mut body = column![self.resource_toolbar(width)].spacing(5);
+        let mut body = column![].spacing(5);
+        if s.work.mode.is_none() && !s.work.quick {
+            body = body.push(self.resource_toolbar(width))
+        }
         if busy {
             body = body.push(text(self.tr("ResourceBusy")).size(13).style(design::muted))
         }
@@ -797,7 +839,12 @@ impl App {
         let Some(lib) = s.library() else {
             return body.into();
         };
-        if let Some(tabs) = self.resource_tabs() {
+        if let Some(mode) = s.work.mode {
+            return body.push(self.work_panel(mode)).height(Fill).into();
+        }
+        if !s.work.quick
+            && let Some(tabs) = self.resource_tabs()
+        {
             body = body.push(tabs)
         }
         if !(width < 440. && s.lab.narrow_tree)
@@ -810,8 +857,8 @@ impl App {
             _ => self.tr(key),
         };
         let choices: Vec<_> = GROUPS.iter().copied().map(label).collect();
-        let drawer = width < 440. && s.lab.narrow_tree;
-        let hidden = s.lab.hidden || width < 440.;
+        let drawer = !s.work.quick && width < 440. && s.lab.narrow_tree;
+        let hidden = s.work.quick || s.lab.hidden || width < 440.;
         let tree_width =
             (width * s.studio.ratio.max(20) as f32 / 100.).clamp(164., (width - 285.).max(164.));
         let pane_width = if hidden {
@@ -821,6 +868,15 @@ impl App {
         };
         let mut left = column![
             row![
+                design::tool(
+                    if s.studio.grid {
+                        design::OPEN_FILE
+                    } else {
+                        design::SUMMARY
+                    },
+                    self.tr(if s.studio.grid { "ResList" } else { "ResGrid" }),
+                    Some(studio::act(Action::Grid))
+                ),
                 pick_list(choices.clone(), Some(choices[s.group]), move |v| msg(
                     Group(GROUPS.iter().position(|k| label(k) == v).unwrap_or(0))
                 ))
@@ -958,7 +1014,14 @@ impl App {
                 if let Some(h) = s.studio.thumbnails.get(p) {
                     tile = tile.push(iced::widget::image(h.clone()).width(Fill).height(69))
                 }
-                tile = tile.push(text(short(name, 13)).size(11));
+                tile = tile.push(
+                    text(format!(
+                        "{}{}",
+                        if marked { "● " } else { "" },
+                        short(name, 13)
+                    ))
+                    .size(11),
+                );
                 grid = grid.push(
                     iced::widget::mouse_area(
                         button(tile)
@@ -1005,7 +1068,16 @@ impl App {
             return body.push(left).height(Fill).into();
         }
         let mut right = Column::new().spacing(8).width(Fill);
-        if !s.selected.is_empty() {
+        if s.work.quick {
+            right = right.push(row![
+                text(short(&s.selected, 55)).width(Fill),
+                design::tool(
+                    design::CLOSE,
+                    self.tr("CloseTab"),
+                    Some(work::send(work::Cmd::Close))
+                )
+            ])
+        } else if !s.selected.is_empty() {
             right = right.push(self.file_header(pane_width))
         }
         if let Some(d) = s.detail()

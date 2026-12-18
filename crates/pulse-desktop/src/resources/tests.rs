@@ -197,7 +197,7 @@ fn resource_corpus() {
     }
 }
 // Binary XML fixture from PulseInspect 1.0.0 tests/inspection.rs (GPL-3.0-only).
-fn manifest() -> Vec<u8> {
+pub(super) fn manifest() -> Vec<u8> {
     fn words(v: &mut Vec<u8>, values: &[u32]) {
         for w in values {
             v.extend(w.to_le_bytes());
@@ -1239,6 +1239,14 @@ fn localsend_arm64() {
     let overview = pulse_platform::project::overview::read(&path).unwrap();
     assert_eq!(overview.package, "org.localsend.localsend_app");
     assert_eq!(overview.label, "LocalSend");
+    assert!(
+        overview
+            .certificate
+            .as_ref()
+            .or(overview.unverified_fingerprint.as_ref())
+            .unwrap()
+            .contains("3220c353a73cfbd0c2f3052471c445324cf452bcba26de1c473a52fe5c44e1d6")
+    );
     assert!(overview.icon.is_some());
     assert_eq!(overview.flutter.as_ref().unwrap().assets, 29);
     assert_eq!(

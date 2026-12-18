@@ -5,6 +5,8 @@ use pulse_platform::project::overview::{self, Overview};
 pub(super) struct State {
     pub visible: bool,
     pub loading: bool,
+    pub(super) checking: bool,
+    pub(super) sdk_result: Option<bool>,
     pub result: Option<Result<Arc<Info>, String>>,
     pub generation: u64,
 }
@@ -12,6 +14,7 @@ pub(super) struct State {
 pub(super) struct Info {
     pub data: Overview,
     pub dart: Option<String>,
+    sdk: Option<PathBuf>,
     pub icon: Option<Handle>,
 }
 pub(super) fn dart_sdk(path: &std::path::Path, data: &Overview) -> Option<String> {
@@ -43,7 +46,85 @@ fn decode(bytes: Vec<u8>) -> Option<Handle> {
     let img = reader.decode().ok()?.thumbnail(128, 128).to_rgba8();
     Some(Handle::from_rgba(img.width(), img.height(), img.into_raw()))
 }
+// Only run the installed SDK on explicit request. Verify a private copy
+// bound to both the displayed APK digest and the extracted leaf fingerprint.
+async fn sdk_check(apk: PathBuf, sha: String, leaf: String, java: String, jar: PathBuf) -> bool {
+    let prepared = tokio::task::spawn_blocking(move || -> Option<_> {
+        let dir = tempfile::tempdir().ok()?;
+        let copy = dir.path().join("input.apk");
+        std::fs::copy(apk, &copy).ok()?;
+        (pulse_platform::project::repack::fingerprint(&copy).ok()? == sha).then_some((dir, copy))
+    })
+    .await;
+    let Ok(Some((_dir, copy))) = prepared else {
+        return false;
+    };
+    let mut command = tokio::process::Command::new(if java.is_empty() { "java" } else { &java });
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command
+        .kill_on_drop(true)
+        .arg("-jar")
+        .arg(jar)
+        .args(["verify", "--print-certs"])
+        .arg(copy);
+    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(60), command.output()).await else {
+        return false;
+    };
+    out.status.success() && matches_sdk_leaf(&String::from_utf8_lossy(&out.stdout), &leaf)
+}
+fn matches_sdk_leaf(output: &str, leaf: &str) -> bool {
+    let Some(expected) = leaf.strip_prefix("SHA-256  ") else {
+        return false;
+    };
+    if expected.len() != 64 || !expected.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    // Android Build Tools 37 prints the scheme instead of the signer index.
+    output
+        .lines()
+        .find_map(|line| {
+            let (who, digest) = line.split_once(" certificate SHA-256 digest: ")?;
+            matches!(
+                who,
+                "Signer #1" | "V2 Signer:" | "V3 Signer:" | "V3.0 Signer:" | "V3.1 Signer:"
+            )
+            .then_some(digest)
+        })
+        .is_some_and(|v| expected.eq_ignore_ascii_case(v.trim()))
+}
 impl App {
+    pub(super) fn check_sdk(&mut self) -> Task<Msg> {
+        let state = &mut self.overview;
+        if state.checking {
+            return Task::none();
+        }
+        let Some(Ok(info)) = &state.result else {
+            return Task::none();
+        };
+        let (Some(jar), Some(leaf)) = (&info.sdk, &info.data.unverified_fingerprint) else {
+            return Task::none();
+        };
+        let id = state.generation;
+        state.checking = true;
+        Task::perform(
+            sdk_check(
+                self.apk.clone().into(),
+                info.data.sha.clone(),
+                leaf.clone(),
+                self.settings.java_path.clone(),
+                jar.clone(),
+            ),
+            move |ok| Msg::SdkResult(id, ok),
+        )
+    }
+    pub(super) fn finish_sdk(&mut self, id: u64, verified: bool) {
+        if self.overview.generation == id && self.overview.checking {
+            self.overview.checking = false;
+            self.overview.sdk_result = Some(verified)
+        }
+    }
+
     pub(super) fn overview_task(&mut self) -> Task<Msg> {
         self.overview.visible = !self.overview.visible;
         if !self.overview.visible || self.overview.result.as_ref().is_some_and(Result::is_ok) {
@@ -65,7 +146,16 @@ impl App {
                     let mut data = overview::read(&path).map_err(|err| err.to_string())?;
                     let icon = data.icon.take().and_then(decode);
                     let dart = dart_sdk(&path, &data);
-                    Ok(Arc::new(Info { data, icon, dart }))
+                    let sdk = data
+                        .unverified_fingerprint
+                        .as_ref()
+                        .and_then(|_| pulse_platform::profile::sdk_signer());
+                    Ok(Arc::new(Info {
+                        data,
+                        icon,
+                        dart,
+                        sdk,
+                    }))
                 })
                 .await
                 .map_err(|err| err.to_string())?
@@ -182,7 +272,8 @@ impl App {
                             column![
                                 text(title).font(BOLD).size(19),
                                 text(parts.join("   ·   ")).size(14),
-                                text(self.tr("FlutterDex")).style(design::muted).size(13)
+                                text(self.tr("FlutterDex")).style(design::muted).size(13),
+                                button(self.tr("FlutterDashboard")).on_press(Msg::FlutterResources)
                             ]
                             .spacing(7),
                         )
@@ -200,6 +291,16 @@ impl App {
                     ]
                     .spacing(8),
                 );
+                let unverified = d.unverified_fingerprint.as_ref().map(|v| {
+                    format!(
+                        "{}\n{v}",
+                        self.tr(if self.overview.sdk_result == Some(true) {
+                            "VerifiedSdk"
+                        } else {
+                            "UnverifiedCert"
+                        })
+                    )
+                });
                 let mut details = column![].spacing(12);
                 for (label, value) in [
                     ("Min SDK", d.min.as_str()),
@@ -208,13 +309,16 @@ impl App {
                     ("SHA-256", &d.sha),
                     (
                         self.tr("ApkCert"),
-                        d.certificate.as_deref().unwrap_or(self.tr("NoApkCert")),
+                        d.certificate
+                            .as_deref()
+                            .or(unverified.as_deref())
+                            .unwrap_or(self.tr("NoApkCert")),
                     ),
                 ] {
                     details = details.push(
                         row![
                             text(label).width(140).font(MEDIUM),
-                            text(value)
+                            text(value.to_owned())
                                 .width(Fill)
                                 .size(14)
                                 .wrapping(iced::widget::text::Wrapping::Glyph),
@@ -227,6 +331,20 @@ impl App {
                         .align_y(iced::Center)
                         .spacing(8),
                     );
+                }
+                if info.sdk.is_some() && self.overview.sdk_result != Some(true) {
+                    details = details.push(
+                        button(self.tr(if self.overview.checking {
+                            "Reading"
+                        } else {
+                            "VerifySdk"
+                        }))
+                        .style(design::secondary)
+                        .on_press_maybe((!self.overview.checking).then_some(Msg::CheckSdk)),
+                    );
+                    if self.overview.sdk_result == Some(false) {
+                        details = details.push(text(self.tr("SdkFailed")).size(13))
+                    }
                 }
                 body = body.push(
                     container(details)
@@ -322,6 +440,25 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn sdk_leaf_matches_known_formats_only() {
+        let digest = "ab".repeat(32);
+        let leaf = format!("SHA-256  {digest}");
+        for prefix in ["Signer #1", "V2 Signer:", "V3.0 Signer:"] {
+            assert!(matches_sdk_leaf(
+                &format!("{prefix} certificate SHA-256 digest: {digest}"),
+                &leaf
+            ));
+        }
+        assert!(!matches_sdk_leaf(
+            &format!("WARNING: certificate SHA-256 digest: {digest}"),
+            &leaf
+        ));
+        assert!(!matches_sdk_leaf(
+            &format!("Signer #1 certificate SHA-256 digest: {digest}"),
+            &format!("SHA-256  {}", "cd".repeat(32))
+        ));
+    }
+    #[test]
     fn stale_overview_does_not_replace_selection() {
         let mut app = App::new();
         let id = app.overview.generation;
@@ -329,6 +466,25 @@ mod tests {
         let _ = app.update(Msg::OverviewReady(id, Err("stale".into())));
         assert!(app.overview.result.is_none());
         assert!(app.overview.loading);
+    }
+    #[tokio::test]
+    #[ignore = "requires LocalSend 1.17.0 ARM64, Android SDK and Java"]
+    async fn sdk_localsend() {
+        let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let data = overview::read(&path).unwrap();
+        let jar = pulse_platform::profile::sdk_signer().unwrap();
+        let fp = data.unverified_fingerprint.unwrap();
+        assert!(
+            sdk_check(
+                path.clone(),
+                data.sha.clone(),
+                fp.clone(),
+                String::new(),
+                jar.clone()
+            )
+            .await
+        );
+        assert!(!sdk_check(path, String::new(), fp, String::new(), jar).await)
     }
     #[tokio::test]
     #[ignore = "requires PULSE_TEST_APK"]
@@ -406,6 +562,7 @@ mod tests {
         app.overview.result = Some(Ok(Arc::new(Info {
             icon: Some(Handle::from_rgba(1, 1, vec![0; 4])),
             dart: None,
+            sdk: None,
             data: Overview {
                 flutter: None,
                 label: "W".repeat(24),
@@ -420,6 +577,7 @@ mod tests {
                 abis: String::new(),
                 sha: String::new(),
                 certificate: None,
+                unverified_fingerprint: None,
                 icon: None,
             },
         })));

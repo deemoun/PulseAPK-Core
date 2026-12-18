@@ -320,6 +320,9 @@ impl App {
         } else {
             1
         };
+        if parts.len() > count && width >= 350. {
+            crumbs = crumbs.push(label("/", msg(Event::Folder(String::new())), false));
+        }
         for (i, name) in parts.iter().enumerate() {
             path.push_str(name);
             if i + 1 == parts.len() {
@@ -565,6 +568,25 @@ impl App {
                         send(L::Menu(k)),
                     )
                 }
+                if s.library().is_some_and(|l| {
+                    l.frameworks.contains(&"flutter") || l.tech.iter().any(|v| v == "Flutter")
+                }) {
+                    add(
+                        design::SUMMARY,
+                        "FlutterDashboard",
+                        work::show(work::Mode::Flutter),
+                    );
+                    add(FILE, "FlutterManifest", work::show(work::Mode::Manifest));
+                }
+                for mode in [
+                    work::Mode::Locales,
+                    work::Mode::Replace,
+                    work::Mode::Export,
+                    work::Mode::Duplicates,
+                    work::Mode::Unused,
+                ] {
+                    add(LIST, mode.title(), work::show(mode))
+                }
                 add(design::OPEN_FILE, "ResImport", act(Action::Pick(2)));
                 if s.changed() {
                     add(design::DECODE, "ResExport", act(Action::Pick(3)))
@@ -638,7 +660,7 @@ impl App {
                 let context = matches!(popup, Context(_));
                 if let Some(d) = s.detail() {
                     if pane < 515. || context {
-                        if !d.source || l.hex {
+                        if l.hex {
                             add(
                                 PICTURE,
                                 "ResourcePreview",
@@ -668,13 +690,10 @@ impl App {
                     if d.audio.is_some() && (context || pane < 355.) {
                         add(PICTURE, "ResPlay", act(Action::Play))
                     }
-                    if assets::replaceable(p) {
-                        if context || pane < 355. || d.source || !d.cells.is_empty() {
-                            add(design::REPLACE, "ReplaceText", act(Action::Pick(0)));
-                        }
-                        if p.starts_with("res/") && group(2, p) && !d.ids.is_empty() {
-                            add(GRID, "ResDensities", act(Action::Pick(1)))
-                        }
+                    if assets::replaceable(p)
+                        && (context || pane < 355. || d.source || !d.cells.is_empty())
+                    {
+                        add(design::REPLACE, "ReplaceText", act(Action::Pick(0)));
                     }
                     if d.original.is_some() {
                         add(design::SWAP, "LocalDiff", act(Action::Diff))
@@ -684,6 +703,28 @@ impl App {
                     }
                     if !d.text.is_empty() {
                         add(design::DUP, "Copy", msg(Event::CopyText))
+                    }
+                    if !p.contains("!/") {
+                        add(PICTURE, "ResourcePreview", work::send(work::Cmd::Quick));
+                        add(
+                            BOOKMARK,
+                            "SelectExport",
+                            work::send(work::Cmd::Select(p.clone())),
+                        );
+                        if d.source && !l.hex && assets::editable(p) {
+                            add(FILE, "ExternalText", work::show(work::Mode::External))
+                        }
+                        if t.versions(p).next().is_some() {
+                            add(UNDO, "FileHistory", work::show(work::Mode::History))
+                        }
+                        if group(2, p) && t.changes.contains_key(p) && !p.ends_with(".svg") {
+                            add(PICTURE, "LocalDiff", work::show(work::Mode::Compare))
+                        }
+                        if work::image_file(p)
+                            && (p.starts_with("res/") || p.starts_with("assets/flutter_assets/"))
+                        {
+                            add(GRID, "AllVariants", work::show(work::Mode::Variants))
+                        }
                     }
                     let q = d
                         .ids

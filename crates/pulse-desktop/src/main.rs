@@ -163,6 +163,9 @@ enum Msg {
     Checkpoint,
     Rail,
     RailWidth(f32),
+    CheckSdk,
+    SdkResult(u64, bool),
+    FlutterResources,
     Overview,
     OverviewReady(u64, Result<Arc<overview_ui::Info>, String>),
     CopyInfo(String),
@@ -444,7 +447,15 @@ impl App {
                 && self.palette.is_none()
                 && self.running.is_none()
             {
-                iced::event::listen_with(|ev, _, _| match ev {
+                iced::event::listen_with(|ev, status, _| match ev {
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+                        repeat: false,
+                        modifiers,
+                        ..
+                    }) if modifiers.is_empty() && status == iced::event::Status::Ignored => {
+                        Some(resources::work::send(resources::work::Cmd::Quick))
+                    }
                     iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::F11),
                         repeat: false,
@@ -664,6 +675,7 @@ impl App {
         if !matches!(
             &msg,
             Msg::Tick
+                | Msg::SdkResult(..)
                 | Msg::OverviewReady(..)
                 | Msg::ReleaseChecked(_)
                 | Msg::ScriptSupport(..)
@@ -829,6 +841,14 @@ impl App {
                 self.running = None;
                 self.status = match result {
                     Ok(result) => {
+                        if self.page == Page::Resources {
+                            let signed = result.signed.as_ref().ok().and_then(|v| v.as_ref());
+                            self.resources.build_summary(
+                                signed.unwrap_or(&result.unsigned),
+                                signed.is_some(),
+                                self.explorer.resource_inputs().map_or(0, |(_, e)| e.len()),
+                            );
+                        }
                         self.unsigned = result.unsigned.display().to_string();
                         if self.page == Explore
                             && let Some(parent) = result.unsigned.parent()
@@ -1018,6 +1038,9 @@ impl App {
             Msg::RailWidth(w) => self.rail_width = w.clamp(270., 430.),
             Msg::Rail if self.compact => self.wide_override = !self.wide_override,
             Msg::Rail => self.rail = !self.rail,
+            Msg::CheckSdk => return self.check_sdk(),
+            Msg::SdkResult(id, ok) => self.finish_sdk(id, ok),
+            Msg::FlutterResources => return self.flutter_resources(),
             Msg::Overview => return self.overview_task(),
             Msg::CopyInfo(value) => return crate::feedback::copy(value),
             Msg::OverviewReady(id, result) => {

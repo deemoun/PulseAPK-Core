@@ -21,6 +21,7 @@ pub struct Overview {
     pub abis: String,
     pub sha: String,
     pub certificate: Option<String>,
+    pub unverified_fingerprint: Option<String>,
     pub icon: Option<Vec<u8>>,
 }
 #[derive(Debug, Default)]
@@ -160,6 +161,39 @@ fn icon(
         .1;
     member(zip, &path, 4 << 20).ok()
 }
+// This is metadata only. Never use it for trust decisions or upgrades.
+fn embedded_fingerprint(path: &Path) -> Option<String> {
+    use apk::sign::{BlockId, Certificate, SigningBlock};
+    fn field<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let len = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
+        let (v, rest) = data.get(4..)?.split_at_checked(len)?;
+        *data = rest;
+        Some(v)
+    }
+    let mut file = File::open(path).ok()?;
+    let range = apk::archive::ApkLayout::read(&mut file)
+        .ok()?
+        .signing_block?;
+    let len = range.end.checked_sub(range.start)?;
+    if len > 8 << 20 {
+        return None;
+    }
+    file.seek(std::io::SeekFrom::Start(range.start)).ok()?;
+    let mut data = vec![0; len as usize];
+    file.read_exact(&mut data).ok()?;
+    let block = SigningBlock::parse(&data).ok()?;
+    let mut scheme = block.get(BlockId::V3).or_else(|| block.get(BlockId::V2))?;
+    let mut signers = field(&mut scheme)?;
+    let mut signer = field(&mut signers)?;
+    if !signers.is_empty() {
+        return None;
+    }
+    let mut signed = field(&mut signer)?;
+    field(&mut signed)?;
+    let mut certs = field(&mut signed)?;
+    let cert = Certificate::from_der(field(&mut certs)?).ok()?;
+    Some(format!("SHA-256  {:x}", Sha256::digest(cert.der())))
+}
 pub fn read(path: &Path) -> Result<Overview> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
@@ -230,6 +264,11 @@ pub fn read(path: &Path) -> Result<Overview> {
             .join("\n")
     });
     Ok(Overview {
+        unverified_fingerprint: if certificate.is_none() {
+            embedded_fingerprint(path)
+        } else {
+            None
+        },
         flutter: flutter.detected().then_some(flutter),
         icon: table.as_ref().and_then(|t| icon(&mut zip, &manifest, t)),
         label,

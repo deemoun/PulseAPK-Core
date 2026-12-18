@@ -135,7 +135,7 @@ pub fn image(bytes: &[u8]) -> Result<::image::DynamicImage> {
     r.limits(limits);
     r.decode().map_err(err)
 }
-fn png_or_jpeg(source: &[u8], original: &[u8], resize: bool) -> Result<Vec<u8>> {
+pub(super) fn png_or_jpeg(source: &[u8], original: &[u8], resize: bool) -> Result<Vec<u8>> {
     let mut img = image(source)?;
     let format = ::image::guess_format(original).map_err(err)?;
     if !matches!(
@@ -400,7 +400,7 @@ pub fn fields(p: &str, source: &str) -> Vec<Cell> {
         }
         return rows;
     }
-    if p.ends_with(".arb")
+    if group(6, p)
         && let Ok(serde_json::Value::Object(obj)) = serde_json::from_str(source)
     {
         return obj
@@ -413,7 +413,7 @@ pub fn fields(p: &str, source: &str) -> Vec<Cell> {
                     id: 0,
                     name,
                     text: v.as_str()?.into(),
-                    qualifier: "ARB".into(),
+                    qualifier: if p.ends_with(".arb") { "ARB" } else { "JSON" }.into(),
                     color: false,
                     range: None,
                 })

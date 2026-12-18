@@ -155,6 +155,21 @@ pub fn check_links(xml: &str, index: &Catalog) -> BTreeSet<String> {
 }
 pub fn validate_edits(path: &Path, edits: &Changes) -> Result<()> {
     let cache = Cache::default();
+    if edits.keys().any(|p| {
+        matches!(
+            p.as_str(),
+            "assets/flutter_assets/AssetManifest.json" | "assets/flutter_assets/FontManifest.json"
+        )
+    }) {
+        let mut z = Zip::new(File::open(path).map_err(err)?).map_err(err)?;
+        let names = metadata(&mut z)?.into_keys().collect::<BTreeSet<_>>();
+        let map = super::work::manifest(path, edits, &names, &Control::default())?;
+        for (name, paths) in map {
+            if let Some(missing) = paths.iter().find(|p| !names.contains(*p)) {
+                return Err(format!("{name} → {missing}"));
+            }
+        }
+    }
     for (p, data) in edits {
         if p.ends_with(".xml") && data.starts_with(&[3, 0, 8, 0]) {
             let xml = assets::decode(data)?;
@@ -422,6 +437,25 @@ pub fn run(
                 }
             } else if files.contains_key(assets::TABLE) {
                 report.add(assets::TABLE, "× resources.arsc".into(), 0)
+            }
+            if validate
+                && files
+                    .keys()
+                    .any(|p| p.starts_with("assets/flutter_assets/"))
+            {
+                let names = files.keys().cloned().collect();
+                match super::work::manifest(path, changes, &names, stop) {
+                    Ok(map) => {
+                        for (key, links) in map {
+                            for link in links {
+                                if !files.contains_key(&link) {
+                                    report.add("", format!("{key} -> {link} ?"), 0)
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => report.add("", format!("AssetManifest: {e}"), 0),
+                }
             }
             let mut budget = 256u64 << 20;
             for (p, (len, ..)) in &files {

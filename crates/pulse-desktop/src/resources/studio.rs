@@ -122,6 +122,12 @@ impl Studio {
             self.tabs.push(p.into())
         }
     }
+    pub(super) fn versions<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = &'a Option<Arc<Vec<u8>>>> {
+        self.undo.iter().rev().filter_map(move |v| v.get(path))
+    }
     pub fn commit(&mut self, next: Changes) {
         let prev = reverse(&self.changes, &next);
         self.changes = next;
@@ -356,7 +362,14 @@ impl App {
             }
             Picked(n, Some(op)) if n == id => return s.modify(&self.apk, op, 0),
             Picked(..) => {}
-            Replace(f) if assets::replaceable(&p) => return s.modify(&self.apk, Op::Replace(f), 0),
+            Replace(f)
+                if (assets::replaceable(&p) || assets::editable(&p))
+                    && s.work.mode.is_none()
+                    && s.pending.is_none() =>
+            {
+                s.work.dropped = Some(f);
+                return self.resource_work_event(work::Cmd::Show(work::Mode::Dropped));
+            }
             Replace(_) => {
                 s.notice = i18n::label(
                     i18n::language(&self.settings.selected_language),
