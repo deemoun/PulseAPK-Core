@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ab_glyph = "0.2"
-arboard = { version = "3.6", default-features = false }
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 rayon = "1"
 ttf-parser = "0.25"
 flate2 = "1"

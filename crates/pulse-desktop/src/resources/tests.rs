@@ -1139,6 +1139,9 @@ fn responsive_resource_workspace() {
         for (width, height, lang) in [
             (560, 420, "de-DE"),
             (730, 512, "ru-RU"),
+            (1280, 720, "en-US"),
+            (1024, 576, "ru-RU"),
+            (853, 480, "de-DE"),
             (1140, 740, "en-US"),
         ] {
             app.settings.selected_language = lang.into();
@@ -1564,4 +1567,43 @@ fn flutter_filter_and_manifest_hits() {
     .report
     .unwrap();
     assert_eq!(report.rows[0].0, manifest_path);
+}
+
+#[test]
+#[ignore = "PULSE_FLUTTER_RUNTIME with base.apk, demo.ttf asset and new.ttf"]
+fn flutter_runtime_assets() {
+    use pulse_platform::project::repack;
+    let dir = PathBuf::from(std::env::var_os("PULSE_FLUTTER_RUNTIME").unwrap());
+    let path = dir.join("base.apk");
+    let digest = repack::fingerprint(&path).unwrap();
+    let png = dir.join("new.png");
+    ::image::RgbaImage::from_pixel(128, 128, ::image::Rgba([0, 188, 222, 255]))
+        .save(&png)
+        .unwrap();
+    let mut edits = Default::default();
+    for (p, op) in [
+        ("logo.png", assets::Op::Replace(png)),
+        ("demo.ttf", assets::Op::Replace(dir.join("new.ttf"))),
+        (
+            "en.json",
+            assets::Op::Text(r#"{"title":"Обновлено"}"#.into()),
+        ),
+    ] {
+        edits = assets::change(
+            &path,
+            &format!("assets/flutter_assets/{p}"),
+            edits,
+            op,
+            &digest,
+        )
+        .unwrap();
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let signer = pulse_dex::ApkSigner::ephemeral().unwrap();
+    for (name, changes) in [("original.apk", Default::default()), ("rebuilt.apk", edits)] {
+        let out = temp.path().join(name);
+        repack::write(&path, &out, &digest, changes, || true).unwrap();
+        signer.sign(&out, dir.join(name)).unwrap();
+    }
+    assert!(repack::compatible(&dir.join("original.apk"), &dir.join("rebuilt.apk")).unwrap());
 }

@@ -89,16 +89,8 @@ impl App {
         }
         if m == Review {
             let ready = w.excluded.len() < report.rows.len();
-            panel = panel.push(
-                row![
-                    button(self.tr("MenuBuild"))
-                        .on_press_maybe(ready.then(|| send(Cmd::Reviewed(false)))),
-                    button(self.tr("RebuildSign"))
-                        .on_press_maybe(ready.then(|| send(Cmd::Reviewed(true))))
-                ]
-                .spacing(5)
-                .wrap(),
-            )
+            panel =
+                panel.push(self.build_controls(ready, send(Cmd::Reviewed(self.settings.sign_apk))))
         }
         if m == Compatibility {
             for (v, k) in
@@ -110,12 +102,19 @@ impl App {
                 panel = panel.push(text(format!("{} · {v}", self.tr(k))))
             }
         }
-        if m == ByteSearch {
+        if matches!(m, Content | ByteSearch) {
             panel = panel.push(
                 row![
-                    iced::widget::text_input("DE AD BE EF", &w.find)
-                        .on_input(|v| send(Cmd::Find(v)))
-                        .on_submit(send(Cmd::Run)),
+                    iced::widget::text_input(
+                        if m == Content {
+                            self.tr("ResContent")
+                        } else {
+                            "DE AD BE EF"
+                        },
+                        &w.find
+                    )
+                    .on_input(|v| send(Cmd::Find(v)))
+                    .on_submit(send(Cmd::Run)),
                     button(self.tr("CodeSearch")).on_press(send(Cmd::Run))
                 ]
                 .spacing(5),
@@ -606,6 +605,29 @@ impl App {
                 } else {
                     line = line.push(text(label).size(13).width(Fill));
                 }
+                if let Some(share) = report.shares.get(&id) {
+                    list = list.push(
+                        button(
+                            column![
+                                text(format!(
+                                    "{} {label}",
+                                    if w.expanded.contains(&id) {
+                                        "▾"
+                                    } else {
+                                        "▸"
+                                    }
+                                ))
+                                .size(13),
+                                iced::widget::progress_bar(0.0..=1.0, *share).girth(7)
+                            ]
+                            .spacing(4),
+                        )
+                        .style(design::secondary)
+                        .width(Fill)
+                        .on_press(send(Cmd::Branch(id))),
+                    );
+                    continue;
+                }
                 if report.uses.contains_key(p) {
                     line = line.push(design::tool(
                         design::SEARCH,
@@ -617,7 +639,10 @@ impl App {
                 continue;
             }
             if m == Review
-                || matches!(m, Replace | TranslationsIn | Variants) && report.changes.is_some()
+                || matches!(
+                    m,
+                    Replace | TranslationsIn | Variants | FolderReplace | FillMissing
+                ) && report.changes.is_some()
             {
                 let path = p.clone();
                 list = list.push(
@@ -658,6 +683,22 @@ impl App {
                 ));
                 continue;
             }
+            if m == Densities
+                && let Some(img) = report.thumbs.get(p)
+            {
+                gallery = gallery.push(
+                    button(
+                        column![
+                            iced::widget::image(img.clone()).width(128).height(128),
+                            text(label).size(12)
+                        ]
+                        .spacing(3),
+                    )
+                    .style(design::secondary)
+                    .on_press(msg(Event::Open(p.clone(), None))),
+                );
+                continue;
+            }
             if m == Families
                 && let Some(img) = report.thumbs.get(p)
             {
@@ -677,6 +718,23 @@ impl App {
                 );
                 continue;
             }
+            if matches!(m, Diff | AssetDiff | TranslationDiff)
+                && label.starts_with('Δ')
+                && !(m == Diff && image_file(p))
+            {
+                let title = text(label).size(13).style(iced::widget::text::primary);
+                if p.is_empty() {
+                    list = list.push(title)
+                } else {
+                    list = list.push(
+                        button(title)
+                            .style(design::secondary)
+                            .width(Fill)
+                            .on_press(msg(Event::Open(p.clone(), None))),
+                    )
+                }
+                continue;
+            }
             if m == Diff && label.starts_with('Δ') && image_file(p) {
                 list = list.push(
                     button(text(format!("◫  {label}")).size(13))
@@ -686,7 +744,9 @@ impl App {
                 );
                 continue;
             }
-            if matches!(m, Diff | Dropped) && (label.starts_with('+') || label.starts_with('-')) {
+            if matches!(m, Diff | Dropped | AssetDiff | TranslationDiff)
+                && (label.starts_with('+') || label.starts_with('-'))
+            {
                 list = list.push(text(label).font(design::CODE).size(13).style(
                     if label.starts_with('+') {
                         iced::widget::text::success
@@ -709,7 +769,12 @@ impl App {
                     .keys
                     .get(&(p.clone(), label.clone()))
                     .map(|k| send(Cmd::Translate(p.clone(), k.clone())))
-            } else if m == History {
+            } else if m == Content {
+                report
+                    .hits
+                    .get(&i)
+                    .map(|n| lab::send(lab::Action::Jump(p.clone(), *n)))
+            } else if matches!(m, History | Timeline) {
                 Some(send(Cmd::Restore(i)))
             } else if !p.is_empty() && report.changes.is_none() && m != External {
                 Some(msg(Event::Open(p.clone(), None)))
@@ -742,7 +807,7 @@ impl App {
                 }
             }
         }
-        if m == Gallery {
+        if matches!(m, Gallery | Densities) {
             list = list.push(gallery.wrap())
         }
         panel

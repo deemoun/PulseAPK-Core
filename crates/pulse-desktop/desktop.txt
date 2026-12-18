@@ -504,7 +504,7 @@ OpenWithApp|Open copy with…|Открыть копию в…|Відкрити �
 ExportTree|Export folder|Экспорт папки|Експорт теки|Exportar carpeta|导出文件夹|Ordner exportieren|Exporter le dossier|Exportar pasta|تصدير المجلد
 ByteSearch|Find hex bytes|Поиск HEX-байтов|Пошук HEX-байтів|Buscar bytes HEX|查找十六进制字节|Hex-Bytes suchen|Rechercher des octets HEX|Pesquisar bytes HEX|البحث عن بايتات HEX
 FamilySamples|Font families|Семейства шрифтов|Сімейства шрифтів|Familias de fuentes|字体系列|Schriftfamilien|Familles de polices|Famílias de fontes|عائلات الخطوط
-FlutterSupport|Compatibility|Совместимость|Сумісність|Compatibilidad|兼容性|Kompatibilität|Compatibilité|Compatibilidade|التوافق
+FlutterSupport|Flutter health check|Проверка Flutter|Перевірка Flutter|Diagnóstico Flutter|Flutter 健康检查|Flutter-Diagnose|Diagnostic Flutter|Diagnóstico Flutter|فحص Flutter
 DragCrop|Drag to crop, then preview|Выдели область мышью и нажми «Просмотр»|Виділіть область і натисніть перегляд|Arrastra y previsualiza|拖动裁剪并预览|Ziehen und Vorschau öffnen|Sélectionner puis prévisualiser|Arraste e visualize|اسحب ثم عاين القص
 ProjectTree|Asset tree|Дерево ресурсов|Дерево ресурсів|Árbol de recursos|资源树|Ressourcenbaum|Arborescence|Árvore de recursos|شجرة الموارد
 DartOverview|Dart snapshots|Снимки Dart|Знімки Dart|Instantáneas Dart|Dart 快照|Dart-Snapshots|Instantanés Dart|Snapshots Dart|لقطات Dart
@@ -522,3 +522,14 @@ AssetHistory|History|История|Історія|Historial|历史|Verlauf|Hist
 AssetLocaleHint|No matching JSON or ARB strings. Translations compiled into Dart cannot be edited here.|Подходящих строк JSON или ARB нет. Переводы, встроенные в код Dart, здесь изменить нельзя.|Відповідних рядків JSON або ARB немає. Вбудовані в код Dart переклади тут змінити не можна.|No hay cadenas JSON o ARB coincidentes. Aquí no se pueden editar las traducciones compiladas en Dart.|没有匹配的 JSON 或 ARB 字符串。此处无法编辑编译到 Dart 中的译文。|Keine passenden JSON- oder ARB-Texte. In Dart kompilierte Übersetzungen lassen sich hier nicht bearbeiten.|Aucun texte JSON ou ARB correspondant. Les traductions compilées dans Dart ne sont pas modifiables ici.|Nenhum texto JSON ou ARB correspondente. Traduções compiladas em Dart não podem ser editadas aqui.|لا توجد نصوص JSON أو ARB مطابقة. لا يمكن تعديل الترجمات المدمجة في كود Dart هنا.
 OtherAssets|Other|Другие|Інші|Otros|其他|Andere|Autres|Outros|أخرى
 DropPreview|Drop here to preview replacement|Перетащите сюда для сравнения перед заменой|Перетягніть сюди для перегляду заміни|Suelta aquí para comparar|拖到此处预览替换|Hier ablegen für die Vorschau|Déposez ici pour comparer|Solte aqui para comparar|أفلت هنا لمعاينة الاستبدال
+
+ResTimeline|Edit timeline|История правок|Історія змін|Historial de cambios|编辑历史|Änderungsverlauf|Historique des modifications|Histórico de edições|سجل التعديلات
+ResContent|Search in files|Поиск в файлах|Пошук у файлах|Buscar en archivos|搜索文件内容|In Dateien suchen|Rechercher dans les fichiers|Buscar em arquivos|بحث في الملفات
+ResFolderReplace|Replace from folder|Заменить из папки|Замінити з теки|Reemplazar desde carpeta|从文件夹替换|Aus Ordner ersetzen|Remplacer depuis un dossier|Substituir da pasta|استبدال من مجلد
+ResFillMissing|Fill gaps from this language|Заполнить пропуски из этого языка|Заповнити з цієї мови|Completar desde este idioma|从此语言补齐|Mit dieser Sprache ergänzen|Compléter avec cette langue|Completar com este idioma|إكمال من هذه اللغة
+ResAssetDiff|Compare asset manifests|Сравнить манифесты ресурсов|Порівняти маніфести ресурсів|Comparar manifiestos de recursos|比较资源清单|Ressourcenlisten vergleichen|Comparer les manifestes de ressources|Comparar manifestos de recursos|مقارنة قوائم الموارد
+ResTranslationDiff|Compare translations|Сравнить переводы|Порівняти переклади|Comparar traducciones|比较翻译|Übersetzungen vergleichen|Comparer les traductions|Comparar traduções|مقارنة الترجمات
+ResFontInfo|Font coverage|Символы шрифта|Символи шрифту|Caracteres de fuente|字体字符|Schriftzeichen|Caractères de police|Caracteres da fonte|أحرف الخط
+ResImageInfo|Image properties|Свойства изображения|Властивості зображення|Propiedades de imagen|图片属性|Bildeigenschaften|Propriétés de l’image|Propriedades da imagem|خصائص الصورة
+ResCopyImage|Copy image|Копировать изображение|Копіювати зображення|Copiar imagen|复制图片|Bild kopieren|Copier l’image|Copiar imagem|نسخ الصورة
+ResCompareScales|Compare densities|Сравнить плотности|Порівняти щільності|Comparar densidades|比较密度|Dichten vergleichen|Comparer les densités|Comparar densidades|مقارنة الكثافات

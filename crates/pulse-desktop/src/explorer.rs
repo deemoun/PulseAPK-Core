@@ -31,13 +31,22 @@ const FILES: &str = "explore-files";
 const STICKY_HEIGHT: f32 = 24.;
 const PANE_PADDING: f32 = 12.;
 pub(crate) fn skeleton<'a>() -> Element<'a, Msg> {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let alpha = 0.115
+        + 0.05
+            * (START
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_secs_f32()
+                * 4.)
+                .sin();
     let mut bars = column![].spacing(10);
     for n in [5, 8, 6, 4, 7] {
         bars = bars.push(row![
             container(space().height(10))
                 .width(iced::Length::FillPortion(n))
-                .style(|theme: &Theme| iced::widget::container::Style {
-                    background: Some(theme.palette().text.scale_alpha(0.09).into()),
+                .style(move |theme: &Theme| iced::widget::container::Style {
+                    background: Some(theme.palette().text.scale_alpha(alpha).into()),
                     border: iced::border::rounded(4),
                     ..Default::default()
                 }),
@@ -1430,7 +1439,9 @@ impl App {
                     .style(button::text)
                     .padding(1)
                     .on_press_maybe(can_build.then_some(palette::open(palette::Mode::Edited))),
-                    text(if let Some(k) = &self.settings.custom_keystore {
+                    text(if !self.settings.sign_apk {
+                        String::new()
+                    } else if let Some(k) = &self.settings.custom_keystore {
                         format!("{signer} • {}", short(&k.alias, 26))
                     } else {
                         signer.to_string()
@@ -1439,11 +1450,7 @@ impl App {
                     .style(design::muted)
                 ]
                 .width(Fill),
-                button(self.tr("MenuBuild"))
-                    .style(design::secondary)
-                    .on_press_maybe(can_build.then_some(action(Event::Build(false)))),
-                button(self.tr("RebuildSign"))
-                    .on_press_maybe(can_build.then_some(action(Event::Build(true))))
+                self.build_controls(can_build, action(Event::Build(self.settings.sign_apk)))
             ]
             .align_y(iced::Center)
             .spacing(8)

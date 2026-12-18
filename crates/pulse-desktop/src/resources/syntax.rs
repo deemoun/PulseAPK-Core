@@ -58,6 +58,25 @@ pub fn format(k: &usize, t: &Theme) -> Format<Font> {
 }
 pub fn view(s: String, light: bool, catalog: Option<&inspect::Catalog>) -> Element<'static, Msg> {
     use iced::widget::{Column, tooltip};
+    if s.starts_with("▶ ") {
+        let (first, rest) = s.split_once('\n').unwrap_or((&s, ""));
+        let bg = if light {
+            Color::from_rgb8(255, 232, 155)
+        } else {
+            Color::from_rgb8(70, 68, 30)
+        };
+        let marked = iced::widget::container(rich(first.to_owned(), light))
+            .width(iced::Fill)
+            .style(move |_| iced::widget::container::Style {
+                background: Some(bg.into()),
+                ..Default::default()
+            });
+        let mut lines = Column::new().push(marked);
+        if !rest.is_empty() {
+            lines = lines.push(view(rest.to_owned(), light, catalog))
+        }
+        return lines.into();
+    }
     let Some(catalog) = catalog else {
         return rich(s, light);
     };

@@ -140,7 +140,23 @@ pub(super) fn flutter(
         )
     }
     let total = info.sizes.values().sum::<u64>().max(1);
+    let mut breakdown = BTreeMap::<&str, Vec<(u64, &String)>>::new();
+    for (p, m) in &info.files.members {
+        let group = if p.ends_with("/libflutter.so") {
+            "engine"
+        } else if p.ends_with("/libapp.so") || p.ends_with("_snapshot_data") {
+            "snapshots"
+        } else if p == "assets/flutter_assets/kernel_blob.bin" {
+            "kernel"
+        } else if p.starts_with("assets/flutter_assets/packages/") {
+            "packages"
+        } else {
+            "assets"
+        };
+        breakdown.entry(group).or_default().push((m.bytes, p));
+    }
     for (k, v) in info.sizes {
+        let start = out.rows.len();
         out.shares.insert(out.rows.len(), v as f32 / total as f32);
         out.add(
             "",
@@ -149,7 +165,17 @@ pub(super) fn flutter(
                 size(v),
                 v as f64 * 100. / total as f64
             ),
-        )
+        );
+        if let Some(group) = breakdown.get_mut(k.as_str()) {
+            group.sort_unstable_by(|a, b| b.cmp(a));
+            for (n, p) in group.iter().take(20) {
+                out.add(
+                    p,
+                    format!("  ↳ {} · {}", size(*n), p.trim_start_matches(ROOT)),
+                )
+            }
+            out.end_branch(start);
+        }
     }
     if !info.snapshots.is_empty() {
         out.sections.push(("DartOverview", out.rows.len()))
@@ -181,7 +207,19 @@ pub(super) fn flutter(
         let prefix = format!("{ROOT}packages/{pkg}/");
         out.add(
             if files.is_empty() { "" } else { &prefix },
-            format!("{pkg}  ·  {}", files.len()),
+            format!(
+                "{pkg}  ·  {} · {}",
+                files.len(),
+                size(
+                    files
+                        .iter()
+                        .map(|p| edits.get(p).map_or_else(
+                            || info.files.members.get(p).map_or(0, |f| f.bytes),
+                            |v| v.len() as u64
+                        ))
+                        .sum()
+                )
+            ),
         );
         if let Some(note) = notes.get(&pkg) {
             out.add("", format!("   ├─ NOTICES · {note}"))

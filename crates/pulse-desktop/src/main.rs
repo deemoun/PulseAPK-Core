@@ -383,6 +383,19 @@ impl App {
         }
     }
 
+    fn build_controls(&self, ready: bool, build: Msg) -> Element<'_, Msg> {
+        iced::widget::row![
+            checkbox(self.settings.sign_apk)
+                .style(design::checkbox)
+                .label(self.tr("SignApk"))
+                .on_toggle(Msg::SignBuild),
+            button(self.tr("MenuBuild")).on_press_maybe(ready.then_some(build))
+        ]
+        .align_y(iced::Center)
+        .spacing(10)
+        .wrap()
+        .into()
+    }
     fn subscription(&self) -> Subscription<Msg> {
         let events = if self.palette.is_some() {
             iced::event::listen_with(palette::keys)
@@ -463,6 +476,26 @@ impl App {
                     }
                     iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
                         Some(resources::work::send(resources::work::Cmd::Hover(false)))
+                    }
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key,
+                        modifiers,
+                        ..
+                    }) if status == iced::event::Status::Ignored
+                        && ((modifiers.command()
+                            && matches!(&key,iced::keyboard::Key::Character(t) if t.eq_ignore_ascii_case("f")))
+                            || (modifiers.is_empty()
+                                && matches!(
+                                    key,
+                                    iced::keyboard::Key::Named(
+                                        iced::keyboard::key::Named::ArrowDown
+                                            | iced::keyboard::key::Named::ArrowUp
+                                            | iced::keyboard::key::Named::Enter
+                                            | iced::keyboard::key::Named::Delete
+                                    )
+                                ))) =>
+                    {
+                        Some(Msg::Resource(resources::Event::Keyboard(key)))
                     }
                     iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
@@ -867,6 +900,7 @@ impl App {
                         if self.page == Page::Resources {
                             let signed = result.signed.as_ref().ok().and_then(|v| v.as_ref());
                             self.resources.build_summary(
+                                std::path::Path::new(&self.apk),
                                 signed.unwrap_or(&result.unsigned),
                                 signed.is_some(),
                                 self.explorer.resource_inputs().map_or(0, |(_, e)| e.len()),

@@ -536,6 +536,41 @@ pub(super) fn chip(label: impl Into<String>, a: Action, on: bool) -> Element<'st
         .into()
 }
 impl Studio {
+    pub(super) fn timeline(&self) -> Vec<String> {
+        self.undo
+            .iter()
+            .rev()
+            .chain(self.redo.iter().rev())
+            .enumerate()
+            .map(|(i, d)| {
+                let label = if i < self.undo.len() {
+                    format!("↶ {}", i + 1)
+                } else {
+                    format!("↷ {}", i + 1 - self.undo.len())
+                };
+                format!(
+                    "{label} · {} · {}",
+                    d.len(),
+                    d.keys().take(3).cloned().collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect()
+    }
+    pub(super) fn at_step(&self, i: usize) -> Option<Changes> {
+        let (stack, n) = if i < self.undo.len() {
+            (&self.undo, i)
+        } else {
+            (&self.redo, i - self.undo.len())
+        };
+        stack.get(n)?;
+        Some(
+            stack
+                .iter()
+                .rev()
+                .take(n + 1)
+                .fold(self.changes.clone(), |state, d| restore(&state, d)),
+        )
+    }
     pub(super) fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

@@ -541,6 +541,16 @@ fn real_flutter_editors() {
         .unwrap()
         .path
         .clone();
+    let mut inspector = req.clone();
+    inspector.mode = FontInfo;
+    assert!(
+        inspector
+            .run(None)
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.1.contains("Unicode"))
+    );
     req.value = "44".into();
     assert_eq!(req.run(None).unwrap().images.len(), 1);
     let tmp = tempfile::tempdir().unwrap();
@@ -745,7 +755,8 @@ fn review_does_not_remove_excluded_files() {
     let _ = app.resource_work_event(Cmd::Exclude("a".into()));
     app.resources
         .set_build_exclusions(app.resources.work.excluded.clone());
-    app.resources.build_summary(Path::new("out.apk"), false, 0);
+    app.resources
+        .build_summary(Path::new("in.apk"), Path::new("out.apk"), false, 0);
     assert_eq!(app.resources.studio.changes.len(), 2);
     assert!(app.resources.work.report.rows.iter().all(|(p, _)| p != "a"))
 }
@@ -973,4 +984,144 @@ fn recent_files_follow_successful_opens() {
         state.rows.iter().map(|v| v.0.as_str()).collect::<Vec<_>>(),
         ["a", "b"]
     );
+}
+
+#[test]
+fn content_and_folder_preview_use_staged_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let apk = sample(tmp.path());
+    let name = format!("{ROOT}assets/a.txt");
+    let file = tmp.path().join(&name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "hello\nnew world").unwrap();
+    let preview = request(&apk, FolderReplace)
+        .run(Some(tmp.path().into()))
+        .unwrap();
+    assert_eq!(preview.rows.len(), 1);
+    assert_eq!(assets::read(&apk, &name).unwrap(), b"hello world");
+    let mut q = request(&apk, Content);
+    q.edits = preview.changes.unwrap();
+    q.find = "new world".into();
+    let found = q.run(None).unwrap();
+    assert_eq!(found.rows[0].0, name);
+    assert_eq!(found.hits[&0], 1);
+}
+#[test]
+fn flutter_densities_properties_and_integrity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let apk = sample(tmp.path());
+    let mut q = request(&apk, Densities);
+    q.p = format!("{ROOT}2.0x/icon.png");
+    assert_eq!(q.clone().run(None).unwrap().thumbs.len(), 2);
+    q.mode = ImageInfo;
+    assert!(
+        q.run(None)
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.1.contains("ZIP"))
+    );
+    let health = request(&apk, Compatibility).run(None).unwrap();
+    assert!(health.rows.iter().any(|r| r.1.contains("missing.png")));
+    assert!(health.rows.iter().any(|r| r.1.contains("≡")));
+}
+#[test]
+fn workspace_timeline_and_view_round_trip() {
+    let mut s = State::default();
+    s.filter = "ext:png".into();
+    s.lab.zoom = 175;
+    s.lab.offset = 37;
+    s.text_y = 167.;
+    s.work.filter = 4;
+    s.inspector = 277;
+    s.work.pinned = true;
+    let mut edits = Changes::default();
+    edits.insert("a".into(), Arc::new(vec![1]));
+    s.studio.commit(edits.clone());
+    let mut next = edits.clone();
+    next.insert("b".into(), Arc::new(vec![2]));
+    s.studio.commit(next);
+    assert_eq!(s.studio.at_step(0), Some(edits));
+    assert!(s.studio.at_step(1).unwrap().is_empty());
+    let mut restored = State::default();
+    restored.restore(serde_json::from_slice(&serde_json::to_vec(&s.snapshot()).unwrap()).unwrap());
+    assert_eq!(restored.filter, "ext:png");
+    assert_eq!(restored.inspector, 277);
+    assert_eq!(restored.text_y, 167.);
+    assert_eq!(restored.work.filter, 4);
+    assert!(restored.work.pinned);
+    assert_eq!(restored.resume_view, Some((37, 175, 0)));
+}
+#[test]
+fn flutter_fill_and_compare_only_missing_translations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let apk = sample(tmp.path());
+    let baseline = tmp.path().join("before.apk");
+    std::fs::copy(&apk, &baseline).unwrap();
+    let mut zip =
+        zip::ZipWriter::new_append(File::options().read(true).write(true).open(&apk).unwrap())
+            .unwrap();
+    for name in ["fr.json", "config.json"] {
+        zip.start_file(
+            format!("{ROOT}assets/{name}"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(br#"{"other":"Bonjour","title":""}"#).unwrap();
+    }
+    zip.finish().unwrap();
+    let mut q = request(&apk, FillMissing);
+    q.p = format!("{ROOT}assets/en.json");
+    let changes = q.run(None).unwrap().changes.unwrap();
+    assert_eq!(changes.len(), 1);
+    let fr = format!("{ROOT}assets/fr.json");
+    let json: serde_json::Value = serde_json::from_slice(&changes[&fr]).unwrap();
+    assert_eq!(json["title"], "world");
+    assert_eq!(json["other"], "Bonjour");
+    let mut diff = request(&apk, TranslationDiff);
+    diff.edits = changes;
+    assert!(
+        diff.run(Some(apk.clone()))
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.1.starts_with('Δ') && r.1.contains("title"))
+    );
+    let mut manifest = request(&apk, AssetDiff);
+    manifest
+        .edits
+        .insert(JSON.into(), Arc::new(br#"{"added":["added"]}"#.to_vec()));
+    assert!(
+        manifest
+            .run(Some(baseline))
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.1.contains("added"))
+    );
+}
+
+#[test]
+fn arrows_bookmark_delete_and_sign_toggle() {
+    use iced::keyboard::{Key, key::Named};
+    let mut app = App::new();
+    app.page = Page::Resources;
+    app.resources.group = 8;
+    for path in ["assets/a.txt", "assets/b.txt"] {
+        app.resources.rows.push((path.into(), path.into(), None));
+        app.resources.marks.insert(path.into());
+    }
+    let key = |k| Event::Keyboard(Key::Named(k));
+    let _ = app.resource_event(key(Named::ArrowDown));
+    assert_eq!(app.resources.cursor, Some(0));
+    let _ = app.resource_event(key(Named::ArrowDown));
+    assert_eq!(app.resources.cursor, Some(1));
+    let _ = app.resource_event(key(Named::ArrowUp));
+    let _ = app.resource_event(key(Named::Delete));
+    assert!(app.resources.marks.contains("assets/b.txt"));
+    assert!(!app.resources.marks.contains("assets/a.txt"));
+    for sign in [false, true] {
+        let _ = app.update(Msg::SignBuild(sign));
+        assert_eq!(app.settings.sign_apk, sign);
+    }
 }

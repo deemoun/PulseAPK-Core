@@ -12,6 +12,16 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
+    Timeline,
+    Content,
+    FolderReplace,
+    FillMissing,
+    AssetDiff,
+    TranslationDiff,
+    FontInfo,
+    ImageInfo,
+    CopyImage,
+    Densities,
     Review,
     OpenWith,
     SaveTree,
@@ -43,6 +53,16 @@ use Mode::*;
 impl Mode {
     pub(super) fn title(self) -> &'static str {
         match self {
+            Timeline => "ResTimeline",
+            Content => "ResContent",
+            FolderReplace => "ResFolderReplace",
+            FillMissing => "ResFillMissing",
+            AssetDiff => "ResAssetDiff",
+            TranslationDiff => "ResTranslationDiff",
+            FontInfo => "ResFontInfo",
+            ImageInfo => "ResImageInfo",
+            CopyImage => "ResCopyImage",
+            Densities => "ResCompareScales",
             Review => "ReviewChanges",
             OpenWith => "OpenWithApp",
             SaveTree => "ExportTree",
@@ -76,6 +96,7 @@ impl Mode {
 pub(crate) struct Report {
     rows: Vec<(String, String)>,
     partial: bool,
+    hits: BTreeMap<usize, usize>,
     thumbs: BTreeMap<String, Handle>,
     keys: BTreeMap<(String, String), String>,
     changes: Option<Changes>,
@@ -217,7 +238,7 @@ fn bytes(path: &Path, edits: &Changes, p: &str) -> R<Vec<u8>> {
         assets::read(path, p)
     }
 }
-mod bundle;
+pub(super) mod bundle;
 pub(super) fn fingerprint(path: &Path, stop: &Control) -> R<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
@@ -347,6 +368,8 @@ fn editor(source: &str) -> R<tempfile::TempPath> {
     Ok(path)
 }
 
+mod release;
+#[derive(Clone)]
 struct Request {
     page: usize,
     mode: Mode,
@@ -365,6 +388,20 @@ struct Request {
 }
 impl Request {
     fn run(self, chosen: Option<PathBuf>) -> R<Report> {
+        if matches!(
+            self.mode,
+            Content
+                | FolderReplace
+                | FillMissing
+                | AssetDiff
+                | TranslationDiff
+                | FontInfo
+                | ImageInfo
+                | CopyImage
+                | Densities
+        ) {
+            return self.inspect_resources(chosen);
+        }
         if matches!(
             self.mode,
             OpenWith | SaveTree | ByteSearch | Families | Compatibility
@@ -816,6 +853,8 @@ impl Request {
                 }
             }
             Summary | History | Review => (),
+            Timeline | Content | FolderReplace | FillMissing | AssetDiff | TranslationDiff
+            | FontInfo | ImageInfo | CopyImage | Densities => unreachable!(),
             OpenWith | SaveTree | ByteSearch | Families | Compatibility => unreachable!(),
             Transform | Font | TranslateTable | TranslationsIn | TranslationsOut | Diff
             | Gallery => unreachable!(),
@@ -836,7 +875,13 @@ impl State {
     pub(crate) fn set_build_exclusions(&mut self, skip: BTreeSet<String>) {
         self.work.build_skip = skip
     }
-    pub(crate) fn build_summary(&mut self, output: &Path, signed: bool, smali: usize) {
+    pub(crate) fn build_summary(
+        &mut self,
+        input: &Path,
+        output: &Path,
+        signed: bool,
+        smali: usize,
+    ) {
         let skip = std::mem::take(&mut self.work.build_skip);
         let smali = smali.saturating_sub(skip.iter().filter(|p| p.starts_with(":smali:")).count());
         let mut report = Report::default();
@@ -844,7 +889,8 @@ impl State {
         report.add(
             "",
             format!(
-                "APK   {}   ·   Smali × {smali}   ·   {}   ·   Δ {}",
+                "APK   {} → {}   ·   Smali × {smali}   ·   {}   ·   Δ {}",
+                size(input.metadata().map_or(0, |m| m.len())),
                 size(output.metadata().map_or(0, |m| m.len())),
                 if signed { "✓ APK signature" } else { "—" },
                 self.studio
@@ -932,7 +978,7 @@ impl State {
         Task::perform(
             async move {
                 let file = match mode {
-                    SaveTree => rfd::AsyncFileDialog::new().pick_folder().await,
+                    FolderReplace | SaveTree => rfd::AsyncFileDialog::new().pick_folder().await,
                     OpenWith => rfd::AsyncFileDialog::new().pick_file().await,
                     TranslationsOut => {
                         rfd::AsyncFileDialog::new()
@@ -948,7 +994,7 @@ impl State {
                             .pick_file()
                             .await
                     }
-                    Diff => {
+                    TranslationDiff | AssetDiff | Diff => {
                         rfd::AsyncFileDialog::new()
                             .add_filter("APK", &["apk"])
                             .pick_file()
@@ -1313,6 +1359,9 @@ impl App {
                 s.work.excluded.clear();
                 s.work.find.clear();
                 s.work.replacement.clear();
+                if mode == Content {
+                    s.work.find = s.filter.clone()
+                }
                 if mode == Export {
                     s.work.find = s.filter.clone();
                     if (2..=7).contains(&s.group) {
@@ -1349,7 +1398,14 @@ impl App {
                         }
                         s.work.report = Arc::new(report);
                     }
-                    ByteSearch => (),
+                    Content | ByteSearch => (),
+                    Timeline => {
+                        let mut r = Report::default();
+                        for label in s.studio.timeline() {
+                            r.add("", label)
+                        }
+                        s.work.report = Arc::new(r);
+                    }
                     History => {
                         let mut r = Report::default();
                         for (n, b) in s.studio.versions(&s.selected).enumerate() {
@@ -1372,6 +1428,13 @@ impl App {
                 }
             }
             Cmd::Restore(i) => {
+                if s.work.mode == Some(Timeline)
+                    && let Some(v) = s.studio.at_step(i)
+                {
+                    s.close_tool();
+                    return s.modify(&self.apk, assets::Op::Restore(v), 0);
+                }
+
                 let entry = s.studio.versions(&s.selected).nth(i).cloned();
                 if s.work.mode == Some(History)
                     && let Some(b) = entry
@@ -1462,7 +1525,8 @@ impl State {
         self.work.hover = false
     }
     pub(crate) fn polling(&self) -> bool {
-        self.work.toast.is_some()
+        self.pending.is_some()
+            || self.work.toast.is_some()
             || self.work.mode == Some(External)
             || self.work.mode.is_some() && self.pending.is_some()
             || self.work.pinned

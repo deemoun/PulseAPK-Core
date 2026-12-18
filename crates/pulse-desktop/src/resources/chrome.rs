@@ -161,6 +161,13 @@ impl App {
             ))
         }
         if s.library().is_some() && idle {
+            if width >= 820. && !busy {
+                bar = bar.push(design::tool(
+                    design::LINE_ICON,
+                    self.tr("ResContent"),
+                    Some(work::show(work::Mode::Content)),
+                ));
+            }
             if width >= 900. && !busy && !s.selected.is_empty() && s.detail().is_some() {
                 bar = bar.push(design::tool(
                     PICTURE,
@@ -169,6 +176,12 @@ impl App {
                 ));
             }
             if width >= 1000. && (s.studio.can_undo() || s.studio.can_redo()) {
+                bar = bar.push(design::tool(
+                    LIST,
+                    self.tr("ResTimeline"),
+                    Some(work::show(work::Mode::Timeline)),
+                ));
+
                 bar = bar
                     .push(design::tool(
                         UNDO,
@@ -419,6 +432,19 @@ impl App {
         }
         if width >= 400. {
             if work::image_file(p) {
+                if width >= 750. {
+                    bar = bar
+                        .push(design::tool(
+                            design::DUP,
+                            self.tr("ResCopyImage"),
+                            Some(work::show(work::Mode::CopyImage)),
+                        ))
+                        .push(design::tool(
+                            PICTURE,
+                            self.tr("ResCompareScales"),
+                            Some(work::show(work::Mode::Densities)),
+                        ))
+                }
                 bar = bar.push(label(
                     self.tr("EditSmali"),
                     work::show(work::Mode::Transform),
@@ -612,6 +638,23 @@ impl App {
                 );
             }
             Tools => {
+                let path = &s.selected;
+                for mode in [
+                    work::Mode::CopyImage,
+                    work::Mode::ImageInfo,
+                    work::Mode::Densities,
+                    work::Mode::FontInfo,
+                    work::Mode::FillMissing,
+                ] {
+                    if match mode {
+                        work::Mode::FontInfo => path.ends_with(".ttf") || path.ends_with(".otf"),
+                        work::Mode::FillMissing => work::locales::candidate(path),
+                        _ => work::bundle::image_file(path),
+                    } {
+                        add(FILE, mode.title(), work::show(mode))
+                    }
+                }
+
                 for (k, key) in lab::MENU.iter().enumerate().skip(1) {
                     add(
                         [
@@ -637,6 +680,9 @@ impl App {
                         work::show(work::Mode::Flutter),
                     );
                     add(FILE, "FlutterManifest", work::show(work::Mode::Manifest));
+                    for mode in [work::Mode::AssetDiff, work::Mode::TranslationDiff] {
+                        add(LIST, mode.title(), work::show(mode))
+                    }
                 }
                 for mode in [
                     work::Mode::Diff,
@@ -647,6 +693,9 @@ impl App {
                     work::Mode::SaveTree,
                     work::Mode::Duplicates,
                     work::Mode::Unused,
+                    work::Mode::Content,
+                    work::Mode::FolderReplace,
+                    work::Mode::Timeline,
                 ] {
                     add(LIST, mode.title(), work::show(mode))
                 }
@@ -665,14 +714,18 @@ impl App {
                 }
                 add(design::REPORT, "ResBuild", send(L::Menu(6)));
                 entries.push((
-                    design::BUILD,
-                    self.tr("MenuBuild").into(),
-                    ready.then(|| act(Action::Build(false, false))),
+                    design::SIGN,
+                    format!(
+                        "{} {}",
+                        if self.settings.sign_apk { "☑" } else { "☐" },
+                        self.tr("SignApk")
+                    ),
+                    Some(Msg::SignBuild(!self.settings.sign_apk)),
                 ));
                 entries.push((
-                    design::SIGN,
-                    self.tr("RebuildSign").into(),
-                    ready.then(|| act(Action::Build(true, false))),
+                    design::BUILD,
+                    self.tr("MenuBuild").into(),
+                    ready.then(|| act(Action::Build(self.settings.sign_apk, false))),
                 ));
                 if self.settings.is_device_tools_enabled {
                     entries.push((

@@ -101,6 +101,8 @@ fn short(s: &str, n: usize) -> String {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Saved {
     #[serde(default)]
+    view: ViewPrefs,
+    #[serde(default)]
     draft: Option<studio::Draft>,
     folder: String,
     group: usize,
@@ -117,8 +119,28 @@ pub(crate) struct Saved {
     marks: BTreeSet<String>,
     selected: String,
 }
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct ViewPrefs {
+    filter: String,
+    offset: usize,
+    zoom: u16,
+    thumb: u16,
+    pinned: bool,
+    inspector: u16,
+    grid: bool,
+    detail: usize,
+    text_y: f32,
+    kind: u8,
+    svg: u8,
+}
 #[derive(Default)]
 pub(super) struct State {
+    inspector: u16,
+    svg_bg: u8,
+    text_y: f32,
+    resume_view: Option<(usize, u16, usize)>,
+    cursor: Option<usize>,
     work: work::Work,
     studio: studio::Studio,
     lab: lab::Lab,
@@ -181,6 +203,19 @@ impl State {
     }
     pub(crate) fn snapshot(&self) -> Saved {
         Saved {
+            view: ViewPrefs {
+                filter: self.filter.clone(),
+                offset: self.lab.offset,
+                zoom: self.lab.zoom,
+                thumb: self.work.zoom,
+                pinned: self.work.pinned,
+                inspector: self.inspector,
+                grid: self.studio.grid,
+                detail: self.detail_page,
+                text_y: self.text_y,
+                kind: self.work.filter,
+                svg: self.svg_bg,
+            },
             draft: self.draft(),
             folder: self.folder.clone(),
             tabs: self.studio.tabs.clone(),
@@ -194,6 +229,23 @@ impl State {
         }
     }
     pub(crate) fn restore(&mut self, v: Saved) {
+        let prefs = v.view;
+        self.filter = prefs.filter;
+        self.work.filter = match prefs.kind {
+            1 | 2 | 4 => prefs.kind,
+            _ => 0,
+        };
+        self.text_y = prefs.text_y.max(0.);
+        self.work.zoom = if prefs.thumb == 0 {
+            0
+        } else {
+            prefs.thumb.clamp(56, 176)
+        };
+        self.work.pinned = prefs.pinned;
+        self.inspector = prefs.inspector.clamp(185, 380);
+        self.studio.grid = prefs.grid;
+        self.svg_bg = prefs.svg.min(2);
+        self.resume_view = Some((prefs.offset, prefs.zoom.min(800), prefs.detail));
         self.studio.resume = v.draft;
         self.studio.tabs = v.tabs.into_iter().take(12).collect();
         self.lab.pins = v
@@ -266,6 +318,7 @@ impl State {
         ])
     }
     fn list(&mut self) {
+        self.cursor = None;
         self.lab.offset = 0;
         if self.search_pending {
             self.cancel()
@@ -365,6 +418,7 @@ impl State {
                 let p = &f.path;
                 if work::finish::structured(&query) {
                     if group(self.group, p)
+                        && (self.group != 8 || self.marks.contains(p))
                         && work::finish::matches_filter(
                             &query,
                             p,
@@ -433,6 +487,12 @@ impl State {
                 }
             }
         }
+        if self.group == 8 {
+            rows.sort_by(|a, b| {
+                let folder = |s: &String| s.rsplit_once('/').map(|v| v.0.to_owned());
+                folder(&a.0).cmp(&folder(&b.0)).then(a.0.cmp(&b.0))
+            });
+        }
         self.rows = folders
             .into_iter()
             .map(|f| {
@@ -463,6 +523,7 @@ impl State {
         self.records.clear();
         self.record = None;
         self.detail_page = 0;
+        self.text_y = 0.;
         self.within.clear();
         self.notice.clear()
     }
@@ -518,6 +579,10 @@ impl State {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
+    Keyboard(iced::keyboard::Key),
+    TextScrolled(f32),
+    InspectorWidth(u16),
+    SvgBg(u8),
     Work(work::Cmd),
     Studio(Action),
     Screen,
@@ -592,6 +657,7 @@ impl App {
             Work(work::Cmd::Pulse | work::Cmd::Hash(..) | work::Cmd::Hover(_) | work::Cmd::Mods(_))
                 | Ready(..)
                 | Studio(Action::Thumbs(..))
+                | TextScrolled(_)
                 | Lab(lab::Action::Scroll(_))
         ) {
             s.lab.popup = None
@@ -687,6 +753,19 @@ impl App {
                             }
                             s.lib = Some(r);
                             s.list();
+                            let first = s
+                                .resume_view
+                                .as_ref()
+                                .map_or(0, |x| x.0)
+                                .min(s.rows.len().saturating_sub(1));
+                            s.lab.offset = first;
+                            let scroll = iced::widget::operation::scroll_to(
+                                "resource-tree",
+                                iced::widget::scrollable::AbsoluteOffset {
+                                    x: 0.,
+                                    y: first as f32 * ROW_HEIGHT,
+                                },
+                            );
                             if std::mem::take(&mut s.work.enter_flutter) {
                                 return self
                                     .resource_work_event(work::Cmd::Show(work::Mode::Flutter));
@@ -697,11 +776,13 @@ impl App {
                                     s.offset = i / PAGE * PAGE
                                 }
                                 return Task::batch([
+                                    scroll,
                                     s.start(&self.apk, Job::File(path, None)),
                                     s.thumbs(&self.apk),
                                 ]);
                             }
-                            return s.thumbs(&self.apk);
+                            s.resume_view = None;
+                            return Task::batch([scroll, s.thumbs(&self.apk)]);
                         }
                         Output::Detail(d) => {
                             if d.report.is_none() && !s.selected.is_empty() {
@@ -741,6 +822,12 @@ impl App {
                                 .lab
                                 .line
                                 .unwrap_or_else(|| s.record.unwrap_or(0) / PAGE * PAGE);
+                            if let Some((_, zoom, page)) = s.resume_view.take() {
+                                s.lab.zoom = zoom;
+                                if page < s.lines.len() {
+                                    s.detail_page = page
+                                }
+                            }
                             if let Some(index) = s.studio.tabs.iter().position(|p| p == &s.selected)
                             {
                                 let tools = s.lab.reports.len() + usize::from(s.lab.translations);
@@ -750,10 +837,19 @@ impl App {
                                     (tools + index) as f32
                                         / (tools + s.studio.tabs.len() - 1).max(1) as f32
                                 };
-                                return iced::widget::operation::snap_to(
-                                    "resource-tabs",
-                                    iced::widget::operation::RelativeOffset { x, y: 0. },
-                                );
+                                return Task::batch([
+                                    iced::widget::operation::scroll_to(
+                                        "resource-detail",
+                                        iced::widget::scrollable::AbsoluteOffset {
+                                            x: 0.,
+                                            y: s.text_y,
+                                        },
+                                    ),
+                                    iced::widget::operation::snap_to(
+                                        "resource-tabs",
+                                        iced::widget::operation::RelativeOffset { x, y: 0. },
+                                    ),
+                                ]);
                             }
                         }
                         Output::Matches(rows, limited) => {
@@ -796,6 +892,67 @@ impl App {
                 s.list();
                 return s.tree_start(&self.apk);
             }
+            TextScrolled(y) => s.text_y = y,
+            InspectorWidth(n) => s.inspector = n.clamp(185, 380),
+            SvgBg(n) => s.svg_bg = n,
+            Keyboard(key) => {
+                use iced::keyboard::{Key, key::Named};
+                if s.work.mode.is_some() || s.pending.is_some() {
+                    return Task::none();
+                }
+                if matches!(key, Key::Character(_)) {
+                    return iced::widget::operation::focus("resource-filter");
+                }
+                if s.rows.is_empty() {
+                    return Task::none();
+                }
+                let current = s
+                    .cursor
+                    .or_else(|| s.rows.iter().position(|r| r.0 == s.selected));
+                let n = match key {
+                    Key::Named(Named::ArrowDown) => {
+                        current.map_or(0, |i| i + 1).min(s.rows.len() - 1)
+                    }
+                    Key::Named(Named::ArrowUp) => current.unwrap_or_default().saturating_sub(1),
+                    Key::Named(Named::Enter) => {
+                        let (p, _, k) =
+                            s.rows[current.filter(|i| *i < s.rows.len()).unwrap_or(0)].clone();
+                        return self.resource_event(if p.ends_with('/') {
+                            Folder(p)
+                        } else {
+                            Open(p, k)
+                        });
+                    }
+                    Key::Named(Named::Delete) => {
+                        if let Some(i) = current.filter(|i| *i < s.rows.len()) {
+                            let p = s.rows[i].0.clone();
+                            if s.group == 8 {
+                                s.marks.remove(&p);
+                                s.list()
+                            } else if s.studio.changes.contains_key(&p) {
+                                return self.resource_action(Action::Revert(p));
+                            }
+                        }
+                        return Task::none();
+                    }
+                    _ => return Task::none(),
+                };
+                s.cursor = Some(n);
+                if s.studio.grid && !(s.offset..s.offset + PAGE).contains(&n) {
+                    s.offset = n / PAGE * PAGE;
+                    return s.tree_start(&self.apk);
+                }
+                if !s.studio.grid && (n < s.lab.offset || n >= s.lab.offset + 6) {
+                    s.lab.offset = n.saturating_sub(3);
+                    return iced::widget::operation::scroll_to(
+                        "resource-tree",
+                        iced::widget::scrollable::AbsoluteOffset {
+                            x: 0.,
+                            y: s.lab.offset as f32 * ROW_HEIGHT,
+                        },
+                    );
+                }
+            }
             Filter(q) => {
                 s.lab.hidden = false;
                 s.lab.narrow_tree = true;
@@ -833,6 +990,8 @@ impl App {
                 return s.start(&self.apk, Job::Framework(k));
             }
             Open(p, key) => {
+                s.cursor = None;
+                s.resume_view = None;
                 if !s.selected.is_empty() && s.selected != p {
                     if s.history.len() >= 64 {
                         s.history.remove(0);
@@ -916,7 +1075,14 @@ impl App {
                 s.index_detail();
                 s.detail_page = 0;
             }
-            DetailPage(i) => s.detail_page = i,
+            DetailPage(i) => {
+                s.detail_page = i;
+                s.text_y = 0.;
+                return iced::widget::operation::scroll_to(
+                    "resource-detail",
+                    iced::widget::scrollable::AbsoluteOffset::<f32>::default(),
+                );
+            }
             Record(i) => {
                 s.record = Some(i);
                 if !s.records.contains(&i) {
@@ -1210,7 +1376,10 @@ impl App {
         }
         for (p, name, key) in s.rows.iter().skip(start).take(PAGE) {
             let dir = p.ends_with('/');
-            let active = s.selected == *p;
+            let active = s
+                .cursor
+                .and_then(|i| s.rows.get(i))
+                .map_or(s.selected == *p, |r| r.0 == *p);
             let indent = if s.group == 0 && s.filter.is_empty() {
                 p.trim_end_matches('/')
                     .matches('/')
@@ -1239,7 +1408,13 @@ impl App {
             ]
             .spacing(2)
             .width(Fill);
-            if !dir && s.group == 9 && !s.lab.details {
+            if !dir && s.group == 8 {
+                title = title.push(
+                    text(short(p.rsplit_once('/').map_or("/", |x| x.0), room))
+                        .size(11)
+                        .style(design::muted),
+                )
+            } else if !dir && s.group == 9 && !s.lab.details {
                 title = title.push(text(self.tr(access(p))).size(11).style(design::muted))
             } else if !dir
                 && s.lab.details
@@ -1369,6 +1544,7 @@ impl App {
         if drawer {
             return body.push(left).height(Fill).into();
         }
+        let inspector_width = (s.inspector.max(185) as f32).min((pane_width - 410.).max(185.));
         let mut right = Column::new().spacing(8).width(Fill);
         if s.work.quick {
             right = right.push(row![
@@ -1381,7 +1557,7 @@ impl App {
             ])
         } else if !s.selected.is_empty() {
             right = right.push(self.file_header(if s.work.pinned && pane_width >= 630. {
-                pane_width - 185.
+                pane_width - inspector_width
             } else {
                 pane_width
             }))
@@ -1398,7 +1574,25 @@ impl App {
             if s.lab.preview
                 && let Some(svg) = &d.drawing
             {
-                right = right.push(iced::widget::svg(svg.clone()).width(Fill).height(Fill))
+                let bg = s.svg_bg;
+                let mut swatches = row![].spacing(6);
+                for (i, label) in ["◩", "☀", "☾"].into_iter().enumerate() {
+                    swatches =
+                        swatches.push(chrome::label(label, msg(SvgBg(i as u8)), bg == i as u8))
+                }
+                right = right.push(swatches).push(
+                    container(iced::widget::svg(svg.clone()).width(Fill).height(Fill))
+                        .width(Fill)
+                        .height(Fill)
+                        .style(move |_| iced::widget::container::Style {
+                            background: match bg {
+                                1 => Some(iced::Color::WHITE.into()),
+                                2 => Some(iced::Color::from_rgb8(26, 29, 36).into()),
+                                _ => None,
+                            },
+                            ..Default::default()
+                        }),
+                )
             }
             if let Some(mesh) = &s.studio.mesh {
                 right = right.push(studio::mesh_view(mesh.clone(), s.studio.angle))
@@ -1586,6 +1780,8 @@ impl App {
                                 .padding(iced::Padding::default().right(14))
                                 .width(Fill),
                         )
+                        .id("resource-detail")
+                        .on_scroll(|v| msg(TextScrolled(v.absolute_offset().y)))
                         .height(Fill),
                     );
                     if count > PAGE {
@@ -1834,10 +2030,20 @@ impl App {
             }
             if pane_width >= 630. {
                 workspace = workspace.push(
-                    container(scrollable(props).height(Fill))
-                        .padding(6)
-                        .width(185)
-                        .style(design::popup),
+                    container(
+                        column![
+                            iced::widget::slider(
+                                185..=((pane_width - 410.).clamp(185., 380.) as u16),
+                                inspector_width as u16,
+                                |v| msg(InspectorWidth(v))
+                            ),
+                            scrollable(props).height(Fill)
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(6)
+                    .width(inspector_width)
+                    .style(design::popup),
                 )
             } else {
                 body = body.push(scrollable(props).height(108))

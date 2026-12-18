@@ -42,7 +42,7 @@ pub(in crate::resources) fn structured(q: &str) -> bool {
     q.split_whitespace()
         .any(|s| ["ext:", "path:", "size:"].iter().any(|v| s.starts_with(v)))
 }
-fn safe_path(p: &str) -> R<()> {
+pub(super) fn safe_path(p: &str) -> R<()> {
     if p.contains(['\\', ':', '\0'])
         || p.split('/').any(|s| {
             matches!(s, "" | "." | "..") || s.ends_with(['.', ' ']) || {
@@ -356,6 +356,22 @@ impl Request {
                         out.add(k, format!("ELF · {k} · {}", size(f.unpacked)))
                     }
                 }
+                if !names.contains(BIN) && !names.contains(JSON) {
+                    out.add("", "⚠ AssetManifest.bin / AssetManifest.json")
+                }
+                let mut req = self.clone();
+                req.mode = Duplicates;
+                let duplicates = req.run(None)?;
+                let paths = duplicates
+                    .rows
+                    .iter()
+                    .filter(|(p, _)| p.starts_with(ROOT))
+                    .collect::<Vec<_>>();
+                out.add("", format!("Flutter · SHA-256 · × {}", paths.len()));
+                for (p, _) in paths {
+                    out.add(p, format!("≡ {p}"))
+                }
+                out.partial |= duplicates.partial;
                 out.cards = counts.iter().map(usize::to_string).collect();
                 match inspect::validate_edits(&self.path, &self.edits) {
                     Ok(()) => out.add("", "✓ Δ"),

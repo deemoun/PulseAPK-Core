@@ -157,12 +157,9 @@ impl App {
                     add(
                         "MenuBuild",
                         "",
-                        enabled.then_some(Msg::Explorer(explorer::Event::Build(false))),
-                    );
-                    add(
-                        "RebuildSign",
-                        "",
-                        enabled.then_some(Msg::Explorer(explorer::Event::Build(true))),
+                        enabled.then_some(Msg::Explorer(explorer::Event::Build(
+                            self.settings.sign_apk,
+                        ))),
                     );
                 }
                 if self.settings.is_device_tools_enabled {
