@@ -85,6 +85,89 @@ fn tokens(text: &str) -> Vec<String> {
     result.sort();
     result
 }
+
+// Validate each choice separately. "other" in a nested branch cannot satisfy its parent.
+fn choices(text: &str) -> Result<(), String> {
+    static START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\{\s*[\w.]+\s*,\s*(plural|selectordinal|select)\s*,").unwrap()
+    });
+    let mut stack = Vec::new();
+    let mut ends = std::collections::BTreeMap::new();
+    let mut quoted = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\'' {
+            if chars.next_if(|(_, n)| *n == '\'').is_some() {
+                continue;
+            }
+            if quoted
+                || chars
+                    .peek()
+                    .is_some_and(|(_, n)| matches!(n, '{' | '}' | '#'))
+            {
+                quoted = !quoted
+            }
+        } else if !quoted && c == '{' {
+            if stack.len() >= 64 {
+                return Err("ICU · nesting".into());
+            }
+            stack.push(i)
+        } else if !quoted && c == '}' {
+            ends.insert(stack.pop().ok_or("ICU · }")?, i);
+        }
+    }
+    if !stack.is_empty() {
+        return Err("ICU · {".into());
+    }
+    let mut count = 0;
+    for cap in START.captures_iter(text) {
+        let m = cap.get(0).unwrap();
+        let Some(&end) = ends.get(&m.start()) else {
+            continue;
+        };
+        count += 1;
+        let mut at = m.end();
+        let mut labels = std::collections::BTreeSet::new();
+        while at < end {
+            let s = &text[at..end];
+            if s.trim().is_empty() {
+                break;
+            }
+            let brace = at + s.find('{').ok_or("ICU · {…}")?;
+            let mut label = text[at..brace].trim();
+            if labels.is_empty()
+                && &cap[1] != "select"
+                && let Some(tail) = label.strip_prefix("offset:")
+            {
+                let (num, key) = tail
+                    .trim_start()
+                    .split_once(char::is_whitespace)
+                    .ok_or("ICU · offset")?;
+                num.parse::<u32>().map_err(|_| "ICU · offset")?;
+                label = key.trim();
+            }
+            if label.is_empty()
+                || label.contains(char::is_whitespace)
+                || !labels.insert(label)
+                || (&cap[1] != "select"
+                    && !matches!(label, "zero" | "one" | "two" | "few" | "many" | "other")
+                    && !label
+                        .strip_prefix('=')
+                        .is_some_and(|s| s.parse::<i64>().is_ok()))
+            {
+                return Err(format!("ICU · {label}"));
+            }
+            at = ends.get(&brace).ok_or("ICU · }")? + 1;
+        }
+        if !labels.contains("other") {
+            return Err("ICU · other {…}".into());
+        }
+    }
+    if count == 0 {
+        return Err("ICU · plural / select".into());
+    }
+    Ok(())
+}
 pub(in crate::resources) fn verify(old: &str, new: &str) -> Result<(), String> {
     let expected = tokens(old);
     let actual = tokens(new);
@@ -94,9 +177,8 @@ pub(in crate::resources) fn verify(old: &str, new: &str) -> Result<(), String> {
     if expected
         .iter()
         .any(|t| t.ends_with(":plural") || t.ends_with(":select") || t.ends_with(":selectordinal"))
-        && (!new.contains("other") || new.matches('{').count() != new.matches('}').count())
     {
-        return Err("ICU · other {…}".into());
+        choices(new)?;
     }
     Ok(())
 }
@@ -108,10 +190,12 @@ pub(in crate::resources) fn validate_json(a: &[u8], b: &[u8]) -> Result<(), Stri
     fn walk(a: &serde_json::Value, b: &serde_json::Value) -> Result<(), String> {
         match a {
             serde_json::Value::String(v) => {
-                if !v.trim().is_empty()
-                    && let Some(s) = b.as_str()
-                {
-                    verify(v, s)?
+                if !v.trim().is_empty() {
+                    if let Some(s) = b.as_str() {
+                        verify(v, s)?
+                    } else if !tokens(v).is_empty() {
+                        return Err("Missing placeholder".into());
+                    }
                 }
             }
             serde_json::Value::Array(values) => {

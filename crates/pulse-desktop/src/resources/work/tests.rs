@@ -224,13 +224,21 @@ fn dashboard_layout() {
     let theme = design::theme(false);
     let original = app.resources.work.report.clone();
     for (width, height) in [(900, 620), (360, 510), (1120, 720)] {
-        for i in 0..original.sections.len() + 5 {
+        for i in 0..original.sections.len() + 8 {
             app.resources.work.mode = Some(Flutter);
             app.resources.work.report = original.clone();
             if i >= original.sections.len() {
                 let name = format!("{ROOT}assets/img/logo-128.png");
-                let mode = [Gallery, Families, Transform, Compatibility, Manifest]
-                    [i - original.sections.len()];
+                let mode = [
+                    Gallery,
+                    Families,
+                    Transform,
+                    Compatibility,
+                    Manifest,
+                    AssetTree,
+                    Inventory,
+                    Optimize,
+                ][i - original.sections.len()];
                 let mut req = request(&path, mode);
                 req.p = name.clone();
                 req.find.clear();
@@ -588,10 +596,28 @@ fn real_flutter_editors() {
     assert!(!request(&apk, Gallery).run(None).unwrap().thumbs.is_empty());
 }
 #[test]
-#[ignore = "requires PULSE_STRESS_APK"]
+#[ignore = "writes a temporary 513 MiB archive"]
 fn streaming_large_archive() {
-    let path = PathBuf::from(std::env::var_os("PULSE_STRESS_APK").unwrap());
     let root = tempfile::tempdir().unwrap();
+    let path = if let Some(p) = std::env::var_os("PULSE_STRESS_APK") {
+        PathBuf::from(p)
+    } else {
+        let path = sample(root.path());
+        let mut z =
+            zip::ZipWriter::new_append(File::options().read(true).write(true).open(&path).unwrap())
+                .unwrap();
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        z.start_file("assets/stress.bin", opts).unwrap();
+        let buf = vec![42; 1 << 20];
+        for _ in 0..513 {
+            z.write_all(&buf).unwrap();
+        }
+        z.start_file("assets/after.txt", opts).unwrap();
+        z.write_all(b"world").unwrap();
+        z.finish().unwrap();
+        path
+    };
     let dest = root.path().join("out.zip");
     let mut req = request(&path, Export);
     req.selected.insert("assets/stress.bin".into());
@@ -1124,4 +1150,125 @@ fn arrows_bookmark_delete_and_sign_toggle() {
         let _ = app.update(Msg::SignBuild(sign));
         assert_eq!(app.settings.sign_apk, sign);
     }
+}
+
+#[test]
+#[ignore = "PULSE_RC_APKS contains localsend.apk, obtainium.apk and ente.apk"]
+fn rc_flutter_roundtrip() {
+    use pulse_platform::project::repack;
+    let dir = PathBuf::from(std::env::var_os("PULSE_RC_APKS").unwrap());
+    let signer = pulse_dex::ApkSigner::ephemeral().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, file) in [
+        ("localsend", "img/logo-128.png"),
+        ("obtainium", "graphics/icon.png"),
+        ("ente", "2.0x/onboarding-1.png"),
+    ] {
+        let path = dir.join(format!("{name}.apk"));
+        let asset = format!("{ROOT}assets/{file}");
+        let old = assets::read(&path, &asset).unwrap();
+        let mut image = assets::image(&old).unwrap();
+        image.invert();
+        let input = tmp.path().join("new.png");
+        image.save(&input).unwrap();
+        let mut q = request(&path, Variants);
+        q.p = asset.clone();
+        let changes = q.run(Some(input)).unwrap().changes.unwrap();
+        assert_ne!(changes[&asset].as_slice(), old);
+        let digest = repack::fingerprint(&path).unwrap();
+        let output = tmp.path().join(format!("{name}.apk"));
+        repack::write(&path, &output, &digest, changes.clone(), || true).unwrap();
+        let signed = tmp.path().join(format!("{name}-signed.apk"));
+        signer.sign(&output, &signed).unwrap();
+        for (p, bytes) in &changes {
+            assert_eq!(
+                assets::read(&signed, p).unwrap().as_slice(),
+                bytes.as_slice()
+            );
+        }
+        assert_eq!(digest, repack::fingerprint(&path).unwrap());
+        println!("{name}: {} verified", changes.len());
+    }
+}
+
+#[test]
+fn rc_reports_and_regex_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let apk = sample(tmp.path());
+    for (value, delta) in [("hello world", 0), ("HELLO world", 1)] {
+        let mut q = request(&apk, FlutterDelta);
+        q.edits.insert(
+            format!("{ROOT}assets/a.txt"),
+            Arc::new(value.as_bytes().to_vec()),
+        );
+        let report = q.run(Some(apk.clone())).unwrap();
+        assert_eq!(report.cards[0], format!("+ 0   Δ {delta}   − 0"));
+    }
+    for mode in [Inventory, AssetTree, Links, FlutterDelta, Optimize] {
+        let mut q = request(&apk, mode);
+        q.p = format!("{ROOT}icon.png");
+        let report = q.run(Some(apk.clone())).unwrap();
+        if mode == FlutterDelta {
+            assert_eq!(report.cards[0], "+ 0   Δ 0   − 0")
+        } else if mode != Links {
+            assert!(!report.rows.is_empty(), "{mode:?}");
+        }
+        if mode == AssetTree {
+            assert!(!report.branches.is_empty());
+            assert!(report.rows.iter().any(|r| r.0.ends_with("/icon.png")))
+        }
+    }
+    let mut q = request(&apk, Replace);
+    q.source = "regex".into();
+    q.find = r"(wo)rld".into();
+    q.value = "$1!".into();
+    let report = q.clone().run(None).unwrap();
+    let file = format!("{ROOT}assets/a.txt");
+    assert_eq!(report.changes.unwrap()[&file].as_slice(), b"hello wo!");
+    assert!(report.previews[&file][0].contains("world → wo!"));
+    q.find = "[".into();
+    assert!(q.run(None).is_err());
+}
+#[test]
+fn rc_search_streams_across_blocks_and_result_pages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let apk = sample(tmp.path());
+    let mut q = request(&apk, Content);
+    q.find = "Мир".into();
+    q.edits.insert(
+        format!("{ROOT}assets/a.txt"),
+        Arc::new("Привет Мир".as_bytes().to_vec()),
+    );
+    assert_eq!(q.clone().run(None).unwrap().rows.len(), 1);
+    q.find = "match".into();
+    let mut source = ".".repeat(5 * 1024 * 1024 - 2);
+    source.push_str(&"match\n".repeat(10037));
+    q.edits
+        .insert(format!("{ROOT}assets/a.txt"), Arc::new(source.into_bytes()));
+    let page = q.clone().run(None).unwrap();
+    assert_eq!(page.rows.len(), PAGE);
+    assert!(page.more);
+    assert_eq!(page.hits[&0], 0);
+    q.page = 10000;
+    let last = q.run(None).unwrap();
+    assert_eq!(last.hits[&0], 10000);
+    assert_eq!(last.rows.len(), 37);
+    assert!(!last.more);
+}
+#[test]
+fn rc_icu_each_branch_needs_its_own_other_and_xml_color_roundtrip() {
+    let valid = "{n, plural, one {One} other {{gender, select, other {Many}}}}";
+    locales::verify(valid, valid).unwrap();
+    assert!(locales::verify(valid, "{n, plural, one {{gender, select, other {Many}}}}").is_err());
+    let src =
+        r##"<resources><color name="primary">#abc</color><item value="#00112233"/></resources>"##;
+    let mut cells = assets::fields("res/values/colors.xml", src);
+    assert_eq!(cells.len(), 2);
+    assert_eq!(cells[0].text, "#FFAABBCC");
+    cells[0].text = "#FF001122".into();
+    assert!(
+        assets::update_field(src, &cells[0])
+            .unwrap()
+            .contains(">#FF001122</color>")
+    );
 }

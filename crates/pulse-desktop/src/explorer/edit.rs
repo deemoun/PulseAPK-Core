@@ -266,7 +266,7 @@ impl BuildInputs {
         let target = out.clone();
         let source = apk.clone();
         let _ = tx.try_send("Verifying input and assembling changes…\n".into());
-        let mut cancel = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let (mut cancel, expected) = tokio::task::spawn_blocking(move || -> Result<_, String> {
             use pulse_platform::project::repack;
             let digest = match (&overlay, &index) {
                 (Some((digest, _)), _) => digest.clone(),
@@ -299,11 +299,11 @@ impl BuildInputs {
                 return Err("No changes".into());
             }
             resources::validate_edits(&source, &replacements)?;
-            repack::write(&source, &target, &digest, replacements, || {
+            repack::write(&source, &target, &digest, replacements.clone(), || {
                 matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty))
             })
             .map_err(|e| e.to_string())?;
-            Ok(cancel)
+            Ok((cancel, replacements))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -316,6 +316,35 @@ impl BuildInputs {
             &mut cancel,
         )
         .await?;
+        if let Ok(Some(signed)) = &result.signed {
+            let path = signed.clone();
+            let _ = tx.try_send(format!("Verifying {} signed entries…\n", expected.len()));
+            cancel = tokio::task::spawn_blocking(move || {
+                let mut zip =
+                    zip::ZipArchive::new(std::fs::File::open(&path).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                for (name, data) in expected {
+                    if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+                        return Err("Cancelled".to_owned());
+                    }
+                    let mut entry = zip.by_name(&name).map_err(|e| format!("{name}: {e}"))?;
+                    if entry.size() != data.len() as u64 {
+                        return Err(format!("APK: {name}"));
+                    }
+                    let mut buf = [0; 65536];
+                    for chunk in data.chunks(buf.len()) {
+                        std::io::Read::read_exact(&mut entry, &mut buf[..chunk.len()])
+                            .map_err(|e| e.to_string())?;
+                        if &buf[..chunk.len()] != chunk {
+                            return Err(format!("APK: {name}"));
+                        }
+                    }
+                }
+                Ok(cancel)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        }
         Ok((result, cancel))
     }
 }

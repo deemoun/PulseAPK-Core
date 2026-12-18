@@ -12,6 +12,11 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
+    Optimize,
+    Inventory,
+    AssetTree,
+    Links,
+    FlutterDelta,
     Timeline,
     Content,
     FolderReplace,
@@ -53,6 +58,11 @@ use Mode::*;
 impl Mode {
     pub(super) fn title(self) -> &'static str {
         match self {
+            Optimize => "RcOptimize",
+            Inventory => "RcInventory",
+            AssetTree => "RcAssetTree",
+            Links => "RcLinks",
+            FlutterDelta => "RcFlutterDelta",
             Timeline => "ResTimeline",
             Content => "ResContent",
             FolderReplace => "ResFolderReplace",
@@ -94,8 +104,11 @@ impl Mode {
 }
 #[derive(Default, Debug, Clone)]
 pub(crate) struct Report {
+    row_bytes: usize,
     rows: Vec<(String, String)>,
     partial: bool,
+    more: bool,
+    previews: BTreeMap<String, Vec<String>>,
     hits: BTreeMap<usize, usize>,
     thumbs: BTreeMap<String, Handle>,
     keys: BTreeMap<(String, String), String>,
@@ -121,8 +134,8 @@ impl Work {
             && let Some((i, j, value)) = self.filling.take()
         {
             let report = Arc::make_mut(&mut self.report);
+            report.table[i][j] = value;
             if report.gaps.remove(&(i, j)) {
-                report.table[i][j] = short(&value, 240);
                 report.coverage[j - 1].0 += 1;
                 if self.missing_only {
                     self.offset = 0;
@@ -132,9 +145,14 @@ impl Work {
     }
 }
 impl Report {
+    fn full(&self) -> bool {
+        self.row_bytes > 64 << 20
+    }
     fn add(&mut self, p: &str, title: impl Into<String>) {
-        if self.rows.len() < 10000 {
-            self.rows.push((p.to_owned(), short(&title.into(), 240)))
+        let label = short(&title.into(), 240);
+        self.row_bytes = self.row_bytes.saturating_add(p.len() + label.len() + 64);
+        if !self.full() {
+            self.rows.push((p.to_owned(), label))
         } else {
             self.partial = true
         }
@@ -143,6 +161,9 @@ impl Report {
 #[derive(Default)]
 pub(super) struct Work {
     pub mode: Option<Mode>,
+    preview_page: BTreeMap<usize, usize>,
+    pattern: bool,
+    matrix_query: String,
     pub mods: iced::keyboard::Modifiers,
     pub hover: bool,
     pub pinned: bool,
@@ -209,6 +230,9 @@ pub(crate) enum Cmd {
     FocusImage,
     Pointer(iced::Point),
     Drag(bool),
+    PreviewPage(usize, usize),
+    Pattern(bool),
+    MatrixQuery(String),
     Select(String),
     SelectVisible,
     Translate(String, String),
@@ -368,6 +392,7 @@ fn editor(source: &str) -> R<tempfile::TempPath> {
     Ok(path)
 }
 
+mod rc;
 mod release;
 #[derive(Clone)]
 struct Request {
@@ -388,6 +413,12 @@ struct Request {
 }
 impl Request {
     fn run(self, chosen: Option<PathBuf>) -> R<Report> {
+        if matches!(
+            self.mode,
+            Optimize | Inventory | AssetTree | Links | FlutterDelta
+        ) {
+            return self.rc(chosen);
+        }
         if matches!(
             self.mode,
             Content
@@ -655,6 +686,16 @@ impl Request {
             Replace | Locales => {
                 let mut z = zip::ZipArchive::new(File::open(path).map_err(err)?).map_err(err)?;
                 let mut next = edits.clone();
+                let pattern = if mode == Replace && source == "regex" {
+                    Some(
+                        regex::RegexBuilder::new(&find)
+                            .size_limit(2 << 20)
+                            .build()
+                            .map_err(err)?,
+                    )
+                } else {
+                    None
+                };
                 let mut budget = 256usize << 20;
                 let mut count = 0;
                 for f in &lib.files {
@@ -672,6 +713,7 @@ impl Request {
                         continue;
                     }
                     if mode == Replace
+                        && pattern.is_none()
                         && f.unpacked > 4 << 20
                         && !edits.contains_key(k)
                         && !extra::contains(z.by_name(k).map_err(err)?, &find, &stop)?
@@ -697,7 +739,7 @@ impl Request {
                                 || cell.name.contains(&find)
                                 || cell.text.contains(&find)
                             {
-                                if out.rows.len() >= 10000 {
+                                if out.full() {
                                     out.partial = true;
                                     break;
                                 }
@@ -716,28 +758,65 @@ impl Request {
                         }
                         continue;
                     }
-                    if find.is_empty() || find == value {
+                    if find.is_empty() || pattern.is_none() && find == value {
                         continue;
                     }
-                    let hits = s.matches(&find).count();
+                    let mut new = String::new();
+                    let mut last = 0;
+                    let mut hits = 0;
+                    let mut previews = Vec::new();
+                    let mut update = |start: usize, end: usize, val: &str| -> R<()> {
+                        if hits & 1023 == 0 {
+                            checked(&stop)?
+                        }
+                        if new.len() + start - last + val.len() > 128 << 20 {
+                            return Err(format!("{k} · 128 MiB"));
+                        }
+                        new.push_str(&s[last..start]);
+                        new.push_str(val);
+                        if out.row_bytes >= 64 << 20 {
+                            return Err("64 MiB".into());
+                        } else {
+                            out.row_bytes += 512;
+                            previews.push(format!(
+                                "@{start}   {} → {}",
+                                short(&s[start..end], 72),
+                                short(val, 72)
+                            ))
+                        }
+                        last = end;
+                        hits += 1;
+                        Ok(())
+                    };
+                    if let Some(re) = &pattern {
+                        for caps in re.captures_iter(&s) {
+                            let m = caps.get(0).unwrap();
+                            let mut v = String::new();
+                            caps.expand(&value, &mut v);
+                            update(m.start(), m.end(), &v)?
+                        }
+                    } else {
+                        for (start, m) in s.match_indices(&find) {
+                            update(start, start + m.len(), &value)?
+                        }
+                    }
                     if hits == 0 {
                         continue;
                     }
-                    let extra = hits.saturating_mul(value.len().saturating_sub(find.len()));
-                    if s.len().saturating_add(extra) > 128 << 20 {
-                        return Err(format!("{k}: 128 MiB"));
+                    new.push_str(&s[last..]);
+                    if new == s {
+                        continue;
                     }
-                    budget = budget.checked_sub(s.len() + extra).ok_or("256 MiB")?;
-                    let new = s.replace(&find, &value);
-                    let context = s.lines().find(|line| line.contains(&find)).unwrap_or("");
-                    let before = short(context, 80);
-                    out.add(
-                        k,
-                        format!(
-                            "{k}  ×{hits}\n{before} → {}",
-                            short(&before.replace(&find, &short(&value, 80)), 80)
-                        ),
-                    );
+                    budget = budget.checked_sub(new.len()).ok_or("256 MiB")?;
+                    out.partial |= hits > previews.len();
+                    if out.full() {
+                        return Err("64 MiB".into());
+                    }
+                    out.previews.insert(k.clone(), previews);
+                    out.add(k, format!("{k}  ×{hits}"));
+                    if out.full() {
+                        return Err("64 MiB".into());
+                    }
                     count += 1;
                     if count > 4096 {
                         return Err("Change set exceeds limit".into());
@@ -779,6 +858,16 @@ impl Request {
                     let original = assets::image(&old)?;
                     let from = ::image::guess_format(&old).map_err(err)?;
                     let input = ::image::guess_format(&raw).map_err(err)?;
+                    if original.color().has_alpha() != img.color().has_alpha() {
+                        out.add(
+                            "",
+                            format!(
+                                "⚠ α {} → {}",
+                                original.color().has_alpha(),
+                                img.color().has_alpha()
+                            ),
+                        )
+                    }
                     let note = if from != input
                         || original.width() != img.width()
                         || original.height() != img.height()
@@ -853,8 +942,9 @@ impl Request {
                 }
             }
             Summary | History | Review => (),
-            Timeline | Content | FolderReplace | FillMissing | AssetDiff | TranslationDiff
-            | FontInfo | ImageInfo | CopyImage | Densities => unreachable!(),
+            Optimize | Inventory | Links | AssetTree | FlutterDelta | Timeline | Content
+            | FolderReplace | FillMissing | AssetDiff | TranslationDiff | FontInfo | ImageInfo
+            | CopyImage | Densities => unreachable!(),
             OpenWith | SaveTree | ByteSearch | Families | Compatibility => unreachable!(),
             Transform | Font | TranslateTable | TranslationsIn | TranslationsOut | Diff
             | Gallery => unreachable!(),
@@ -929,6 +1019,7 @@ impl State {
         self.work.expanded.clear();
         self.work.usage = None;
         self.work.missing_only = false;
+        self.work.preview_page.clear();
         self.work.report = Arc::default();
         if let Some(prev) = self.work.focus_image.take() {
             self.lab.full = prev
@@ -964,14 +1055,16 @@ impl State {
             find: self.work.find.clone(),
             value: self.work.replacement.clone(),
             external: self.work.report.clone(),
-            source: if mode == External {
+            source: if mode == Replace && self.work.pattern {
+                "regex".into()
+            } else if mode == External {
                 self.detail().map_or_else(String::new, |d| d.text.clone())
             } else {
                 String::new()
             },
             stop,
         };
-        if !matches!(mode, Gallery | Families) {
+        if !matches!(mode, Gallery | Families | Content | Densities) {
             self.work.offset = 0;
         }
         let dropped = self.work.dropped.take();
@@ -994,7 +1087,7 @@ impl State {
                             .pick_file()
                             .await
                     }
-                    TranslationDiff | AssetDiff | Diff => {
+                    FlutterDelta | TranslationDiff | AssetDiff | Diff => {
                         rfd::AsyncFileDialog::new()
                             .add_filter("APK", &["apk"])
                             .pick_file()
@@ -1046,6 +1139,19 @@ impl App {
             return Task::none();
         }
         match c {
+            Cmd::PreviewPage(id, n) => {
+                s.work.preview_page.insert(id, n);
+            }
+            Cmd::Pattern(on) => {
+                s.cancel();
+                s.work.pattern = on;
+                s.work.report = Arc::default();
+                s.work.offset = 0;
+            }
+            Cmd::MatrixQuery(q) => {
+                s.work.matrix_query = q;
+                s.work.offset = 0;
+            }
             Cmd::Mods(m) => s.work.mods = m,
             Cmd::Hover(v) => s.work.hover = v,
             Cmd::DiffImage(path) => {
@@ -1120,7 +1226,17 @@ impl App {
                 s.work.offset = 0;
             }
             Cmd::Fill(i, j) => {
-                s.work.filling = Some((i, j, String::new()));
+                if let Some(v) = s.work.report.table.get(i).and_then(|row| row.get(j)) {
+                    s.work.filling = Some((
+                        i,
+                        j,
+                        if s.work.report.gaps.contains(&(i, j)) {
+                            String::new()
+                        } else {
+                            v.clone()
+                        },
+                    ));
+                }
                 s.notice.clear();
             }
             Cmd::Input(v) => {
@@ -1131,13 +1247,17 @@ impl App {
             Cmd::CommitCell => {
                 if let Some((i, j, value)) = s.work.filling.clone() {
                     let report = &s.work.report;
-                    if !value.trim().is_empty() && report.gaps.contains(&(i, j)) {
+                    if !value.trim().is_empty()
+                        && report.table.get(i).is_some_and(|row| j < row.len())
+                    {
                         let k = (1..report.table[0].len())
                             .find(|k| !report.gaps.contains(&(i, *k)))
                             .unwrap_or(j);
                         let op = assets::Op::Translation {
                             target: report.table[0][j].clone(),
-                            reference: report.table[0][k].clone(),
+                            reference: report.table[0]
+                                [if report.gaps.contains(&(i, j)) { k } else { j }]
+                            .clone(),
                             key: report.table[i][0].clone(),
                             value,
                         };
@@ -1253,7 +1373,7 @@ impl App {
                 let w = &mut s.work;
                 w.region.cursor = pt;
                 if w.dragging {
-                    if w.mode == Some(Compare) {
+                    if matches!(w.mode, Some(Compare | Optimize | Dropped)) {
                         w.divider = pt.x
                     } else {
                         w.region.end = Some(pt)
@@ -1341,7 +1461,7 @@ impl App {
             }
             Cmd::Page(n) => {
                 s.work.offset = n;
-                if let Some(mode @ (Gallery | Families)) = s.work.mode {
+                if let Some(mode @ (Gallery | Families | Content | Densities)) = s.work.mode {
                     return s.execute(&self.apk, mode);
                 }
             }
@@ -1358,7 +1478,12 @@ impl App {
                 s.work.region = Default::default();
                 s.work.excluded.clear();
                 s.work.find.clear();
+                s.work.matrix_query.clear();
+                s.work.pattern = false;
                 s.work.replacement.clear();
+                if mode == Optimize {
+                    s.work.find = "88".into();
+                }
                 if mode == Content {
                     s.work.find = s.filter.clone()
                 }
@@ -1457,6 +1582,7 @@ impl App {
                 match r {
                     Ok(v) => {
                         s.work.excluded.clear();
+                        s.work.preview_page.clear();
                         s.work.report = v
                     }
                     Err(e) => {

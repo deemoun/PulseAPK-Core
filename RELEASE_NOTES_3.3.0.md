@@ -11,15 +11,23 @@ Open an APK, select **Resource Explorer** and pick a file. You can inspect and e
 - Hover over a known Android resource ID in the source preview to see its name. Filter usage results by XML, Smali, Flutter and other resources. Select an issue in the pre-build report to open its file.
 - Export a directory tree, review changes before building and include only the edits you want. Excluded edits stay in the workspace. Resetting all resource edits asks for confirmation.
 
+- Search inside text files, including staged changes. Results load in pages of 64. Expand a replacement preview to review individual matches before applying a batch. Enable `.*` for regex capture groups such as `$1`.
+- Check **Resource statistics** for the largest entries and duplicate bytes before compression. Check the dependencies of the selected file from its context menu.
+- Preview XML and SVG edits and change literal XML colors with the palette. Compare PNG, JPEG or WebP re-encoding before applying it. Only smaller results can be applied. Keep the original when metadata or animation matters.
+- **Build APK** uses the **Sign APK** checkbox. The build checks changed entries again in the signed copy. Installing directly on a device still requires signing.
+
 ## Flutter support
 
 PulseInspect powers the overview of packaged Flutter assets, engine information, Dart snapshots, packages and plugin candidates. Expand the asset manifest to inspect resolution variants, references and missing files. Switch between tree, list and gallery views, adjust thumbnail size and compare a replacement font before applying it. The compatibility report flags 64-bit Android libraries whose ELF load segments have alignment below 16 KiB.
 
-Compare existing JSON and ARB translations across languages, edit values and exchange translations through CSV or JSON. Placeholder checks help catch changes to formatting tokens. Each column shows translation coverage across the selected files. Filter for missing or blank strings, click the empty cell and enter a translation. Existing strings open in the value editor.
+Compare existing JSON and ARB translations across languages, edit values and exchange translations through CSV or JSON. Placeholder checks help catch changes to formatting tokens. Each column shows translation coverage across the selected files. Filter for missing or blank strings, click the empty cell and enter a translation. Edit short translations directly in the table. Long or multiline values open in the value editor. Each plural or select block must include its own `other` branch.
+
+Open **Flutter asset tree** for a view relative to the asset root. **Compare Flutter APKs** groups manifest and translation differences alongside added, changed and removed files. Replacing all variants resizes the chosen image for the existing entries. Review the files before applying the change.
 
 ## Limits
 
 - Flutter build modes and SDK versions can be estimates. Compiled Dart code and translations embedded in it cannot be edited as asset files.
-- The translation table shows up to 10,000 keys and 200,000 value cells. Localization files above 16 MiB are skipped. The scan has a 64 MiB row budget. Check for partial results before exporting.
+- The translation table shows up to 200,000 value cells. Localization files above 16 MiB are skipped. The scan has a 64 MiB row budget. Check for partial results before exporting.
+- Text search reads ordinary files in chunks. Binary Android XML still requires decoding. Regex replacements use a 128 MiB file limit and a 256 MiB batch budget. Reports indicate when a memory limit prevented a full result.
 - Workspace recovery keeps up to five previous revisions within a 96 MiB archive budget. Keep the original APK and signing key. Updating an installed app requires a compatible signature.
 - The ELF check is a diagnostic. Repackaging preserves existing native code and cannot correct incompatible library segments.

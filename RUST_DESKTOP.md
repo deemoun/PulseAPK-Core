@@ -712,3 +712,19 @@ termination and cleanup on all target platforms still need testing.
 | Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |
 
 Desktop workflow artifacts and published releases are distributed separately.
+
+## Resource Explorer release checks
+
+Run `cargo test --locked --workspace` for the generated APK fixtures, including the cross-buffer text search, regex, ICU and XML color tests. Run `cargo test --locked -p pulse-desktop streaming_large_archive -- --ignored` for a temporary 513 MiB stress fixture. Allow 2 GiB of free space.
+
+For a local Flutter round trip, set `PULSE_RC_APKS` to a directory with these three unmodified Android downloads. The test never installs or uploads a file.
+
+| Filename | Version |
+| --- | --- |
+| localsend.apk | LocalSend 1.19.1 arm64 |
+| obtainium.apk | Obtainium 1.7.6 arm64 F-Droid |
+| ente.apk | Ente Auth 4.4.27 independent |
+
+Run `cargo test --locked -p pulse-desktop rc_flutter_roundtrip -- --ignored --nocapture`. It changes a PNG and its existing density variants, repacks with a temporary key, compares the signed entries byte for byte and checks that the input digest is unchanged.
+
+For the isolated Android upgrade fixture, set `PULSE_RESOURCE_ADB` to the adb executable and `PULSE_RESOURCE_EMULATOR` to a disposable emulator serial. Run `cargo test --locked -p pulse-desktop resource_upgrade_emulator -- --ignored`. The test requires that its fixture package is absent.

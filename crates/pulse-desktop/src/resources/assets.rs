@@ -247,7 +247,16 @@ pub fn change(apk: &Path, p: &str, mut edits: Changes, op: Op, digest: &str) -> 
         };
         let mut json = load(&target)?;
         let template = load(&reference)?;
-        super::work::locales::fill(&mut json, &template, &key, &value)?;
+        if target == reference
+            && let Some(src) = json.pointer_mut(&format!("/{key}"))
+            && let Some(text) = src.as_str()
+            && !text.trim().is_empty()
+        {
+            super::work::locales::verify(text, &value)?;
+            *src = serde_json::Value::String(value);
+        } else {
+            super::work::locales::fill(&mut json, &template, &key, &value)?;
+        }
         return change(
             apk,
             &target,
@@ -411,15 +420,57 @@ pub fn load(apk: &Path, f: &Path, digest: &str) -> Result<Changes> {
     Ok(edits)
 }
 
+fn color_literal(v: &str) -> Option<String> {
+    let s = v.strip_prefix('#')?;
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut hex = match s.len() {
+        3 | 4 => s.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 | 8 => s.to_owned(),
+        _ => return None,
+    };
+    if hex.len() == 6 {
+        hex.insert_str(0, "FF")
+    }
+    Some(format!("#{}", hex.to_ascii_uppercase()))
+}
 /// Attribute ranges refer to the exact decoded text displayed in the editor.
 pub fn fields(p: &str, source: &str) -> Vec<Cell> {
-    if p == "AndroidManifest.xml" {
+    if p.ends_with(".xml") {
         let Ok(doc) = roxmltree::Document::parse(source) else {
             return vec![];
         };
         let mut rows = vec![];
         for el in doc.descendants().filter(|n| n.is_element()) {
+            if el.tag_name().name() == "color"
+                && let Some(node) = el.first_child().filter(|v| v.is_text())
+                && let Some(raw) = node.text()
+                && let Some(argb) = color_literal(raw.trim())
+            {
+                rows.push(Cell {
+                    id: 0,
+                    name: el.attribute("name").unwrap_or("color").into(),
+                    qualifier: "color".into(),
+                    text: argb,
+                    color: true,
+                    range: Some(node.range()),
+                });
+            }
             for a in el.attributes() {
+                if p != "AndroidManifest.xml" {
+                    if let Some(argb) = color_literal(a.value()) {
+                        rows.push(Cell {
+                            id: 0,
+                            name: a.name().to_owned(),
+                            qualifier: el.tag_name().name().into(),
+                            text: argb,
+                            color: true,
+                            range: Some(a.range_value()),
+                        })
+                    }
+                    continue;
+                }
                 if !matches!(
                     el.tag_name().name(),
                     "manifest" | "application" | "uses-sdk"

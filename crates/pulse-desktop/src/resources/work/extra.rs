@@ -252,7 +252,7 @@ impl Request {
                     zip::ZipArchive::new(File::open(&self.path).map_err(err)?).map_err(err)?;
                 for (k, files) in groups {
                     for f in files {
-                        if out.rows.len() >= 10000 {
+                        if out.full() {
                             out.partial = true;
                             return Ok(out);
                         }
@@ -441,7 +441,7 @@ impl Request {
                 )
             })
             .collect();
-        let limit = (200_000 / files.len()).min(10000);
+        let limit = 200_000 / files.len();
         out.partial |= keys.len() > limit;
         for k in keys.into_iter().take(limit) {
             checked(&self.stop)?;
@@ -453,7 +453,7 @@ impl Request {
                 row.push(
                     by_file[f]
                         .get(k)
-                        .map_or_else(|| "⚠ —".into(), |v| short(v, 240)),
+                        .map_or_else(|| "⚠ —".into(), |v| v.clone()),
                 )
             }
             out.table.push(row);
@@ -523,7 +523,7 @@ impl Request {
                                 &p,
                                 format!("{} {n}  {}", change.tag(), short(change.value(), 200)),
                             );
-                            if out.rows.len() >= 10000 {
+                            if out.full() {
                                 out.partial = true;
                                 break;
                             }
@@ -543,7 +543,7 @@ impl Request {
                     ),
                 )
             }
-            if out.rows.len() >= 10000 {
+            if out.full() {
                 out.partial = true;
                 break;
             }

@@ -16,7 +16,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(
     b: &BTreeMap<String, T>,
 ) {
     for k in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
-        if out.rows.len() >= 10000 {
+        if out.full() {
             out.partial = true;
             break;
         }
@@ -163,7 +163,7 @@ impl Request {
                 } else {
                     for k in left.union(&right).filter(|p| locales::candidate(p)) {
                         checked(&self.stop)?;
-                        if budget == 0 || out.rows.len() >= 10000 {
+                        if budget == 0 || out.full() {
                             out.partial = true;
                             break;
                         }
@@ -239,9 +239,9 @@ impl Request {
                         continue;
                     }
                     checked(&self.stop)?;
-                    if out.rows.len() >= 24 {
-                        out.partial = true;
-                        break;
+                    if out.rows.len() < self.page || out.rows.len() >= self.page + PAGE {
+                        out.add(&f.path, "");
+                        continue;
                     }
                     let img = assets::image(&read(&f.path)?)?;
                     let scale = if f.path == base {
@@ -324,8 +324,8 @@ impl Request {
                     if edits.get(k) != self.edits.get(k) {
                         out.add(k, format!("{summary} · {k}"))
                     }
-                    if out.rows.len() >= 10000 {
-                        return Err("10000 files".into());
+                    if out.full() {
+                        return Err("64 MiB".into());
                     }
                 }
                 if edits != self.edits {
@@ -333,6 +333,12 @@ impl Request {
                 }
             }
             Content => {
+                let mut skip = self.page;
+                if self.find.len() > 65536 {
+                    return Err("65536 B".into());
+                }
+                let pattern = regex::bytes::Regex::new(&regex::escape(&self.find)).map_err(err)?;
+                let mut buf = vec![0; 65536 + self.find.len()];
                 if self.find.trim().is_empty() {
                     return Ok(out);
                 }
@@ -345,32 +351,47 @@ impl Request {
                     }
                     checked(&self.stop)?;
                     self.progress.fetch_add(1, Ordering::Relaxed);
-                    let n = self.edits.get(k).map_or(f.unpacked, |v| v.len() as u64);
-                    if n > budget || n > 4 << 20 {
-                        out.partial = true;
-                        continue;
-                    }
-                    budget -= n;
-                    let data = if let Some(v) = self.edits.get(k) {
-                        v.as_ref().clone()
+                    let mut hit = |i: usize, line: &str| {
+                        if skip > 0 {
+                            skip -= 1;
+                            return true;
+                        }
+                        if out.rows.len() == PAGE {
+                            out.more = true;
+                            return false;
+                        }
+                        out.hits.insert(out.rows.len(), i);
+                        out.add(
+                            k,
+                            format!("{}:{}   {}", short(k, 80), i + 1, short(line, 120)),
+                        );
+                        true
+                    };
+                    let result = if let Some(v) = self.edits.get(k) {
+                        scan_lines(
+                            v.as_slice(),
+                            &self.find,
+                            &pattern,
+                            &mut buf,
+                            &self.stop,
+                            &mut hit,
+                        )
                     } else {
-                        assets::bounded(zip.by_name(k).map_err(err)?)?
+                        scan_lines(
+                            zip.by_name(k).map_err(err)?,
+                            &self.find,
+                            &pattern,
+                            &mut buf,
+                            &self.stop,
+                            &mut hit,
+                        )
                     };
-                    let Ok(text) = assets::decode(&data) else {
-                        out.partial = true;
-                        continue;
-                    };
-                    for (i, line) in text.lines().enumerate() {
-                        if let Some((at, _)) = line.match_indices(&self.find).next() {
-                            if out.rows.len() >= 10000 {
-                                out.partial = true;
-                                return Ok(out);
-                            }
-                            out.hits.insert(out.rows.len(), i);
-                            out.add(
-                                k,
-                                format!("{}:{}   {}", short(k, 80), i + 1, short(&line[at..], 120)),
-                            );
+                    match result {
+                        Ok(true) => (),
+                        Ok(false) => break,
+                        Err(_) => {
+                            checked(&self.stop)?;
+                            out.partial = true
                         }
                     }
                 }
@@ -379,4 +400,73 @@ impl Request {
         }
         Ok(out)
     }
+}
+
+// Keep only one page of snippets. A long minified JSON line can span many chunks.
+fn scan_lines(
+    mut input: impl std::io::Read,
+    needle: &str,
+    pattern: &regex::bytes::Regex,
+    buf: &mut [u8],
+    stop: &Control,
+    mut hit: impl FnMut(usize, &str) -> bool,
+) -> R<bool> {
+    use std::io::Read;
+    let mut prefix = [0; 4];
+    let mut len = 0;
+    while len < 4 {
+        let n = input.read(&mut prefix[len..]).map_err(err)?;
+        if n == 0 {
+            break;
+        }
+        len += n
+    }
+    let mut stream = prefix[..len].chain(input);
+    if prefix == [3, 0, 8, 0] {
+        let text = assets::decode(&assets::bounded(stream)?)?;
+        for (i, line) in text.lines().enumerate() {
+            checked(stop)?;
+            if let Some(at) = line.find(needle)
+                && !hit(i, &line[at..])
+            {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let mut carry = 0;
+    let mut line = 0;
+    let mut seen = false;
+    loop {
+        checked(stop)?;
+        let read = stream.read(&mut buf[carry..]).map_err(err)?;
+        if read == 0 {
+            break;
+        }
+        let end = carry + read;
+        let mut start = 0;
+        for bytes in buf[..end].split_inclusive(|b| *b == b'\n') {
+            let complete = bytes.ends_with(b"\n");
+            if !seen && let Some(m) = pattern.find(bytes) {
+                let sample =
+                    String::from_utf8_lossy(&bytes[m.start()..bytes.len().min(m.start() + 480)]);
+                if !hit(line, sample.trim_end()) {
+                    return Ok(false);
+                }
+                seen = true;
+            }
+            if complete {
+                line += 1;
+                seen = false;
+                start += bytes.len()
+            }
+        }
+        carry = if seen {
+            0
+        } else {
+            (end - start).min(needle.len() - 1)
+        };
+        buf.copy_within(end - carry..end, 0);
+    }
+    Ok(true)
 }

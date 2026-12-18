@@ -264,15 +264,27 @@ impl App {
         for path in &s.studio.tabs {
             let active = path == &s.selected && !l.matrix;
             let name = short(path.rsplit('/').next().unwrap_or(path), 21);
-            let mut content = row![small(if l.pins.contains(path) {
-                design::PIN
-            } else {
-                glyph(path, false, false)
-            })]
+            let kind = (2..=7).find(|n| group(*n, path));
+            let mut content = row![
+                small(if l.pins.contains(path) {
+                    design::PIN
+                } else {
+                    glyph(path, false, false)
+                })
+                .style(move |theme: &Theme, _| iced::widget::svg::Style {
+                    color: Some(match kind {
+                        Some(2 | 3) => theme.palette().success,
+                        Some(4 | 5) => theme.palette().primary,
+                        Some(6) => theme.palette().warning,
+                        Some(7) => theme.palette().danger,
+                        _ => theme.palette().text,
+                    })
+                })
+            ]
             .align_y(iced::Center)
             .spacing(5);
             if s.studio.changes.contains_key(path) {
-                content = content.push(container(space().width(6).height(6)).style(|t: &Theme| {
+                content = content.push(container(space().width(8).height(8)).style(|t: &Theme| {
                     container::Style::default()
                         .background(t.palette().primary)
                         .border(iced::Border::default().rounded(4))
@@ -455,6 +467,13 @@ impl App {
             } else if l.hex {
                 bar = bar.push(label("HEX", work::show(work::Mode::ByteSearch), false))
             } else if d.source {
+                if d.cells.iter().any(|c| c.color) {
+                    bar = bar.push(design::tool(
+                        GRID,
+                        self.tr("ResValues"),
+                        Some(act(Action::Table)),
+                    ))
+                }
                 bar = bar.push(label(self.tr("EditSmali"), act(Action::Edit), false))
             } else if !d.cells.is_empty() {
                 bar = bar.push(label(self.tr("ResValues"), act(Action::Table), false))
@@ -554,7 +573,14 @@ impl App {
                 parts.push(short(ext, 10).to_uppercase())
             }
             if let Some((w, h)) = s.detail().and_then(|d| d.dimensions) {
-                parts.push(format!("{w} × {h}"))
+                parts.push(format!("{w} × {h}"));
+                if width > 460. {
+                    parts.push(if s.lab.zoom == 0 {
+                        self.tr("ResFit").into()
+                    } else {
+                        format!("{}%", s.lab.zoom)
+                    })
+                }
             }
             if let Some(data) = s.studio.changes.get(&s.selected) {
                 parts.push(format!(
@@ -640,6 +666,7 @@ impl App {
             Tools => {
                 let path = &s.selected;
                 for mode in [
+                    work::Mode::Optimize,
                     work::Mode::CopyImage,
                     work::Mode::ImageInfo,
                     work::Mode::Densities,
@@ -680,11 +707,17 @@ impl App {
                         work::show(work::Mode::Flutter),
                     );
                     add(FILE, "FlutterManifest", work::show(work::Mode::Manifest));
-                    for mode in [work::Mode::AssetDiff, work::Mode::TranslationDiff] {
+                    for mode in [
+                        work::Mode::AssetTree,
+                        work::Mode::FlutterDelta,
+                        work::Mode::AssetDiff,
+                        work::Mode::TranslationDiff,
+                    ] {
                         add(LIST, mode.title(), work::show(mode))
                     }
                 }
                 for mode in [
+                    work::Mode::Inventory,
                     work::Mode::Diff,
                     work::Mode::Gallery,
                     work::Mode::Locales,
@@ -698,6 +731,9 @@ impl App {
                     work::Mode::Timeline,
                 ] {
                     add(LIST, mode.title(), work::show(mode))
+                }
+                if !s.selected.is_empty() {
+                    add(LIST, "RcLinks", work::show(work::Mode::Links))
                 }
                 add(design::OPEN_FILE, "ResImport", act(Action::Pick(2)));
                 if s.changed() {
@@ -788,6 +824,21 @@ impl App {
                 if let Some(d) = s.detail() {
                     if !d.text.is_empty() {
                         add(design::DUP, "Copy", msg(Event::CopyText))
+                    }
+                    if context {
+                        add(design::SEARCH, "RcLinks", work::show(work::Mode::Links));
+                        if work::image_file(p) {
+                            for mode in [
+                                work::Mode::ImageInfo,
+                                work::Mode::Optimize,
+                                work::Mode::CopyImage,
+                            ] {
+                                add(PICTURE, mode.title(), work::show(mode))
+                            }
+                        }
+                        if work::locales::candidate(p) {
+                            add(GRID, "LocaleTable", work::show(work::Mode::TranslateTable))
+                        }
                     }
                     if group(2, p) && (context || pane < 435.) {
                         add(design::FULL, "ResScreen", work::send(work::Cmd::FocusImage))
@@ -942,6 +993,21 @@ impl App {
         };
         let h = (entries.len() as f32 * 32. + 14.).min((size.height - y - 5.).max(40.));
         for (icon, title, m) in entries {
+            if matches!(popup, Context(_) | File | Tools)
+                && [
+                    "ResScreen",
+                    "EditSmali",
+                    "ResourceSave",
+                    "ResourceDiff",
+                    "ResImport",
+                    "FileHistory",
+                    "ResChanges",
+                ]
+                .iter()
+                .any(|k| title == self.tr(k))
+            {
+                items = items.push(iced::widget::rule::horizontal(1))
+            }
             items = items.push(
                 button(
                     row![small(icon), text(title).size(13).width(Fill)]

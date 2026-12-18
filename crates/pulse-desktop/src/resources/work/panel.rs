@@ -18,9 +18,20 @@ impl App {
             design::tool(design::CLOSE, self.tr("CloseTab"), Some(send(Cmd::Close)))
         ]
         .align_y(iced::Center);
-        if matches!(m, Manifest | Locales | Unused)
-            && s.library()
-                .is_some_and(|l| l.frameworks.contains(&"flutter"))
+        if matches!(
+            m,
+            Manifest
+                | Locales
+                | Unused
+                | AssetTree
+                | FlutterDelta
+                | Compatibility
+                | TranslateTable
+                | Gallery
+                | Families
+        ) && s
+            .library()
+            .is_some_and(|l| l.frameworks.contains(&"flutter"))
         {
             head = head.push(design::tool(
                 design::OPEN_FILE,
@@ -86,6 +97,25 @@ impl App {
         }
         if m == OpenWith {
             panel = panel.push(text(self.tr("SnapshotHint")).size(13))
+        }
+        if m == Optimize {
+            let quality = w.find.parse::<u16>().unwrap_or(88);
+            panel = panel.push(text(self.tr("RcLoss")).size(12)).push(
+                row![
+                    iced::widget::slider(1..=100, quality, |v| send(Cmd::Find(v.to_string()))),
+                    text(format!("{quality}%")),
+                    button(self.tr("ResourcePreview")).on_press(send(Cmd::Run))
+                ]
+                .spacing(5),
+            )
+        }
+        if m == Inventory {
+            panel = panel.push(text(format!("≡ {}", self.tr("RcSavings"))).size(13))
+        }
+        if m == FlutterDelta {
+            for card in &report.cards {
+                panel = panel.push(text(card).font(BOLD))
+            }
         }
         if m == Review {
             let ready = w.excluded.len() < report.rows.len();
@@ -158,6 +188,25 @@ impl App {
             );
         }
         if m == Flutter {
+            panel = panel.push(
+                row![
+                    chrome::label(
+                        if w.collapsed & 8 == 0 { "▾" } else { "▸" },
+                        send(Cmd::Fold(8)),
+                        false
+                    ),
+                    text(self.tr("ResourceInfo")).size(13).width(Fill),
+                    design::tool(
+                        design::SWAP,
+                        self.tr("RcFlutterDelta"),
+                        Some(show(FlutterDelta))
+                    )
+                ]
+                .spacing(5)
+                .align_y(iced::Center),
+            );
+        }
+        if m == Flutter && w.collapsed & 8 == 0 {
             let mut cards = row![].spacing(5);
             for card in &report.cards {
                 cards = cards.push(
@@ -209,17 +258,18 @@ impl App {
                 rows = &rows[*start..end];
             }
             panel = panel.push(tabs.wrap());
-            if w.section == 0
-                || report
-                    .sections
-                    .get(w.section)
-                    .is_some_and(|v| v.0 == "FlutterAssets")
+            if w.collapsed & 8 == 0
+                && (w.section == 0
+                    || report
+                        .sections
+                        .get(w.section)
+                        .is_some_and(|v| v.0 == "FlutterAssets"))
             {
                 panel = panel.push(
                     row![
-                        button(text(self.tr("ProjectTree")).size(13))
+                        button(text(self.tr("RcAssetTree")).size(13))
                             .style(design::secondary)
-                            .on_press(msg(Event::Folder(ROOT.to_owned()))),
+                            .on_press(show(AssetTree)),
                         button(text(self.tr("FamilySamples")).size(13))
                             .style(design::secondary)
                             .on_press(show(Families)),
@@ -232,9 +282,9 @@ impl App {
                         button(text(self.tr("FlutterManifest")).size(13))
                             .style(design::secondary)
                             .on_press(show(Manifest)),
-                        button(text(self.tr("FlutterLocales")).size(13))
+                        button(text(self.tr("LocaleTable")).size(13))
                             .style(design::secondary)
-                            .on_press(show(Locales)),
+                            .on_press(show(TranslateTable)),
                         button(text(self.tr("ResValidate")).size(13))
                             .style(design::secondary)
                             .on_press(lab::send(lab::Action::Menu(7)))
@@ -255,6 +305,11 @@ impl App {
             ]
             .spacing(6);
             if m == Replace {
+                bar = bar.push(
+                    iced::widget::checkbox(w.pattern)
+                        .label(".*")
+                        .on_toggle(|on| send(Cmd::Pattern(on))),
+                );
                 bar = bar.push(
                     iced::widget::text_input(self.tr("ReplaceText"), &w.replacement)
                         .on_input(|v| send(Cmd::Value(v)))
@@ -322,7 +377,7 @@ impl App {
                     (w.excluded.len() < report.rows.len()).then(|| send(Cmd::Apply)),
                 ))
         }
-        if matches!(m, Compare | Dropped) && report.images.len() == 2 {
+        if matches!(m, Compare | Dropped | Optimize) && report.images.len() == 2 {
             let scale = w.scale.clamp(25, 500);
             panel = panel.push(
                 row![
@@ -387,11 +442,15 @@ impl App {
                     .height(if m == Font { 160. } else { 300. }),
             )
         }
+        let query = w.matrix_query.to_lowercase();
         let visible = report
             .table
             .iter()
             .enumerate()
             .skip(1)
+            .filter(|(_, row)| {
+                w.matrix_query.is_empty() || row.iter().any(|s| s.to_lowercase().contains(&query))
+            })
             .filter(|(i, _)| {
                 !w.missing_only
                     || report
@@ -403,12 +462,16 @@ impl App {
             .collect::<Vec<_>>();
         if m == TranslateTable && !report.table.is_empty() {
             panel = panel.push(
+                iced::widget::text_input(self.tr("ResourceFilter"), &w.matrix_query)
+                    .on_input(|v| send(Cmd::MatrixQuery(v))),
+            );
+            panel = panel.push(
                 iced::widget::checkbox(w.missing_only)
                     .label(self.tr("translation_fallback"))
                     .on_toggle(|_| send(Cmd::Missing)),
             );
             if let Some((i, j, v)) = &w.filling
-                && report.gaps.contains(&(*i, *j))
+                && report.table.get(*i).is_some_and(|row| *j < row.len())
             {
                 panel = panel
                     .push(
@@ -444,7 +507,7 @@ impl App {
                     } else if gap {
                         "＋  —".into()
                     } else {
-                        v.clone()
+                        short(v, 160)
                     };
                     let mut cell = button(
                         text(label)
@@ -453,11 +516,14 @@ impl App {
                     )
                     .width(194)
                     .style(design::secondary);
-                    if gap {
-                        cell = cell.on_press(send(Cmd::Fill(i, j)))
-                    } else if i > 0 && j > 0 {
-                        cell =
-                            cell.on_press(send(Cmd::Translate(head[j].clone(), cells[0].clone())))
+                    if i > 0 && j > 0 {
+                        cell = cell.on_press(if v.contains(['\n', '\r']) || v.len() > 2048 {
+                            send(Cmd::Translate(head[j].clone(), cells[0].clone()))
+                        } else {
+                            send(Cmd::Fill(i, j))
+                        });
+                    } else if i == 0 && j > 0 {
+                        cell = cell.on_press(msg(Event::Open(head[j].clone(), None)))
                     }
                     line = line.push(cell)
                 }
@@ -504,6 +570,24 @@ impl App {
         } else {
             indices.len()
         };
+        if m == Content && (w.offset > 0 || report.more) {
+            panel = panel.push(
+                row![
+                    button("‹").on_press_maybe(
+                        (w.offset > 0).then(|| send(Cmd::Page(w.offset.saturating_sub(PAGE))))
+                    ),
+                    text(format!(
+                        "{}–{}{}",
+                        w.offset + 1,
+                        w.offset + len,
+                        if report.more { " +" } else { "" }
+                    )),
+                    button("›")
+                        .on_press_maybe(report.more.then(|| send(Cmd::Page(w.offset + PAGE))))
+                ]
+                .spacing(6),
+            );
+        }
         if len > PAGE {
             panel = panel.push(
                 row![
@@ -571,7 +655,11 @@ impl App {
                 .align_y(iced::Center),
             );
         }
-        for &i in indices.iter().skip(w.offset).take(PAGE) {
+        for &i in indices
+            .iter()
+            .skip(if m == Content { 0 } else { w.offset })
+            .take(PAGE)
+        {
             let (p, label) = &rows[i];
             let id = base + i;
             let branch = report.branches.contains_key(&id);
@@ -645,6 +733,49 @@ impl App {
                 ) && report.changes.is_some()
             {
                 let path = p.clone();
+                if let Some(previews) = report.previews.get(p) {
+                    let open = w.expanded.contains(&id);
+                    let offset = w.preview_page.get(&id).copied().unwrap_or(0);
+                    let mut header = row![
+                        iced::widget::checkbox(!w.excluded.contains(p))
+                            .on_toggle(move |_| send(Cmd::Exclude(path.clone()))),
+                        button(
+                            text(format!(
+                                "{} {}",
+                                if open { "▾" } else { "▸" },
+                                short(label, 85)
+                            ))
+                            .size(13)
+                        )
+                        .style(design::secondary)
+                        .on_press(send(Cmd::Branch(id)))
+                    ]
+                    .align_y(iced::Center)
+                    .spacing(4);
+                    if open && previews.len() > PAGE {
+                        header =
+                            header
+                                .push(button("‹").on_press_maybe((offset > 0).then(|| {
+                                    send(Cmd::PreviewPage(id, offset.saturating_sub(PAGE)))
+                                })))
+                                .push(text(format!("{} / {}", offset + 1, previews.len())).size(12))
+                                .push(
+                                    button("›").on_press_maybe(
+                                        (offset + PAGE < previews.len())
+                                            .then(|| send(Cmd::PreviewPage(id, offset + PAGE))),
+                                    ),
+                                );
+                    }
+                    list = list.push(header.wrap());
+                    if open {
+                        let mut changes = column![].spacing(2);
+                        for v in previews.iter().skip(offset).take(PAGE) {
+                            changes = changes.push(text(v).size(12).font(design::CODE))
+                        }
+                        list = list.push(scrollable(changes).height(142));
+                    }
+                    continue;
+                }
                 list = list.push(
                     iced::widget::checkbox(!w.excluded.contains(p))
                         .label(label.as_str())
@@ -718,7 +849,7 @@ impl App {
                 );
                 continue;
             }
-            if matches!(m, Diff | AssetDiff | TranslationDiff)
+            if matches!(m, Diff | AssetDiff | TranslationDiff | FlutterDelta)
                 && label.starts_with('Δ')
                 && !(m == Diff && image_file(p))
             {
@@ -744,8 +875,10 @@ impl App {
                 );
                 continue;
             }
-            if matches!(m, Diff | Dropped | AssetDiff | TranslationDiff)
-                && (label.starts_with('+') || label.starts_with('-'))
+            if matches!(
+                m,
+                Diff | Dropped | AssetDiff | TranslationDiff | FlutterDelta
+            ) && (label.starts_with('+') || label.starts_with('-'))
             {
                 list = list.push(text(label).font(design::CODE).size(13).style(
                     if label.starts_with('+') {

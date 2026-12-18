@@ -533,3 +533,11 @@ ResFontInfo|Font coverage|Символы шрифта|Символи шрифт�
 ResImageInfo|Image properties|Свойства изображения|Властивості зображення|Propiedades de imagen|图片属性|Bildeigenschaften|Propriétés de l’image|Propriedades da imagem|خصائص الصورة
 ResCopyImage|Copy image|Копировать изображение|Копіювати зображення|Copiar imagen|复制图片|Bild kopieren|Copier l’image|Copiar imagem|نسخ الصورة
 ResCompareScales|Compare densities|Сравнить плотности|Порівняти щільності|Comparar densidades|比较密度|Dichten vergleichen|Comparer les densités|Comparar densidades|مقارنة الكثافات
+
+RcOptimize|Optimize image|Оптимизация изображения|Оптимізація зображення|Optimizar imagen|优化图片|Bild optimieren|Optimiser l’image|Otimizar imagem|تحسين الصورة
+RcInventory|Resource statistics|Статистика ресурсов|Статистика ресурсів|Estadísticas de recursos|资源统计|Ressourcenstatistik|Statistiques des ressources|Estatísticas dos recursos|إحصائيات الموارد
+RcAssetTree|Flutter asset tree|Дерево ресурсов Flutter|Дерево ресурсів Flutter|Árbol de Flutter|Flutter 资源树|Flutter-Ressourcenbaum|Arborescence Flutter|Árvore do Flutter|شجرة موارد Flutter
+RcLinks|Dependencies|Зависимости|Залежності|Dependencias|依赖关系|Abhängigkeiten|Dépendances|Dependências|التبعيات
+RcFlutterDelta|Compare Flutter APKs|Сравнить Flutter APK|Порівняти Flutter APK|Comparar APK de Flutter|比较 Flutter APK|Flutter-APKs vergleichen|Comparer les APK Flutter|Comparar APKs Flutter|مقارنة تطبيقات Flutter
+RcSavings|Duplicate bytes before compression|Объём дубликатов до сжатия|Обсяг дублікатів до стиснення|Duplicados sin comprimir|未压缩重复数据|Duplikate vor Komprimierung|Doublons avant compression|Duplicatas sem compressão|حجم التكرار قبل الضغط
+RcLoss|Re-encoding may remove metadata or animation. JPEG quality|При перекодировании возможна потеря метаданных или анимации. Качество JPEG|Можлива втрата метаданих або анімації. Якість JPEG|Pueden perderse metadatos o animación. Calidad JPEG|可能丢失元数据或动画。JPEG 质量|Metadaten oder Animationen können verloren gehen. JPEG-Qualität|Perte possible de métadonnées ou d’animation. Qualité JPEG|Pode perder metadados ou animação. Qualidade JPEG|قد تُفقد بيانات أو حركة. جودة JPEG

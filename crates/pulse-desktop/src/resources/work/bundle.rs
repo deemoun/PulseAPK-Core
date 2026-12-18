@@ -445,7 +445,7 @@ pub(super) fn registrations(
 }
 
 impl Report {
-    fn end_branch(&mut self, start: usize) {
+    pub(super) fn end_branch(&mut self, start: usize) {
         if self.rows.len() > start + 1 {
             self.branches.insert(start, self.rows.len());
         }
@@ -481,7 +481,7 @@ pub(super) fn asset_tree(
     for (key, links) in entries {
         checked(stop)?;
         progress.fetch_add(1, Ordering::Relaxed);
-        if out.rows.len() >= 10000 {
+        if out.full() {
             out.partial = true;
             break;
         }
@@ -529,7 +529,7 @@ pub(super) fn asset_tree(
                 .push(if names.contains(BIN) { BIN } else { JSON }.into());
         }
         for link in links {
-            if out.rows.len() >= 10000 {
+            if out.full() {
                 out.partial = true;
                 break;
             }

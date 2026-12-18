@@ -31,7 +31,7 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ### 3.3.0
 
-Browse Flutter assets, packages and fonts in Resource Explorer. Compare translations and images, then choose which edits to include in a signed copy.
+Browse Flutter assets, package files and fonts in Resource Explorer. Search inside files, preview regex replacements and compare two Flutter APKs. Review your edits, choose whether to sign and build a copy.
 
 ![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
 
@@ -57,11 +57,11 @@ Browse Flutter assets, packages and fonts in Resource Explorer. Compare translat
 
 ## Get started
 
-PulseAPK 3.2 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
+PulseAPK 3.3 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
 
 ### Download a build
 
-Choose your platform on [GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases). Check the version on the release page if you need the 3.2 features shown here. For a development build, sign in to GitHub and download the artifact from a successful [desktop workflow run](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop-no-emulator.yml).
+Choose your platform on [GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases). Check the version on the release page if you need the 3.3 features shown here. For a development build, sign in to GitHub and download the artifact from a successful [desktop workflow run](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop-no-emulator.yml).
 
 | Platform | Package | Launch |
 | --- | --- | --- |

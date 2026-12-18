@@ -220,7 +220,7 @@ impl Request {
                             continue;
                         };
                         let p = format!("{ROOT}{asset}");
-                        if out.rows.len() >= 10000 {
+                        if out.full() {
                             out.partial = true;
                             return Ok(out);
                         }
@@ -481,7 +481,7 @@ fn scan(
                 .collect::<Vec<_>>()
                 .join(" ");
             out.add("", format!("{:08X}   {hex}   {ascii}", pos + i));
-            if out.rows.len() == 10000 {
+            if out.full() {
                 out.partial = true;
                 return Ok(());
             }
