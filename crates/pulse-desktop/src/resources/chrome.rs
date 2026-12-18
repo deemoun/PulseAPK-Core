@@ -621,7 +621,6 @@ impl App {
         let l = &s.lab;
         let Some(popup) = &l.popup else { return base };
         let mut items = column![].spacing(1).width(Fill);
-        let idle = s.pending.is_none() && !s.locked();
         let mut entries: Vec<(&'static str, String, Option<Msg>)> = vec![];
         let mut add =
             |icon, key, message| entries.push((icon, self.tr(key).to_string(), Some(message)));
@@ -741,14 +740,21 @@ impl App {
                 }
             }
             Build => {
-                let ready = idle && (s.changed() || self.explorer.has_changes());
+                let ready = self.resource_build_ready();
                 if s.changed() {
-                    add(UNDO, "ResourceClear", act(Action::Clear))
+                    add(UNDO, "ResetResources", act(Action::Clear))
                 }
                 if ready {
                     add(LIST, "ReviewChanges", work::show(work::Mode::Review))
                 }
-                add(design::REPORT, "ResBuild", send(L::Menu(6)));
+                if !s.changed() && !self.explorer.has_changes() {
+                    entries.push((design::INFO, self.tr("NoLocalChanges").into(), None));
+                }
+                entries.push((
+                    design::REPORT,
+                    self.tr("ResBuild").into(),
+                    ready.then(|| send(L::Menu(6))),
+                ));
                 entries.push((
                     design::SIGN,
                     format!(
@@ -756,7 +762,7 @@ impl App {
                         if self.settings.sign_apk { "☑" } else { "☐" },
                         self.tr("SignApk")
                     ),
-                    Some(Msg::SignBuild(!self.settings.sign_apk)),
+                    ready.then_some(Msg::SignBuild(!self.settings.sign_apk)),
                 ));
                 entries.push((
                     design::BUILD,
@@ -794,7 +800,7 @@ impl App {
                     }
                 }
                 if s.changed() {
-                    add(design::CLOSE, "ResourceClear", act(Action::Clear))
+                    add(design::CLOSE, "ResetResources", act(Action::Clear))
                 }
             }
             Context(p) if p.ends_with('/') => {
@@ -810,6 +816,24 @@ impl App {
                 );
                 add(design::DUP, "CopyPath", send(L::CopyPath(p.clone())));
             }
+            Context(p) if p != &s.selected => {
+                add(
+                    design::OPEN_FILE,
+                    "NavOpenTab",
+                    msg(Event::Open(p.clone(), None)),
+                );
+                add(
+                    design::DUP,
+                    "NavCopyName",
+                    send(L::CopyPath(p.rsplit('/').next().unwrap_or(p).into())),
+                );
+                add(design::DUP, "CopyPath", send(L::CopyPath(p.clone())));
+                add(
+                    design::SEARCH,
+                    "ResRefs",
+                    send(L::Query(p.trim_start_matches("assets/").into())),
+                );
+            }
             File | Context(_) => {
                 let p = &s.selected;
                 let pane = if l.hidden {
@@ -821,6 +845,13 @@ impl App {
                         - 10.
                 };
                 let context = matches!(popup, Context(_));
+                if context {
+                    add(
+                        design::DUP,
+                        "NavCopyName",
+                        send(L::CopyPath(p.rsplit('/').next().unwrap_or(p).into())),
+                    )
+                }
                 if let Some(d) = s.detail() {
                     if !d.text.is_empty() {
                         add(design::DUP, "Copy", msg(Event::CopyText))
@@ -982,7 +1013,7 @@ impl App {
                     .position(|v| v.0 == *p)
                     .unwrap_or(l.offset)
                     .saturating_sub(l.offset);
-                let y = (130. + row as f32 * super::ROW_HEIGHT)
+                let y = (130. + row as f32 * s.row_height())
                     .min((size.height - entries.len() as f32 * 32. - 18.).max(5.));
                 (90., y)
             }
@@ -1008,9 +1039,10 @@ impl App {
             {
                 items = items.push(iced::widget::rule::horizontal(1))
             }
+            let icon = small(icon).opacity(if m.is_some() { 1.0_f32 } else { 0.45 });
             items = items.push(
                 button(
-                    row![small(icon), text(title).size(13).width(Fill)]
+                    row![icon, text(title).size(13).width(Fill)]
                         .spacing(10)
                         .align_y(iced::Center),
                 )

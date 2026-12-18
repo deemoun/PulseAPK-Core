@@ -21,7 +21,7 @@ mod syntax;
 use reader::{Detail, Job, Output};
 static NEXT: AtomicU64 = AtomicU64::new(1);
 const PAGE: usize = 64;
-const ROW_HEIGHT: f32 = 36.;
+const ROW_HEIGHT: f32 = tree_ui::HEIGHT;
 type Hit = (String, String, Option<Key>);
 const GROUPS: [&str; 12] = [
     "ArchiveFiles",
@@ -136,6 +136,9 @@ struct ViewPrefs {
 }
 #[derive(Default)]
 pub(super) struct State {
+    branches: tree_ui::Branches,
+    branch_root: Option<String>,
+    viewport: f32,
     inspector: u16,
     svg_bg: u8,
     text_y: f32,
@@ -317,6 +320,56 @@ impl State {
             ),
         ])
     }
+    fn tree_mode(&self) -> bool {
+        self.group == 0
+            && self.filter.is_empty()
+            && self.work.filter == 0
+            && !self.studio.changed_only
+            && !self.studio.grid
+    }
+    fn row_height(&self) -> f32 {
+        if self.tree_mode() && !self.lab.details {
+            ROW_HEIGHT
+        } else {
+            38.
+        }
+    }
+    fn reveal_path(&mut self, p: &str, apk: &str) -> Task<Msg> {
+        if !self.tree_mode() {
+            return Task::none();
+        }
+        if !p.starts_with(&self.folder) {
+            self.folder.clear();
+            self.list();
+        }
+        let reveal = !self.rows.iter().any(|row| row.0 == p);
+        if reveal {
+            self.studio
+                .expanded
+                .extend(self.branches.ancestors(p).map(str::to_string));
+            self.list();
+        }
+        let Some(i) = self.rows.iter().position(|row| row.0 == p) else {
+            return Task::none();
+        };
+        let visible = (self.viewport / self.row_height()).floor().max(6.) as usize;
+        if !reveal && i >= self.lab.offset && i < self.lab.offset + visible {
+            return Task::none();
+        }
+        self.lab.offset = i
+            .saturating_sub(visible / 2)
+            .min(self.rows.len().saturating_sub(visible));
+        Task::batch([
+            self.thumbs(apk),
+            iced::widget::operation::scroll_to(
+                "resource-tree",
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: 0.,
+                    y: self.lab.offset as f32 * self.row_height(),
+                },
+            ),
+        ])
+    }
     fn list(&mut self) {
         self.cursor = None;
         self.lab.offset = 0;
@@ -410,6 +463,14 @@ impl State {
                 .collect();
             return;
         }
+        if self.tree_mode()
+            && self.branch_root.as_ref() != Some(&self.folder)
+            && let Some(lib) = self.library()
+        {
+            self.branches =
+                tree_ui::Branches::index(lib.files.iter().map(|f| f.path.as_str()), &self.folder);
+            self.branch_root = Some(self.folder.clone());
+        }
         let mut folders = BTreeSet::new();
         let mut rows = vec![];
         let query = self.filter.to_lowercase();
@@ -442,9 +503,12 @@ impl State {
                     };
                     let mut parent = self.folder.clone();
                     let mut show = true;
-                    for dir in name.split('/').take(name.matches('/').count()) {
+                    for dir in name.split('/').take(name.matches('/').count().min(128)) {
                         parent.push_str(dir);
                         parent.push('/');
+                        if self.branches.joined(&parent) {
+                            continue;
+                        }
                         folders.insert(parent.clone());
                         if !self.studio.expanded.contains(&parent) {
                             show = false;
@@ -454,7 +518,7 @@ impl State {
                     if show {
                         rows.push((
                             p.clone(),
-                            name.rsplit('/').next().unwrap_or(name).into(),
+                            name[parent.len() - self.folder.len()..].into(),
                             None,
                         ));
                     }
@@ -496,12 +560,7 @@ impl State {
         self.rows = folders
             .into_iter()
             .map(|f| {
-                let label = f
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
+                let label = self.branches.label(&f, &self.folder).to_string();
                 (f, label, None)
             })
             .chain(rows)
@@ -593,6 +652,8 @@ pub(crate) enum Event {
     Group(usize),
     Filter(String),
     Folder(String),
+    ExpandTree(bool),
+    TreeBounds(f32, f32),
     Toggle(String),
     Next(usize),
     Search,
@@ -658,6 +719,7 @@ impl App {
                 | Ready(..)
                 | Studio(Action::Thumbs(..))
                 | TextScrolled(_)
+                | TreeBounds(..)
                 | Lab(lab::Action::Scroll(_))
         ) {
             s.lab.popup = None
@@ -752,6 +814,7 @@ impl App {
                                 s.selected.clear()
                             }
                             s.lib = Some(r);
+                            s.branch_root = None;
                             s.list();
                             let first = s
                                 .resume_view
@@ -763,7 +826,7 @@ impl App {
                                 "resource-tree",
                                 iced::widget::scrollable::AbsoluteOffset {
                                     x: 0.,
-                                    y: first as f32 * ROW_HEIGHT,
+                                    y: first as f32 * s.row_height(),
                                 },
                             );
                             if std::mem::take(&mut s.work.enter_flutter) {
@@ -872,13 +935,28 @@ impl App {
                 s.list();
                 return s.tree_start(&self.apk);
             }
+            TreeBounds(y, height) => {
+                s.viewport = height;
+                return self.lab_event(lab::Action::Scroll(y));
+            }
+            ExpandTree(all) => {
+                if all {
+                    s.studio.expanded.extend(s.branches.folders.iter().cloned())
+                } else {
+                    s.studio.expanded.clear()
+                }
+                s.list();
+                return s.tree_start(&self.apk);
+            }
             Toggle(k) => {
+                let focus = k.clone();
                 let first = s.lab.offset;
                 if !s.studio.expanded.remove(&k) {
                     s.studio.expanded.insert(k);
                 }
                 s.list();
                 s.lab.offset = first.min(s.rows.len().saturating_sub(1));
+                s.cursor = s.rows.iter().position(|r| r.0 == focus);
                 return s.thumbs(&self.apk);
             }
             Folder(p) => {
@@ -910,6 +988,32 @@ impl App {
                     .cursor
                     .or_else(|| s.rows.iter().position(|r| r.0 == s.selected));
                 let n = match key {
+                    Key::Named(Named::Home) => 0,
+                    Key::Named(Named::End) => s.rows.len() - 1,
+                    Key::Named(k @ (Named::ArrowLeft | Named::ArrowRight)) if s.tree_mode() => {
+                        let i = current.unwrap_or(0).min(s.rows.len() - 1);
+                        let p = &s.rows[i].0;
+                        if p.ends_with('/')
+                            && (k == Named::ArrowLeft) == s.studio.expanded.contains(p)
+                        {
+                            let p = p.clone();
+                            return self.resource_event(Toggle(p));
+                        }
+                        if k == Named::ArrowRight {
+                            if p.ends_with('/')
+                                && s.rows.get(i + 1).is_some_and(|r| r.0.starts_with(p))
+                            {
+                                i + 1
+                            } else {
+                                i
+                            }
+                        } else {
+                            s.rows[..i]
+                                .iter()
+                                .rposition(|r| r.0.ends_with('/') && p.starts_with(&r.0))
+                                .unwrap_or(i)
+                        }
+                    }
                     Key::Named(Named::ArrowDown) => {
                         current.map_or(0, |i| i + 1).min(s.rows.len() - 1)
                     }
@@ -918,7 +1022,7 @@ impl App {
                         let (p, _, k) =
                             s.rows[current.filter(|i| *i < s.rows.len()).unwrap_or(0)].clone();
                         return self.resource_event(if p.ends_with('/') {
-                            Folder(p)
+                            Toggle(p)
                         } else {
                             Open(p, k)
                         });
@@ -942,13 +1046,18 @@ impl App {
                     s.offset = n / PAGE * PAGE;
                     return s.tree_start(&self.apk);
                 }
-                if !s.studio.grid && (n < s.lab.offset || n >= s.lab.offset + 6) {
-                    s.lab.offset = n.saturating_sub(3);
+                let visible = (s.viewport / s.row_height()).floor().max(6.) as usize;
+                if !s.studio.grid && (n < s.lab.offset || n >= s.lab.offset + visible) {
+                    s.lab.offset = if n < s.lab.offset {
+                        n
+                    } else {
+                        (n + 1).saturating_sub(visible)
+                    };
                     return iced::widget::operation::scroll_to(
                         "resource-tree",
                         iced::widget::scrollable::AbsoluteOffset {
                             x: 0.,
-                            y: s.lab.offset as f32 * ROW_HEIGHT,
+                            y: s.lab.offset as f32 * s.row_height(),
                         },
                     );
                 }
@@ -1001,13 +1110,19 @@ impl App {
                 s.work.anchor = p.clone();
                 s.selected = p.clone();
                 s.reset_detail();
-                return s.start(&self.apk, Job::File(p, key));
+                return Task::batch([
+                    s.reveal_path(&p, &self.apk),
+                    s.start(&self.apk, Job::File(p, key)),
+                ]);
             }
             Back => {
                 s.reset_detail();
                 if let Some(p) = s.history.pop() {
                     s.selected = p.clone();
-                    return s.start(&self.apk, Job::File(p, None));
+                    return Task::batch([
+                        s.reveal_path(&p, &self.apk),
+                        s.start(&self.apk, Job::File(p, None)),
+                    ]);
                 }
                 s.selected.clear();
             }
@@ -1144,6 +1259,14 @@ fn code(s: String) -> Element<'static, Msg> {
         .into()
 }
 impl App {
+    fn resource_build_ready(&self) -> bool {
+        !self.apk.is_empty()
+            && self.running.is_none()
+            && self.resources.library().is_some()
+            && self.resources.pending.is_none()
+            && !self.resources.locked()
+            && (self.resources.changed() || self.explorer.has_changes())
+    }
     pub(super) fn resource_view(&self) -> Element<'_, Msg> {
         iced::widget::responsive(move |size| {
             let base = self.resource_area(size.width);
@@ -1331,15 +1454,47 @@ impl App {
         if s.partial {
             left = left.push(text(self.tr("ArchivePartial")).size(12))
         }
+        if s.tree_mode() {
+            let sticky = s
+                .rows
+                .get(s.lab.offset)
+                .and_then(|row| row.0.trim_end_matches('/').rsplit_once('/'))
+                .map_or("", |(path, _)| path);
+            left = left.push(
+                row![
+                    text(if sticky.is_empty() {
+                        format!("{} · {}", self.tr("ScanFiles"), lib.files.len())
+                    } else {
+                        short(sticky, ((tree_width - 84.) / 7.).max(4.) as usize)
+                    })
+                    .size(12)
+                    .style(design::muted)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::None),
+                    design::tool(
+                        "M12 4v16M4 12h16",
+                        self.tr("NavExpand"),
+                        Some(msg(ExpandTree(true)))
+                    ),
+                    design::tool(
+                        "M4 12h16",
+                        self.tr("NavCollapse"),
+                        Some(msg(ExpandTree(false)))
+                    )
+                ]
+                .align_y(iced::Center),
+            )
+        }
         let mut list = Column::new();
         let zoom = if s.work.zoom == 0 { 88 } else { s.work.zoom };
         let columns = (((if drawer { width } else { tree_width }) - 16.) / (zoom as f32 + 8.))
             .floor()
             .max(1.) as usize;
+        // Grid::height applies to the entire grid. Let each row measure its tiles.
         let mut grid = iced::widget::Grid::new()
             .columns(columns)
             .spacing(4)
-            .height(zoom as f32 + 32.);
+            .height(iced::Length::Shrink);
         if s.studio.grid {
             left = left.push(
                 row![
@@ -1363,34 +1518,36 @@ impl App {
                 .spacing(8),
             )
         }
+        let height = s.row_height();
+        let window = if s.studio.grid {
+            PAGE
+        } else {
+            PAGE.max((s.viewport / height).ceil() as usize + 12)
+        };
         let start = if s.studio.grid {
             s.offset
         } else {
             s.lab
                 .offset
                 .saturating_sub(6)
-                .min(s.rows.len().saturating_sub(PAGE))
+                .min(s.rows.len().saturating_sub(window))
         };
         if !s.studio.grid && start > 0 {
-            list = list.push(space().height(ROW_HEIGHT * start as f32))
+            list = list.push(space().height(height * start as f32))
         }
-        for (p, name, key) in s.rows.iter().skip(start).take(PAGE) {
+        for (p, name, key) in s.rows.iter().skip(start).take(window) {
             let dir = p.ends_with('/');
             let active = s
                 .cursor
                 .and_then(|i| s.rows.get(i))
                 .map_or(s.selected == *p, |r| r.0 == *p);
-            let indent = if s.group == 0 && s.filter.is_empty() {
-                p.trim_end_matches('/')
-                    .matches('/')
-                    .count()
-                    .saturating_sub(s.folder.matches('/').count())
-                    .min(6)
-                    * 10
+            let depth = if s.tree_mode() {
+                s.branches.ancestors(p).count()
             } else {
                 0
             };
-            let room = ((tree_width - 55. - indent as f32) / 8.).max(5.) as usize;
+            let indent = 12 * depth.min(10);
+            let room = ((tree_width - 72. - indent as f32) / 8.).max(5.) as usize;
             let mut title = column![
                 text(format!(
                     "{}{}",
@@ -1447,11 +1604,29 @@ impl App {
             let glyph = chrome::glyph(p, s.studio.expanded.contains(p), s.marks.contains(p));
             let item = button(
                 row![
+                    tree_ui::guides(depth),
+                    s.tree_mode().then(|| text(if !dir {
+                        " "
+                    } else if s.studio.expanded.contains(p) {
+                        "▾"
+                    } else {
+                        "▸"
+                    })
+                    .size(12)
+                    .width(10)),
                     design::icon(glyph)
                         .width(16)
                         .height(16)
                         .style(move |t: &Theme, _| iced::widget::svg::Style {
-                            color: Some(if marked || active {
+                            color: Some(if marked {
+                                t.palette().warning
+                            } else if dir {
+                                if t.extended_palette().is_dark {
+                                    iced::color!(0xdca54b)
+                                } else {
+                                    iced::color!(0x94670b)
+                                }
+                            } else if active {
                                 design::highlight(t)
                             } else {
                                 match kind {
@@ -1471,43 +1646,73 @@ impl App {
                 .align_y(iced::Center),
             )
             .width(Fill)
-            .height(ROW_HEIGHT)
+            .height(height)
             .clip(true)
-            .padding(iced::Padding::from(3).left((6 + indent) as f32))
+            .padding([0, 4])
             .on_press(msg(action.clone()))
-            .style(move |t, status| {
-                if active {
-                    chrome::flat(t, status, true)
-                } else {
-                    chrome::flat(t, status, false)
-                }
-            });
+            .style(move |t, status| tree_ui::style(t, status, active));
             if s.studio.grid {
-                let mut tile = column![].spacing(2).align_x(iced::Center);
-                if let Some(h) = s.studio.thumbnails.get(p) {
-                    tile = tile.push(
-                        iced::widget::image(h.clone())
-                            .width(Fill)
-                            .height(zoom as f32),
+                let preview: Element<'_, Msg> = match s.studio.thumbnails.get(p) {
+                    Some(h) => iced::widget::image(h.clone())
+                        .width(Fill)
+                        .height(f32::from(zoom))
+                        .content_fit(iced::ContentFit::Contain)
+                        .into(),
+                    None => container(design::icon(glyph).opacity(0.5_f32))
+                        .center_x(Fill)
+                        .center_y(f32::from(zoom))
+                        .into(),
+                };
+                let available = if drawer { width } else { tree_width };
+                let cell_width = (available - 13. - 4. * (columns - 1) as f32) / columns as f32;
+                let room = ((cell_width - if marked { 22. } else { 10. }) / 6.5)
+                    .floor()
+                    .max(5.) as usize;
+                let caption = if name.chars().count() > room {
+                    short(
+                        name.rsplit_once('.')
+                            .map_or(name.as_str(), |(stem, _)| stem),
+                        room,
                     )
-                }
-                tile = tile.push(
-                    text(format!(
-                        "{}{}",
-                        if marked { "● " } else { "" },
-                        short(name, 13)
-                    ))
-                    .size(11),
-                );
+                } else {
+                    name.clone()
+                };
+                let tile = column![
+                    preview,
+                    text(if marked {
+                        format!("● {caption}")
+                    } else {
+                        caption
+                    })
+                    .size(11)
+                    .width(Fill)
+                    .center()
+                    .wrapping(text::Wrapping::None)
+                ]
+                .spacing(3)
+                .align_x(iced::Center);
+                let entry = button(tile)
+                    .width(Fill)
+                    .height(f32::from(zoom) + 28.)
+                    .padding(4)
+                    .clip(true)
+                    .style(if active {
+                        design::segment
+                    } else {
+                        design::secondary
+                    })
+                    .on_press(msg(action));
                 grid = grid.push(
-                    iced::widget::mouse_area(
-                        button(tile)
-                            .width(Fill)
-                            .height(Fill)
-                            .style(design::secondary)
-                            .on_press(msg(action)),
+                    iced::widget::tooltip(
+                        iced::widget::mouse_area(entry)
+                            .on_right_press(lab::send(lab::Action::OpenMenu(p.clone()))),
+                        container(text(p).size(12))
+                            .max_width(450)
+                            .padding(5)
+                            .style(design::panel),
+                        iced::widget::tooltip::Position::Right,
                     )
-                    .on_right_press(lab::send(lab::Action::OpenMenu(p.clone()))),
+                    .delay(std::time::Duration::from_millis(450)),
                 );
             } else {
                 let item = iced::widget::mouse_area(item)
@@ -1515,18 +1720,32 @@ impl App {
                 list = if let Some(h) = s.studio.thumbnails.get(p) {
                     list.push(iced::widget::tooltip(
                         item,
-                        iced::widget::image(h.clone()).width(104).height(84),
+                        column![
+                            iced::widget::image(h.clone()).width(104).height(84),
+                            text(p).size(12)
+                        ]
+                        .width(320),
                         iced::widget::tooltip::Position::Right,
                     ))
                 } else {
-                    list.push(item)
+                    list.push(
+                        iced::widget::tooltip(
+                            item,
+                            container(text(p).size(12))
+                                .max_width(450)
+                                .padding(5)
+                                .style(design::panel),
+                            iced::widget::tooltip::Position::Right,
+                        )
+                        .delay(std::time::Duration::from_millis(450)),
+                    )
                 }
             }
         }
         if s.studio.grid && !s.rows.is_empty() {
             list = list.push(grid)
-        } else if s.rows.len() > start + PAGE {
-            list = list.push(space().height((s.rows.len() - start - PAGE) as f32 * ROW_HEIGHT))
+        } else if s.rows.len() > start + window {
+            list = list.push(space().height((s.rows.len() - start - window) as f32 * height))
         }
         left = left.push(
             scrollable(
@@ -1535,10 +1754,10 @@ impl App {
                     .width(Fill),
             )
             .id("resource-tree")
-            .on_scroll(|v| lab::send(lab::Action::Scroll(v.absolute_offset().y)))
+            .on_scroll(|v| msg(TreeBounds(v.absolute_offset().y, v.bounds().height)))
             .height(Fill),
         );
-        if s.studio.grid {
+        if s.studio.grid && s.rows.len() > PAGE {
             left = left.push(pager(self, s.offset, s.rows.len(), false))
         }
         if drawer {

@@ -63,13 +63,6 @@ pub(super) struct Browser {
     pub other: Option<Parallel>,
     pub second: Position,
 }
-pub(super) fn class_icon(interface: bool) -> &'static str {
-    if interface {
-        "M12 2a10 10 0 1 0 .01 0 M9 7h6m-3 0v10m-3 0h6"
-    } else {
-        "M12 2a10 10 0 1 0 .01 0 M16 8a5 5 0 1 0 0 8"
-    }
-}
 enum Node {
     Folder(String),
     Class(usize),
@@ -356,6 +349,11 @@ impl App {
                 e.browser.reports = false;
                 e.browser.tab = t;
                 e.tools.report = None;
+                if matches!(t, browser::Tab::Packages | browser::Tab::Classes) && e.index.is_some()
+                {
+                    e.archive.classes_view(t == browser::Tab::Classes);
+                    return e.selected.map_or_else(Task::none, |id| e.reveal_class(id));
+                }
                 e.filtered_tree();
                 e.browser.side.offset = AbsoluteOffset::default();
                 return operation::scroll_to(SIDE, e.browser.side.offset);
@@ -628,7 +626,7 @@ impl App {
             } else {
                 match &b.tree[i] {
                     Node::Folder(_) => design::OPEN_FILE,
-                    Node::Class(id) => class_icon(index.classes[*id].is_interface),
+                    Node::Class(id) => tree_ui::class_glyph(&index.classes[*id]),
                 }
             };
             let class_menu = match &event {
@@ -731,6 +729,17 @@ pub(crate) fn keys(
         iced::Event::Keyboard(Event::KeyPressed { key, modifiers, .. }) => {
             let ctrl = modifiers.command() || modifiers.control();
             let shortcut = match key.as_ref() {
+                Key::Named(
+                    k @ (Named::Home
+                    | Named::End
+                    | Named::ArrowDown
+                    | Named::ArrowUp
+                    | Named::ArrowLeft
+                    | Named::ArrowRight
+                    | Named::Enter),
+                ) if status == iced::event::Status::Ignored && modifiers.is_empty() => {
+                    return Some(Msg::Archive(archive::Action::Key(k)));
+                }
                 Key::Named(Named::F11) => Some(work::Action::Full),
                 Key::Named(Named::Escape) => Some(work::Action::Escape),
                 Key::Named(Named::Tab) if modifiers.control() => {

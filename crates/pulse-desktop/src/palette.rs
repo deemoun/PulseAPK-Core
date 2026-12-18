@@ -198,6 +198,17 @@ impl App {
                         self.explorer.tab_name(id).to_owned(),
                     )),
                 ));
+                out.push((
+                    self.tr("CopyPath").into(),
+                    Msg::Archive(explorer::archive::Action::Copy(format!(
+                        "{}.smali",
+                        self.explorer.tab_name(id).replace('.', "/")
+                    ))),
+                ));
+                out.push((
+                    self.tr("CodeRefs").into(),
+                    Msg::Archive(explorer::archive::Action::ClassRefs(id)),
+                ));
             }
             Mode::Tab(id) => {
                 out.push((

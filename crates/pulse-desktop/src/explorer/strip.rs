@@ -231,7 +231,7 @@ impl Widget<Msg, Theme, Renderer> for Strip<'_> {
             } else {
                 palette.text.scale_alpha(0.45)
             };
-            for i in 0..(b.width / 6.) as usize {
+            for i in 0..3 {
                 for y in [10., 15.] {
                     rect(i as f32 * 6. + 3., y, 2., 2., color)
                 }

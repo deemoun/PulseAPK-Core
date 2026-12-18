@@ -1209,6 +1209,11 @@ impl App {
                 };
                 s.folder.clear();
                 s.list();
+                if n == 0 && !s.selected.is_empty() {
+                    let path = s.selected.clone();
+                    let start = s.tree_start(&self.apk);
+                    return Task::batch([start, s.reveal_path(&path, &self.apk)]);
+                }
                 return s.tree_start(&self.apk);
             }
             Cmd::Zoom(n) => s.work.zoom = n,

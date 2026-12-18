@@ -8,6 +8,12 @@ pub(in crate::explorer) struct Saved {
     #[serde(default)]
     unified: bool,
     #[serde(default)]
+    flat: bool,
+    #[serde(default)]
+    classes_only: bool,
+    #[serde(default)]
+    tree_filter: String,
+    #[serde(default)]
     temporary: Option<String>,
     #[serde(default)]
     pinned: BTreeSet<String>,
@@ -25,6 +31,9 @@ impl State {
         self.restore.clone().unwrap_or_else(|| Saved {
             open: self.open,
             unified: self.unified,
+            flat: self.flat,
+            classes_only: self.classes_only,
+            tree_filter: self.tree_filter.clone(),
             temporary: self.temporary.clone(),
             pinned: self.pinned.clone(),
             tabs: self.tabs.clone(),
@@ -38,14 +47,24 @@ impl State {
     }
     pub(in crate::explorer) fn resume(&mut self, saved: Saved, path: PathBuf) -> Task<Msg> {
         self.open = saved.open;
-        self.unified = saved.unified;
+        self.unified = true;
+        self.classes_only = saved.classes_only || !saved.unified && !saved.open;
         self.restore = Some(saved);
         self.load(path, ReadJob::Names)
     }
     pub(super) fn listed(&mut self, path: PathBuf) -> Task<Msg> {
         let saved = self.restore.take().unwrap_or_default();
         self.pinned = saved.pinned;
+        self.flat = saved.flat;
+        self.tree_filter = saved.tree_filter;
         self.expanded = saved.expanded;
+        self.branches = tree_ui::Branches::index(
+            self.classes
+                .keys()
+                .chain(self.names.iter())
+                .map(String::as_str),
+            "",
+        );
         self.rebuild();
         self.tabs = saved
             .tabs
@@ -65,6 +84,10 @@ impl State {
         else {
             return Task::none();
         };
+        if self.classes_only && !self.open {
+            self.selected = f;
+            return Task::none();
+        }
         let task = self.select(f, 0, path);
         self.page = saved.page.min(MAX / 16 / PAGE);
         self.hex = saved.hex;
@@ -78,13 +101,18 @@ impl State {
         if count == 0 {
             return Task::none();
         }
-        let mut i = self.cursor.unwrap_or(self.tree_page * PAGE).min(count - 1);
+        let mut i = self.cursor.unwrap_or(0).min(count - 1);
         if self.cursor.is_some() {
             match k {
                 ArrowDown => i = (i + 1).min(count - 1),
                 ArrowUp => i = i.saturating_sub(1),
                 _ => {}
             }
+        }
+        if k == Home {
+            i = 0
+        } else if k == End {
+            i = count - 1
         }
         self.cursor = Some(i);
         if self.hits.is_some() {
@@ -106,12 +134,18 @@ impl State {
                 return Task::done(msg(Action::Folder(f.clone())));
             }
             if k == ArrowLeft
-                && let Some((parent, _)) = f.trim_end_matches('/').rsplit_once('/')
-                && let Some(j) = self.rows.iter().position(|r| r == &format!("{parent}/"))
+                && let Some(j) = self
+                    .branches
+                    .ancestors(f)
+                    .filter_map(|dir| self.rows.iter().position(|r| r == dir))
+                    .last()
             {
                 i = j
             }
-            if k == ArrowRight && f.ends_with('/') && self.expanded.contains(f) && i + 1 < count {
+            if k == ArrowRight
+                && f.ends_with('/')
+                && self.rows.get(i + 1).is_some_and(|n| n.starts_with(f))
+            {
                 i += 1
             }
             if k == Enter {
@@ -119,15 +153,7 @@ impl State {
             }
         }
         self.cursor = Some(i);
-        self.tree_page = i / PAGE;
-        operation::scroll_to(
-            "archive-tree",
-            AbsoluteOffset {
-                x: 0.,
-                y: (i % PAGE).saturating_sub(2) as f32
-                    * if self.hits.is_some() { 51. } else { 35. },
-            },
-        )
+        self.scroll_tree(i)
     }
 }
 

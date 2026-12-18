@@ -58,7 +58,11 @@ pub(crate) enum Action {
     Query(String),
     Search,
     Cancel,
-    TreePage(usize),
+    TreeScroll(f32, f32),
+    TreeMode,
+    TreeExpand(bool),
+    TreeFilter(String),
+    ClassRefs(usize),
     Page(usize),
     Hex,
     Ready(u64, Result<Arc<Data>>),
@@ -99,7 +103,11 @@ pub(crate) struct State {
     searching: bool,
     hits: Option<Vec<Hit>>,
     partial: bool,
-    tree_page: usize,
+    flat: bool,
+    classes_only: bool,
+    branches: tree_ui::Branches,
+    viewport: Position,
+    pub(super) tree_filter: String,
     pub(super) page: usize,
     hex: bool,
     summary: bool,
@@ -520,33 +528,101 @@ impl State {
             move |r| msg(Action::Ready(id, r)),
         )
     }
+    pub(super) fn classes_view(&mut self, flat: bool) {
+        self.unified = true;
+        self.classes_only = true;
+        self.flat = flat;
+        self.viewport.offset = AbsoluteOffset::default();
+        self.hits = None;
+        self.cursor = None;
+        self.rebuild();
+    }
     fn rebuild(&mut self) {
         self.rows.clear();
         let mut seen = BTreeSet::new();
-        let mut count = self.classes.len();
-        if !self.classes.is_empty() && !self.expanded.contains("\0Classes/") {
-            self.rows.push("\0Classes/".into());
-            count = 0;
+        let input = self.tree_filter.trim();
+        let dex = input.strip_prefix("dex:");
+        let q = input
+            .strip_prefix('L')
+            .and_then(|v| v.strip_suffix(';'))
+            .unwrap_or(input)
+            .to_lowercase()
+            .replace('.', "/");
+        if self.branches.folders.is_empty() {
+            self.branches = tree_ui::Branches::index(
+                self.classes
+                    .keys()
+                    .chain(self.names.iter())
+                    .map(String::as_str),
+                "",
+            );
         }
-        for file in self.classes.keys().take(count).chain(self.names.iter()) {
-            let mut item = file.as_str();
-            for (i, _) in file.match_indices('/') {
-                let folder = &file[..=i];
-                if seen.insert(folder) {
-                    self.rows.push(folder.to_string())
+        for file in self
+            .classes
+            .keys()
+            .chain(self.names.iter().take(if self.classes_only {
+                0
+            } else {
+                self.names.len()
+            }))
+        {
+            if let Some(dex) = dex {
+                if file.split('/').nth(1) != Some(dex) {
+                    continue;
                 }
-                if !self.expanded.contains(folder) {
-                    item = "";
-                    break;
+            } else if !q.is_empty() && !file.to_lowercase().replace('.', "/").contains(&q) {
+                continue;
+            }
+            if !self.flat && q.is_empty() {
+                let mut visible = true;
+                for dir in self.branches.ancestors(file) {
+                    if seen.insert(dir) {
+                        self.rows.push(dir.into())
+                    }
+                    if !self.expanded.contains(dir) {
+                        visible = false;
+                        break;
+                    }
+                }
+                if !visible {
+                    continue;
                 }
             }
-            if !item.is_empty() && !item.ends_with('/') {
-                self.rows.push(item.to_string())
+            if !file.ends_with('/') {
+                self.rows.push(file.clone())
             }
         }
-        self.tree_page = self.tree_page.min(self.rows.len().saturating_sub(1) / PAGE);
+    }
+    fn scroll_tree(&mut self, i: usize) -> Task<Msg> {
+        let h = if self.hits.is_some() {
+            48.
+        } else {
+            tree_ui::HEIGHT
+        };
+        let y = i as f32 * h;
+        let height = if self.viewport.height > 0. {
+            self.viewport.height
+        } else {
+            260.
+        };
+        let offset = self.viewport.offset.y;
+        let total = self.hits.as_ref().map_or(self.rows.len(), Vec::len);
+        self.viewport.offset.y = if y < offset {
+            y
+        } else if y + h > offset + height {
+            y + h - height
+        } else {
+            offset
+        }
+        .min((total as f32 * h - height).max(0.));
+        operation::scroll_to("archive-tree", self.viewport.offset)
     }
     pub(super) fn select(&mut self, name: String, line: usize, path: PathBuf) -> Task<Msg> {
+        if self.classes_only {
+            self.classes_only = false;
+            self.flat = false;
+            self.rebuild();
+        }
         self.xml = None;
         self.inspector = None;
         let same = self.selected == name;
@@ -556,9 +632,9 @@ impl State {
         self.zoom = 0;
         self.clear_filter();
         if self.hits.is_none() && !self.rows.contains(&name) {
-            for (i, _) in name.match_indices('/') {
-                self.expanded.insert(name[..=i].into());
-            }
+            self.tree_filter.clear();
+            self.expanded
+                .extend(self.branches.ancestors(&name).map(str::to_string));
             self.rebuild();
         }
         self.cursor = if self.hits.is_none() {
@@ -566,9 +642,7 @@ impl State {
         } else {
             None
         };
-        if let Some(i) = self.cursor {
-            self.tree_page = i / PAGE
-        }
+
         self.selected = name.clone();
         self.page = line.saturating_sub(1) / PAGE;
         self.line = line.checked_sub(1);
@@ -595,15 +669,7 @@ impl State {
                 self.preview = None;
                 self.load(path, ReadJob::File(name))
             },
-            self.cursor.map_or_else(Task::none, |i| {
-                operation::scroll_to(
-                    "archive-tree",
-                    AbsoluteOffset {
-                        x: 0.,
-                        y: (i % PAGE).saturating_sub(2) as f32 * 35.,
-                    },
-                )
-            }),
+            self.cursor.map_or_else(Task::none, |i| self.scroll_tree(i)),
             operation::snap_to("archive-tabs", operation::RelativeOffset { x, y: 0. }),
         ])
     }
@@ -626,9 +692,12 @@ impl Explorer {
         if !s.classes.contains_key(&f) {
             return Task::none();
         }
-        let mut changed = false;
-        for (n, _) in f.match_indices('/') {
-            changed |= s.expanded.insert(f[..=n].into())
+        let mut changed = !s.tree_filter.is_empty() && !s.rows.contains(&f);
+        if changed {
+            s.tree_filter.clear();
+        }
+        for folder in s.branches.ancestors(&f) {
+            changed |= s.expanded.insert(folder.to_owned())
         }
         if changed {
             s.rebuild()
@@ -637,14 +706,7 @@ impl Explorer {
         let Some(i) = s.cursor else {
             return Task::none();
         };
-        s.tree_page = i / PAGE;
-        operation::scroll_to(
-            "archive-tree",
-            AbsoluteOffset {
-                x: 0.,
-                y: (i % PAGE).saturating_sub(3) as f32 * 35.,
-            },
-        )
+        s.scroll_tree(i)
     }
     pub(crate) fn archive_dragging(&self) -> bool {
         self.archive.drag.is_some()
@@ -673,6 +735,9 @@ impl App {
             self.explorer.archive.edge = 0;
         }
         let path = PathBuf::from(&self.apk);
+        if matches!(a, Key(_)) && self.explorer.is_editing() {
+            return Task::none();
+        }
         if matches!(a, Copy(_) | Resource(_) | Refs(_)) {
             self.explorer.selection.menu = None;
         }
@@ -685,6 +750,14 @@ impl App {
         let changed = self.tr("DexChanged");
         let s = &mut self.explorer.archive;
         match a {
+            Key(_)
+                if !s.open
+                    && (!s.unified && self.explorer.index.is_some()
+                        || self.explorer.dock.hidden
+                        || self.explorer.tools.report.is_some()) =>
+            {
+                return Task::none();
+            }
             Key(k) => return s.navigate(k),
             Copy(value) => return feedback::copy(value),
             Zoom(z) => s.zoom = z.clamp(-4, 4),
@@ -889,6 +962,12 @@ impl App {
                 e.relayout(true);
             }
             Show => {
+                if s.classes_only {
+                    s.classes_only = false;
+                    s.tree_filter.clear();
+                    s.flat = false;
+                    s.rebuild();
+                }
                 s.unified = true;
                 if let Some(saved) = &mut s.restore {
                     saved.open = true
@@ -952,6 +1031,12 @@ impl App {
                             if let Some(key) = s.resource.take() {
                                 return s.load(path, ReadJob::Resource(key));
                             }
+                            if !s.open
+                                && s.unified
+                                && let Some(id) = self.explorer.selected
+                            {
+                                return Task::batch([task, self.explorer.reveal_class(id)]);
+                            }
                             return task;
                         }
                         Data::Location(name, line) => return s.select(name.clone(), *line, path),
@@ -1001,7 +1086,7 @@ impl App {
                                 s.partial = partial;
                             }
                             s.cursor = None;
-                            s.tree_page = 0;
+                            s.viewport.offset = AbsoluteOffset::default();
                             return operation::scroll_to(
                                 "archive-tree",
                                 AbsoluteOffset { x: 0., y: 0. },
@@ -1136,7 +1221,7 @@ impl App {
                 s.cursor = None;
                 s.hits = None;
                 s.partial = false;
-                s.tree_page = 0;
+                s.viewport.offset = AbsoluteOffset::default();
                 s.query = q;
             }
             Search => {
@@ -1149,10 +1234,57 @@ impl App {
                 s.clear_filter();
                 s.resource = None
             }
-            TreePage(n) => {
+            TreeScroll(y, h) => {
+                s.viewport.offset.y = y;
+                s.viewport.height = h;
+            }
+            TreeFilter(q) => {
+                s.tree_filter = q;
                 s.cursor = None;
-                s.tree_page = n;
-                return operation::scroll_to("archive-tree", AbsoluteOffset { x: 0., y: 0. });
+                s.rebuild();
+                return s.scroll_tree(0);
+            }
+            TreeMode | TreeExpand(_) => {
+                match a {
+                    TreeMode => s.flat = !s.flat,
+                    TreeExpand(true) => s.expanded = s.branches.folders.clone(),
+                    _ => s.expanded.clear(),
+                }
+                if matches!(a, TreeExpand(_)) {
+                    s.tree_filter.clear()
+                }
+                s.rebuild();
+                s.cursor = None;
+                if matches!(a, TreeMode)
+                    && s.tree_filter.is_empty()
+                    && !s.open
+                    && let Some(id) = self.explorer.selected
+                {
+                    return self.explorer.reveal_class(id);
+                }
+                if s.open
+                    && matches!(a, TreeMode)
+                    && !s.flat
+                    && s.tree_filter.is_empty()
+                    && !s.selected.is_empty()
+                {
+                    s.expanded
+                        .extend(s.branches.ancestors(&s.selected).map(str::to_string));
+                    s.rebuild()
+                }
+                if s.open
+                    && let Some(i) = s.rows.iter().position(|p| p == &s.selected)
+                {
+                    s.cursor = Some(i);
+                    return s.scroll_tree(i);
+                }
+                return s.scroll_tree(0);
+            }
+            ClassRefs(id) => {
+                let symbol = format!("L{};", self.explorer.tab_name(id).replace('.', "/"));
+                self.explorer.archive.open = false;
+                let _ = self.tools_event(tools::Action::Symbol(symbol));
+                return self.tools_event(tools::Action::Lookup(true));
             }
             Page(n) => {
                 s.page = n;
@@ -1178,9 +1310,16 @@ impl App {
         use Action::*;
         let e = &self.explorer;
         let s = &e.archive;
-        let mut list = column![].spacing(3);
         let len = s.hits.as_ref().map_or(s.rows.len(), Vec::len);
-        for i in (s.tree_page * PAGE..len).take(PAGE) {
+        let height = if s.hits.is_some() {
+            48.
+        } else {
+            tree_ui::HEIGHT
+        };
+        let range = s.viewport.visible(len, height);
+        let mut list = column![space().height(range.start as f32 * height)].width(Fill);
+        let flat = s.flat || !s.tree_filter.trim().is_empty();
+        for i in range.clone() {
             if let Some(h) = s.hits.as_ref().and_then(|v| v.get(i)) {
                 list = list.push(
                     button(column![
@@ -1200,39 +1339,46 @@ impl App {
                 );
             } else {
                 let f = &s.rows[i];
-                if let Some(&id) = s.classes.get(f) {
-                    let label = e.tab_name(id);
-                    let button =
-                        button(text(short(label.rsplit('.').next().unwrap_or(label), 26)).size(13))
-                            .height(32)
-                            .width(Fill)
-                            .style(
-                                if e.selected == Some(id) && !s.open || s.cursor == Some(i) {
-                                    design::segment
-                                } else {
-                                    button::text
-                                },
-                            )
-                            .on_press(msg(Class(id)));
-                    list = list.push(
-                        mouse_area(tip(button, label))
-                            .on_right_press(palette::open(palette::Mode::Tab(id))),
-                    );
-                    continue;
-                }
+                let id = s.classes.get(f).copied();
                 let folder = f.ends_with('/');
-                let f_label = f.trim_start_matches('\0');
-                let name = f_label
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(f);
-                let name = if f == "\0Classes/" {
-                    self.tr("Classes")
+                let depth = if flat {
+                    0
                 } else {
-                    name
+                    s.branches.ancestors(f).count()
                 };
-                let (icon, color) = if folder {
+                let label = if f == "\0Classes/" {
+                    self.tr("Classes").to_owned()
+                } else if let Some(id) = id {
+                    let name = e.tab_name(id);
+                    if flat {
+                        name.into()
+                    } else {
+                        name.rsplit('.').next().unwrap_or(name).into()
+                    }
+                } else if flat {
+                    f.clone()
+                } else {
+                    let name = s.branches.label(f, "");
+                    if f.starts_with('\0') {
+                        name.replace('/', ".")
+                    } else {
+                        name.into()
+                    }
+                };
+                let (icon, color) = if let Some(c) =
+                    id.and_then(|id| e.index.as_ref()?.classes.get(id))
+                {
+                    (
+                        tree_ui::class_glyph(c),
+                        if c.is_interface {
+                            iced::color!(0xa387ef)
+                        } else if c.is_enum {
+                            iced::color!(0xe89862)
+                        } else {
+                            iced::color!(0x59b8a2)
+                        },
+                    )
+                } else if folder {
                     (design::OPEN_FILE, iced::color!(0xdca54b))
                 } else {
                     match f.rsplit('.').next().unwrap_or("") {
@@ -1245,100 +1391,110 @@ impl App {
                         _ => (design::DUP, iced::color!(0x679de6)),
                     }
                 };
-                let entry = button(
-                    row![
-                        space().width(
-                            (f.trim_end_matches('/').matches('/').count().min(7) * 9) as f32
-                        ),
-                        design::icon(icon).width(16).height(16).style(
-                            move |theme: &iced::Theme, _| {
-                                let mut tint = color;
-                                if !theme.extended_palette().is_dark {
-                                    tint.r *= 0.58;
-                                    tint.g *= 0.58;
-                                    tint.b *= 0.58;
-                                }
-                                iced::widget::svg::Style { color: Some(tint) }
-                            }
-                        ),
-                        text(format!(
-                            "{}{}",
-                            if folder {
-                                if s.expanded.contains(f) {
-                                    "▾ "
-                                } else {
-                                    "▸ "
-                                }
-                            } else {
-                                ""
-                            },
-                            short(name, ((e.panel_width() - 128.) / 7.).max(8.) as usize)
-                        ))
-                        .size(13)
-                        .wrapping(text::Wrapping::None)
-                    ]
-                    .spacing(4)
-                    .align_y(iced::Center),
-                )
-                .width(Fill)
-                .style(
-                    if s.cursor == Some(i) || s.open && s.cursor.is_none() && s.selected == *f {
-                        design::segment
+                let edited = id.is_some_and(|id| {
+                    e.edits.contains_key(&id) || e.dirty && e.selected == Some(id)
+                });
+                let active = s.cursor == Some(i)
+                    || s.cursor.is_none()
+                        && if s.open {
+                            s.selected == *f
+                        } else {
+                            id.is_some() && e.selected == id
+                        };
+                let mut line = row![
+                    tree_ui::guides(depth),
+                    text(if !folder {
+                        " "
+                    } else if s.expanded.contains(f) {
+                        "▾"
                     } else {
-                        button::text
-                    },
-                )
-                .on_press(msg(if folder {
-                    Folder(f.clone())
-                } else {
-                    Preview(f.clone())
-                }));
-                let entry: Element<Msg> = if folder {
-                    entry.into()
-                } else {
-                    row![
-                        mouse_area(container(text("⠿").size(16)).padding(4))
+                        "▸"
+                    })
+                    .width(10)
+                    .size(12),
+                    design::icon(icon)
+                        .width(15)
+                        .height(15)
+                        .style(move |theme: &Theme, _| iced::widget::svg::Style {
+                            color: Some(if edited {
+                                theme.palette().warning
+                            } else if theme.extended_palette().is_dark {
+                                color
+                            } else {
+                                iced::Color::from_rgb(
+                                    color.r * 0.64,
+                                    color.g * 0.64,
+                                    color.b * 0.64,
+                                )
+                            })
+                        }),
+                    text(short(
+                        &label,
+                        ((e.panel_width() - 80. - depth.min(10) as f32 * 12.) / 7.).max(5.)
+                            as usize
+                    ))
+                    .width(Fill)
+                    .size(13)
+                    .wrapping(text::Wrapping::None)
+                ]
+                .align_y(iced::Center)
+                .spacing(3);
+                if edited {
+                    line = line.push(text("●").size(10).style(|t: &Theme| text::Style {
+                        color: Some(t.palette().warning),
+                    }))
+                }
+                if id.is_none() && !folder {
+                    line = line.push(
+                        mouse_area(text("⠿").size(13))
                             .interaction(iced::mouse::Interaction::Grab)
                             .on_press(msg(Drag(f.clone()))),
-                        entry
-                    ]
-                    .align_y(iced::Center)
-                    .into()
-                };
-                if f.starts_with('\0') {
-                    let item = container(tip(entry, f_label))
-                        .height(32)
-                        .width(Fill)
-                        .clip(true);
-                    list = if let Some(&id) = s.classes.get(f) {
-                        list.push(
-                            mouse_area(item)
-                                .on_right_press(palette::open(palette::Mode::Class(id))),
-                        )
-                    } else {
-                        list.push(item)
-                    };
-                    continue;
+                    )
                 }
-                list = list.push(
-                    row![
-                        container(
-                            mouse_area(tip(entry, f)).on_right_press(msg(Menu(f.clone(), None)))
-                        )
-                        .width(Fill)
-                        .height(32)
-                        .clip(true),
-                        design::tool(design::DUP, self.tr("CopyPath"), Some(msg(Copy(f.clone())))),
-                        design::tool(
-                            "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
-                            self.tr("ExtractEntry"),
-                            Some(msg(Extract(f.clone())))
-                        )
-                    ]
-                    .align_y(iced::Center),
-                );
+                let entry = button(line)
+                    .height(height)
+                    .width(Fill)
+                    .padding([0, 4])
+                    .clip(true)
+                    .style(move |t, status| tree_ui::style(t, status, active))
+                    .on_press(msg(if let Some(id) = id {
+                        Class(id)
+                    } else if folder {
+                        Folder(f.clone())
+                    } else {
+                        Preview(f.clone())
+                    }));
+                let item = mouse_area(tip(entry, f.trim_start_matches('\0')));
+                list = list.push(if let Some(id) = id {
+                    item.on_right_press(palette::open(palette::Mode::Class(id)))
+                } else if f.starts_with('\0') {
+                    item
+                } else {
+                    item.on_right_press(msg(Menu(f.clone(), None)))
+                });
             }
         }
+        list = list.push(space().height((len - range.end) as f32 * height));
+        let top = (s.viewport.offset.y / height) as usize;
+        let sticky = s
+            .rows
+            .get(top)
+            .and_then(|f| f.trim_end_matches('/').rsplit_once('/'))
+            .map_or("", |(p, _)| p.trim_start_matches('\0'));
+        let caption = if sticky.is_empty() {
+            if s.classes_only {
+                format!("{} · {}", self.tr("Classes"), s.classes.len())
+            } else {
+                format!("{} · {}", self.tr("ScanFiles"), s.names.len())
+            }
+        } else if let Some((_, package)) = sticky
+            .strip_prefix("Classes/")
+            .and_then(|s| s.split_once('/'))
+        {
+            package.replace('/', ".")
+        } else {
+            sticky.to_string()
+        };
         let side = column![
             (!s.open && s.hits.is_some())
                 .then(|| button(self.tr("DeviceToolsClear")).on_press(msg(Query(String::new())))),
@@ -1346,12 +1502,61 @@ impl App {
                 .as_ref()
                 .is_some_and(Vec::is_empty)
                 .then(|| text(self.tr("CodeEmpty")).size(13)),
-            pager(s.tree_page, len, true),
+            s.hits.is_none().then(|| self
+                .clearable(
+                    self.tr(if s.classes_only {
+                        "ClassFilter"
+                    } else {
+                        "Filter"
+                    }),
+                    &s.tree_filter
+                )
+                .style(design::input)
+                .id("classes-filter")
+                .padding(5)
+                .on_submit_maybe(
+                    s.rows
+                        .first()
+                        .map(|p| msg(if let Some(id) = s.classes.get(p) {
+                            Class(*id)
+                        } else if p.ends_with('/') {
+                            Folder(p.clone())
+                        } else {
+                            Preview(p.clone())
+                        }))
+                )
+                .on_input(|q| msg(TreeFilter(q)))),
+            s.hits.is_none().then(|| row![
+                tip(
+                    text(short(
+                        &caption,
+                        ((e.panel_width() - 110.) / 7.).max(4.) as usize
+                    ))
+                    .size(12)
+                    .style(design::muted)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::None),
+                    sticky
+                ),
+                tree_ui::controls(
+                    self,
+                    s.flat,
+                    msg(TreeMode),
+                    msg(TreeExpand(true)),
+                    msg(TreeExpand(false))
+                )
+            ]
+            .align_y(iced::Center)),
             s.partial.then(|| text(self.tr("ArchivePartial")).size(12)),
-            scrollable(list)
-                .direction(Direction::Vertical(thin()))
-                .id("archive-tree")
-                .height(Fill)
+            scrollable(
+                container(list)
+                    .padding(iced::Padding::default().right(9))
+                    .width(Fill)
+            )
+            .on_scroll(|v| msg(TreeScroll(v.absolute_offset().y, v.bounds().height)))
+            .direction(Direction::Vertical(thin()))
+            .id("archive-tree")
+            .height(Fill)
         ]
         .spacing(6)
         .width(e.side_width())
@@ -1533,7 +1738,7 @@ impl App {
                         text(format!("{} / {}", part + 1, last + 1)),
                         button("›").on_press_maybe((*part < last).then_some(msg(Block(part + 1)))),
                         button("»").on_press(msg(Block(last))),
-                        pager(s.page, bytes.len().div_ceil(16), false),
+                        pager(s.page, bytes.len().div_ceil(16)),
                         button(self.tr("ExtractEntry")).on_press(msg(Extract(s.selected.clone())))
                     ]
                     .spacing(5)
@@ -1629,7 +1834,7 @@ impl App {
                     .on_press(msg(Summary)),
                 )
             }
-            body = body.push(bar.push(pager(s.page, count, false)).wrap());
+            body = body.push(bar.push(pager(s.page, count)).wrap());
             if let Some(n) = note {
                 body = body.push(text(format!("{} · {n}", self.tr("ArchiveError"))).size(12))
             }
@@ -1811,14 +2016,8 @@ impl App {
         .into()
     }
 }
-fn pager(page: usize, total: usize, side: bool) -> Element<'static, Msg> {
-    let go = |n| {
-        msg(if side {
-            Action::TreePage(n)
-        } else {
-            Action::Page(n)
-        })
-    };
+fn pager(page: usize, total: usize) -> Element<'static, Msg> {
+    let go = |n| msg(Action::Page(n));
     row![
         button("‹").on_press_maybe((page > 0).then_some(go(page.saturating_sub(1)))),
         text(format!(
@@ -1968,7 +2167,9 @@ pub(crate) fn keys(
     if status == iced::event::Status::Ignored
         && let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key:
-                iced::keyboard::Key::Named(k @ (ArrowDown | ArrowUp | ArrowLeft | ArrowRight | Enter)),
+                iced::keyboard::Key::Named(
+                    k @ (ArrowDown | ArrowUp | ArrowLeft | ArrowRight | Home | End | Enter),
+                ),
             modifiers,
             ..
         }) = event
@@ -2031,6 +2232,13 @@ impl App {
                 add("CodeRefs", Refs(key))
             }
         }
+        if line.is_none() && !f.ends_with('/') && !f.is_empty() {
+            add("NavOpenTab", Open(f.clone(), 0));
+            add(
+                "NavCopyName",
+                Copy(f.rsplit('/').next().unwrap_or(f).to_owned()),
+            );
+        }
         if s.tabs.contains(f) {
             add(
                 if s.pinned.contains(f) {
@@ -2043,8 +2251,6 @@ impl App {
             add("CloseTab", Close(f.clone()));
             add("CloseOthers", Only(f.clone(), false));
             add("CloseRight", Only(f.clone(), true))
-        } else if !f.ends_with('/') {
-            add("ArchiveFiles", Open(f.clone(), 0))
         }
         add("CopyPath", Copy(f.clone()));
         add("ExtractEntry", Extract(f.clone()));
@@ -2322,6 +2528,45 @@ mod tests {
         assert_eq!(app.explorer.archive.zoom, 0);
     }
     #[test]
+    fn compact_packages_virtual_navigation_and_recovery() {
+        let mut s = State::default();
+        for id in 0..100_000 {
+            s.classes.insert(
+                format!("\0Classes/classes.dex/com/example/app/C{id:05}.smali"),
+                id,
+            );
+        }
+        s.rebuild();
+        s.expanded = s.branches.folders.clone();
+        s.rebuild();
+        assert_eq!(s.rows.len(), 100_003);
+        assert_eq!(s.branches.label(&s.rows[2], ""), "com/example/app");
+        assert_eq!(s.branches.ancestors(&s.rows[3]).count(), 3);
+        let _ = s.navigate(Named::End);
+        assert_eq!(s.cursor, Some(s.rows.len() - 1));
+        let range = s.viewport.visible(s.rows.len(), tree_ui::HEIGHT);
+        assert!(range.len() < 64 && range.end == s.rows.len());
+        let _ = s.navigate(Named::ArrowLeft);
+        assert_eq!(s.cursor, Some(2));
+        let _ = s.navigate(Named::Home);
+        assert_eq!(s.cursor, Some(0));
+        s.tree_filter = "com.example.app.C98765".into();
+        s.rebuild();
+        assert_eq!(s.rows.len(), 1);
+        s.tree_filter.clear();
+        s.flat = true;
+        let json = serde_json::to_string(&s.save()).unwrap();
+        s.restore = Some(serde_json::from_str(&json).unwrap());
+        s.expanded.clear();
+        s.flat = false;
+        let _ = s.listed(PathBuf::new());
+        assert!(s.flat && s.rows.len() == 100_000);
+        assert!(
+            s.expanded
+                .contains("\0Classes/classes.dex/com/example/app/")
+        );
+    }
+    #[test]
     fn hex_tree_and_manifest() {
         assert_eq!(
             hex(b"\x00A~\xFF", 0).split_whitespace().last(),
@@ -2342,6 +2587,100 @@ mod tests {
             meta,
             ["activity · 1", "    Main", "service · 1", "    Test"]
         );
+    }
+    #[tokio::test]
+    async fn compact_obfuscated_classes_follow_selection() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("navigation.apk");
+        let classes = (0..490)
+            .map(|i| {
+                let flag = match i % 10 {
+                    1 => "abstract interface",
+                    3 => "abstract",
+                    5 => "enum",
+                    _ => "",
+                };
+                let letter = char::from(b'a' + (i % 10) as u8);
+                format!(
+                    ".class public {flag} Lcom/example/z{}/{letter};\n.super Ljava/lang/Object;\n",
+                    i / 10
+                )
+            })
+            .collect::<Vec<_>>();
+        let dex = pulse_dex::assemble(&classes).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("classes.dex", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&dex).unwrap();
+        zip.finish().unwrap();
+        let mut app = App::new();
+        app.session = None;
+        let _ = app.update(Msg::Dropped(path));
+        let task = app.update(Msg::Page(Explore));
+        finish(&mut app, task).await;
+        let idx = app.explorer.index.as_ref().unwrap();
+        let id = idx
+            .classes
+            .iter()
+            .position(|c| c.name == "com.example.z8.c")
+            .unwrap();
+        assert!(idx.classes.iter().any(|c| c.is_interface));
+        assert!(idx.classes.iter().any(|c| c.is_enum));
+        assert!(idx.classes.iter().any(|c| c.is_abstract && !c.is_interface));
+        let _ = app.archive_event(Action::TreeExpand(false));
+        let task = app.archive_event(Action::OpenClass(id, false));
+        finish(&mut app, task).await;
+        let s = &app.explorer.archive;
+        assert!(s.rows[s.cursor.unwrap()].ends_with("/z8/c.smali"));
+        assert!(s.viewport.offset.y > 0.);
+        let _ = app.archive_event(Action::TreeMode);
+        assert_eq!(app.explorer.archive.rows.len(), 490);
+        let _ = app.archive_event(Action::TreeFilter("com.example.z8.c".into()));
+        assert_eq!(app.explorer.archive.rows.len(), 1);
+        let _ = app.archive_event(Action::TreeFilter(String::new()));
+        let _ = app.archive_event(Action::TreeMode);
+        let s = &mut app.explorer.archive;
+        // Render the same nested layout from the top for a deterministic preview.
+        let _ = s.scroll_tree(0);
+        let task = app.archive_event(Action::OpenClass(2, false));
+        finish(&mut app, task).await;
+        let _ = app.archive_event(Action::TreeScroll(0., 400.));
+        if let Some(root) = std::env::var_os("PULSE_UI_PREVIEW") {
+            use iced::{Pixels, Renderer, Size};
+            use iced_runtime::{
+                UserInterface,
+                core::{
+                    mouse::Cursor,
+                    renderer::{Headless, Style},
+                },
+            };
+            let mut renderer = Renderer::new(design::UI, Pixels(16.));
+            let theme = design::theme(false);
+            let mut ui = UserInterface::build(
+                app.archive_tree(),
+                Size::new(300., 490.),
+                Default::default(),
+                &mut renderer,
+            );
+            ui.draw(
+                &mut renderer,
+                &theme,
+                &Style {
+                    text_color: theme.palette().text,
+                },
+                Cursor::Unavailable,
+            );
+            let pixels = renderer.screenshot(Size::new(300, 490), 1., theme.palette().background);
+            ::image::save_buffer(
+                PathBuf::from(root).join("classes.png"),
+                &pixels,
+                300,
+                490,
+                ::image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
     }
     #[tokio::test]
     async fn archive_hits_open_xml_and_original_code() {
@@ -2366,6 +2705,13 @@ mod tests {
         let task = app.update(Msg::Page(Explore));
         finish(&mut app, task).await;
         assert!(app.explorer.archive.classes.values().any(|id| *id == 0));
+        assert!(
+            app.explorer
+                .archive
+                .rows
+                .iter()
+                .any(|p| p.ends_with("demo/A.smali"))
+        );
         let _ = app.update(palette::open(palette::Mode::Quick));
         let _ = app.update(Msg::Palette(palette::Action::Query("layout/a".into())));
         let task = app.update(Msg::Palette(palette::Action::Accept));

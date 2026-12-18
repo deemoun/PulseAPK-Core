@@ -25,6 +25,7 @@ use settings_ui::Signing;
 mod i18n;
 mod startup_dialog;
 mod table;
+mod tree_ui;
 use iced::widget::{Column, pick_list};
 use pulse_workflows::{patch::Mode as PatchMode, reports::Report};
 use std::sync::Arc;
@@ -388,7 +389,7 @@ impl App {
             checkbox(self.settings.sign_apk)
                 .style(design::checkbox)
                 .label(self.tr("SignApk"))
-                .on_toggle(Msg::SignBuild),
+                .on_toggle_maybe(ready.then_some(Msg::SignBuild)),
             button(self.tr("MenuBuild")).on_press_maybe(ready.then_some(build))
         ]
         .align_y(iced::Center)
@@ -490,6 +491,10 @@ impl App {
                                     iced::keyboard::Key::Named(
                                         iced::keyboard::key::Named::ArrowDown
                                             | iced::keyboard::key::Named::ArrowUp
+                                            | iced::keyboard::key::Named::ArrowLeft
+                                            | iced::keyboard::key::Named::ArrowRight
+                                            | iced::keyboard::key::Named::Home
+                                            | iced::keyboard::key::Named::End
                                             | iced::keyboard::key::Named::Enter
                                             | iced::keyboard::key::Named::Delete
                                     )

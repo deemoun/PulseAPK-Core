@@ -541,3 +541,9 @@ RcLinks|Dependencies|Зависимости|Залежності|Dependencias|�
 RcFlutterDelta|Compare Flutter APKs|Сравнить Flutter APK|Порівняти Flutter APK|Comparar APK de Flutter|比较 Flutter APK|Flutter-APKs vergleichen|Comparer les APK Flutter|Comparar APKs Flutter|مقارنة تطبيقات Flutter
 RcSavings|Duplicate bytes before compression|Объём дубликатов до сжатия|Обсяг дублікатів до стиснення|Duplicados sin comprimir|未压缩重复数据|Duplikate vor Komprimierung|Doublons avant compression|Duplicatas sem compressão|حجم التكرار قبل الضغط
 RcLoss|Re-encoding may remove metadata or animation. JPEG quality|При перекодировании возможна потеря метаданных или анимации. Качество JPEG|Можлива втрата метаданих або анімації. Якість JPEG|Pueden perderse metadatos o animación. Calidad JPEG|可能丢失元数据或动画。JPEG 质量|Metadaten oder Animationen können verloren gehen. JPEG-Qualität|Perte possible de métadonnées ou d’animation. Qualité JPEG|Pode perder metadados ou animação. Qualidade JPEG|قد تُفقد بيانات أو حركة. جودة JPEG
+
+NavExpand|Expand all|Развернуть всё|Розгорнути все|Expandir todo|全部展开|Alle aufklappen|Tout développer|Expandir tudo|توسيع الكل
+NavCollapse|Collapse all|Свернуть всё|Згорнути все|Contraer todo|全部折叠|Alle zuklappen|Tout réduire|Recolher tudo|طي الكل
+NavCopyName|Copy name|Копировать имя|Копіювати ім’я|Copiar nombre|复制名称|Namen kopieren|Copier le nom|Copiar nome|نسخ الاسم
+NavOpenTab|Open in tab|Открыть во вкладке|Відкрити у вкладці|Abrir en pestaña|在标签页中打开|In Tab öffnen|Ouvrir dans un onglet|Abrir em aba|فتح في علامة تبويب
+ResetResources|Revert all resource edits|Сбросить правки ресурсов|Скинути правки ресурсів|Restaurar recursos|还原所有资源|Ressourcen zurücksetzen|Rétablir les ressources|Restaurar recursos|استعادة الموارد الأصلية

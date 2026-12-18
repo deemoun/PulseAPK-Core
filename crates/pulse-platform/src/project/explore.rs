@@ -23,6 +23,8 @@ pub struct Class {
     pub name: String,
     pub dex: usize,
     pub is_interface: bool,
+    pub is_abstract: bool,
+    pub is_enum: bool,
     ordinal: usize,
 }
 pub struct Index {
@@ -82,7 +84,7 @@ impl Index {
             remaining -= size;
             let path = dir.path().join(format!("{dex}.dex"));
             super::extract(&mut entry, &path, size)?;
-            let (descriptors, interfaces) = {
+            let (descriptors, class_flags) = {
                 let bytes = fs::read(&path)?;
                 let names = pulse_dex::DexFile::index(&bytes)?;
                 let version = std::str::from_utf8(bytes.get(4..7).ok_or("Truncated DEX header")?)?
@@ -102,7 +104,7 @@ impl Index {
                     .0
                     .iter()
                     .take(names.len())
-                    .map(|def| def[5] & 2 != 0)
+                    .map(|def| def[5])
                     .collect::<Vec<_>>();
                 if flags.len() != names.len() {
                     return Err("Truncated class definitions".into());
@@ -130,7 +132,9 @@ impl Index {
                     name,
                     dex,
                     ordinal,
-                    is_interface: interfaces[ordinal],
+                    is_interface: class_flags[ordinal] & 2 != 0,
+                    is_abstract: class_flags[ordinal] & 4 != 0,
+                    is_enum: class_flags[ordinal] & 0x40 != 0,
                 });
             }
             dex_names.push(name);

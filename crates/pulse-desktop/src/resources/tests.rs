@@ -17,8 +17,8 @@ fn stale_search_cannot_replace_filtered_files() {
     assert!(!app.resources.partial);
 }
 
-#[test]
-fn folders_filters_and_bookmarks() {
+#[tokio::test]
+async fn folders_filters_and_bookmarks() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tree.apk");
@@ -50,6 +50,30 @@ fn folders_filters_and_bookmarks() {
         s.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
         ["assets/", "res/", "AndroidManifest.xml", "classes.dex"]
     );
+    let mut app = App::new();
+    app.resources.lib = s.lib.clone();
+    app.resources.list();
+    use iced::keyboard::{Key, key::Named};
+    let key = |k| Event::Keyboard(Key::Named(k));
+    for k in [Named::Home, Named::ArrowRight, Named::ArrowDown] {
+        let _ = app.resource_event(key(k));
+    }
+    assert_eq!(
+        app.resources.rows[app.resources.cursor.unwrap()].0,
+        "assets/Фон.PNG"
+    );
+    let _ = app.resource_event(key(Named::ArrowLeft));
+    assert_eq!(app.resources.cursor, Some(0));
+    let _ = app.resource_event(Event::ExpandTree(true));
+    assert_eq!(app.resources.rows.len(), 7);
+    let _ = app.resource_event(key(Named::End));
+    assert_eq!(app.resources.cursor, Some(6));
+    let _ = app.resource_event(Event::ExpandTree(false));
+    assert_eq!(app.resources.rows.len(), 4);
+    let _ = app.resources.reveal_path("res/a.xml", "");
+    assert!(app.resources.rows.iter().any(|row| row.0 == "res/a.xml"));
+    let _ = app.lab_event(lab::Action::OpenMenu("res/b.xml".into()));
+    assert!(app.resources.selected.is_empty());
     s.folder = "res/".into();
     s.list();
     assert_eq!(s.rows.len(), 2);
@@ -586,6 +610,11 @@ async fn resource_ui_operations_and_restart() {
     let mut app = make();
     let task = app.ensure_resources();
     send(&mut app, task).await;
+    assert!(!app.resource_build_ready());
+    let _ = app.update(lab::send(lab::Action::Menu(6)));
+    assert!(app.resources.pending.is_none());
+    let _ = app.resource_action(Action::Build(true, false));
+    assert!(app.running.is_none());
     let _ = app.resource_event(Event::Toggle("assets/".into()));
     assert!(
         app.resources
@@ -620,9 +649,22 @@ async fn resource_ui_operations_and_restart() {
     send(&mut other, task).await;
     assert_eq!(other.resources.studio.changes, app.resources.studio.changes);
     assert!(other.resources.detail().unwrap().text.contains("new"));
+    assert!(app.resource_build_ready());
+    let _ = app.update(chrome::open(chrome::Popup::Build));
+    let task = app.update(lab::send(lab::Action::Menu(6)));
+    assert!(!app.resource_build_ready());
+    send(&mut app, task).await;
+    assert!(app.resource_build_ready());
+    assert!(app.resources.lab.popup.is_none());
+    let preview = app.resources.detail().unwrap().report.as_ref().unwrap();
+    assert_eq!(preview.kind, 6);
+    assert!(preview.heading.contains('→'));
+    assert!(preview.rows.iter().any(|row| row.0 == name));
+    let _ = app.resource_area(760.);
     let task = other.resource_action(Action::Revert(name.into()));
     send(&mut other, task).await;
     assert!(!other.resources.changed());
+    assert!(!other.resource_build_ready());
     assert!(other.resources.detail().unwrap().text.contains("old"));
     let task = other.resource_event(Event::Open("assets/settings.json".into(), None));
     send(&mut other, task).await;
@@ -1070,7 +1112,37 @@ fn responsive_resource_workspace() {
     app.resources.studio.ratio = 28;
     app.resources.list();
     let p = "res/layout/main.xml";
-    for screen in 0..8 {
+    for screen in 0..13 {
+        if screen >= 10 {
+            app.resources.lab.popup = None;
+            app.resources.studio.grid = true;
+            app.resources.group = 2;
+            app.resources.work.zoom = [56, 88, 176][screen - 10];
+            app.resources.content = None;
+            app.resources.rows = (0..PAGE)
+                .map(|i| {
+                    let name = format!("icon_{i:02}.png");
+                    let path = format!("assets/{name}");
+                    if i % 5 != 4 {
+                        let color = [64, 120 + (i as u8) * 2, 220, 255];
+                        app.resources.studio.thumbnails.insert(
+                            path.clone(),
+                            iced::widget::image::Handle::from_rgba(64, 64, color.repeat(64 * 64)),
+                        );
+                    }
+                    (path, name, None)
+                })
+                .collect();
+        }
+        if (8..=9).contains(&screen) {
+            app.resources.lab.popup = Some(chrome::Popup::Build);
+            if screen == 9 {
+                app.resources.studio.changes.insert(
+                    "assets/config.json".into(),
+                    Arc::new(br#"{"updated":true}"#.to_vec()),
+                );
+            }
+        }
         if screen == 1 {
             app.resources.studio.tabs = vec![
                 "AndroidManifest.xml".into(),
@@ -1145,6 +1217,35 @@ fn responsive_resource_workspace() {
             (1140, 740, "en-US"),
         ] {
             app.settings.selected_language = lang.into();
+            if screen >= 10 {
+                use iced::advanced::{
+                    layout::{Limits, Node},
+                    widget::Tree,
+                };
+                fn gallery(node: &Node) -> Option<&Node> {
+                    if node.children().len() == PAGE {
+                        Some(node)
+                    } else {
+                        node.children().iter().find_map(gallery)
+                    }
+                }
+                let mut view = app.resource_area(width as f32);
+                let mut tree = Tree::new(view.as_widget());
+                let layout = view.as_widget_mut().layout(
+                    &mut tree,
+                    &renderer,
+                    &Limits::new(Size::ZERO, Size::new(width as f32, height as f32)),
+                );
+                let grid = gallery(&layout).expect("gallery page");
+                for tile in grid.children() {
+                    assert!(
+                        tile.bounds().height >= f32::from(app.resources.work.zoom) + 20.,
+                        "collapsed tile: {:?}",
+                        tile.bounds()
+                    );
+                }
+                assert!(grid.bounds().height > height as f32);
+            }
             let theme = design::theme(width == 560);
             let mut ui = UserInterface::build(
                 app.resource_view(),
@@ -1176,6 +1277,37 @@ fn responsive_resource_workspace() {
                 },
                 cursor,
             );
+            if width == 730 && (8..=9).contains(&screen) {
+                use iced::mouse::{Button, Event as Mouse};
+                // Empty menu has one hint. Edited menu has Clear and Review above the three commands.
+                for action in 0..3 {
+                    messages.clear();
+                    let point = iced::Point::new(540., 61. + 32. * (action + screen - 7) as f32);
+                    let _ = ui.update(
+                        &[
+                            iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+                            iced::Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+                        ],
+                        Cursor::Available(point),
+                        &mut renderer,
+                        &mut clipboard,
+                        &mut messages,
+                    );
+                    if screen == 8 {
+                        assert!(messages.is_empty(), "{action}: {messages:?}")
+                    } else {
+                        assert!(
+                            messages.iter().any(|m| matches!(
+                                (action, m),
+                                (0, Msg::Resource(Event::Lab(lab::Action::Menu(6))))
+                                    | (1, Msg::SignBuild(_))
+                                    | (2, Msg::Resource(Event::Studio(Action::Build(_, false))))
+                            )),
+                            "{action}: {messages:?}"
+                        )
+                    }
+                }
+            }
             if width == 730 && (1..=3).contains(&screen) {
                 use iced::mouse::{Button, Event as Mouse};
                 let point = if screen == 1 {

@@ -943,6 +943,10 @@ impl App {
             Event::Filter(s) => {
                 e.filter = s;
                 e.filter();
+                if e.archive.unified {
+                    return self
+                        .archive_event(archive::Action::TreeFilter(self.explorer.filter.clone()));
+                }
                 return Task::batch([
                     operation::scroll_to(FILES, e.files.offset),
                     operation::scroll_to(browser::SIDE, e.browser.side.offset),
@@ -1040,7 +1044,7 @@ impl App {
             let active = e.selected == Some(id);
             let entry = button(
                 row![
-                    design::icon(browser::class_icon(class.is_interface))
+                    design::icon(tree_ui::class_glyph(class))
                         .width(17)
                         .height(17),
                     column![

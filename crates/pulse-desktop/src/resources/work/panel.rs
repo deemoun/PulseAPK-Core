@@ -118,7 +118,7 @@ impl App {
             }
         }
         if m == Review {
-            let ready = w.excluded.len() < report.rows.len();
+            let ready = self.resource_build_ready() && w.excluded.len() < report.rows.len();
             panel =
                 panel.push(self.build_controls(ready, send(Cmd::Reviewed(self.settings.sign_apk))))
         }

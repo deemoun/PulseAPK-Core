@@ -167,11 +167,21 @@ impl App {
         if self.running.is_some() || self.resources.locked() {
             return Task::none();
         }
-        if matches!(a, Menu(6)) && !self.save_editor() {
-            return Task::none();
+        if matches!(a, Menu(6) | ToolTab(6, false)) {
+            if !self.resource_build_ready() || !self.save_editor() || !self.resource_build_ready() {
+                if !self.resources.changed() && !self.explorer.has_changes() {
+                    self.resources.notice = self.tr("NoLocalChanges").into();
+                }
+                return Task::none();
+            }
+            // Recompute instead of reopening a cached report after Smali edits.
+            self.resources.close_tool();
+            let mode = Mode::Build(self.session.clone(), self.explorer.resource_inputs());
+            return self.resources.analyse(&self.apk, mode);
         }
         let hint = self.tr("ResQuery").to_owned();
         let s = &mut self.resources;
+        let row_height = s.row_height();
         let l = &mut s.lab;
         match a {
             Full => l.full = !l.full,
@@ -179,16 +189,7 @@ impl App {
             Hide => l.hidden = !l.hidden,
             Drawer => l.narrow_tree = !l.narrow_tree,
             CopyPath(p) => return iced::clipboard::write(p),
-            OpenMenu(p) => {
-                let folder = p.ends_with('/');
-                let task = if folder || s.selected == p && !s.lab.matrix {
-                    Task::none()
-                } else {
-                    self.resource_event(Event::Open(p.clone(), None))
-                };
-                self.resources.lab.popup = Some(super::chrome::Popup::Context(p));
-                return task;
-            }
+            OpenMenu(p) => l.popup = Some(super::chrome::Popup::Context(p)),
             TabRelease(p) => {
                 if let Some(from) = l.drag.take() {
                     if from != p {
@@ -271,7 +272,7 @@ impl App {
             Scroll(y) => {
                 if !s.studio.grid {
                     let old = l.offset;
-                    l.offset = (y / ROW_HEIGHT) as usize;
+                    l.offset = (y / row_height) as usize;
                     if old / 12 != l.offset / 12 {
                         return s.thumbs(&self.apk);
                     }
@@ -326,7 +327,6 @@ impl App {
                     1 => Mode::Resolve(query),
                     2 => Mode::References(query),
                     4 => Mode::Sizes,
-                    6 => Mode::Build(self.session.clone(), self.explorer.resource_inputs()),
                     7 => Mode::Validate,
                     _ => return self.resource_event(Event::Info),
                 };
@@ -426,7 +426,9 @@ impl App {
             order.extend(0..r.rows.len());
         }
         let mut head = row![
-            text(if r.heading.is_empty() {
+            text(if r.kind == 6 {
+                self.tr("ResBuild").to_owned()
+            } else if r.heading.is_empty() {
                 self.tr(MENU[r.kind]).to_owned()
             } else {
                 short(&r.heading, 72)
@@ -501,8 +503,13 @@ impl App {
         }
         column![
             head.align_y(iced::Center),
+            (r.kind == 6).then(|| text(&r.heading).size(14)),
             filters.wrap(),
-            scrollable(rows).height(Fill)
+            scrollable(rows).height(Fill),
+            (r.kind == 6).then(|| self.build_controls(
+                self.resource_build_ready() && !r.rows.is_empty(),
+                super::studio::act(super::Action::Build(self.settings.sign_apk, false))
+            ))
         ]
         .spacing(7)
         .height(Fill)

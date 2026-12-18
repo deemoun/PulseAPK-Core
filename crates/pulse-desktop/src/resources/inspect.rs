@@ -366,7 +366,8 @@ pub fn run(
                 report.add(&p, format!("⚠ {p} · {msg}"), 0);
             }
 
-            let mut total = std::fs::metadata(path).map_err(err)?.len();
+            let original = std::fs::metadata(path).map_err(err)?.len();
+            let mut total = original;
             for (p, b) in &changes {
                 cancel()?;
                 let (_, old, _) = files.get(p).ok_or_else(|| p.clone())?;
@@ -388,7 +389,12 @@ pub fn run(
                     new,
                 )
             }
-            report.heading = format!("APK ≈ {}", size(total))
+            report.heading = format!(
+                "APK   {} → ≈ {}   ({:+} B)",
+                size(original),
+                size(total),
+                i128::from(total) - i128::from(original)
+            )
         }
         Mode::Resolve(q) => {
             let t = catalog(cache, path, changes)?;

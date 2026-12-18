@@ -509,7 +509,12 @@ impl App {
                     .map(|g| wireframe(g, n))
             }
             Lookup(q) => return self.resource_lookup(q),
-            Build(sign, install) => return self.build_combined(sign, install),
+            Build(sign, install) => {
+                if !self.resource_build_ready() {
+                    return Task::none();
+                }
+                return self.build_combined(sign, install);
+            }
         }
         Task::none()
     }
