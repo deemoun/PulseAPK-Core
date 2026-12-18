@@ -18,3 +18,6 @@ tokio = { version = "1", features = ["process", "io-util", "macros", "rt-multi-t
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+
+[patch.crates-io]
+rust-apk = { path = "vendor/rust-apk" }

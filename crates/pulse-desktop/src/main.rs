@@ -441,6 +441,12 @@ impl App {
                 Subscription::none()
             },
             events,
+            if self.page == Page::Resources && self.resources.polling() {
+                iced::time::every(std::time::Duration::from_millis(350))
+                    .map(|_| resources::work::send(resources::work::Cmd::Pulse))
+            } else {
+                Subscription::none()
+            },
             if self.page == Page::Resources
                 && self.menu.is_none()
                 && !self.show_prompt()
@@ -448,6 +454,15 @@ impl App {
                 && self.running.is_none()
             {
                 iced::event::listen_with(|ev, status, _| match ev {
+                    iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                        Some(resources::work::send(resources::work::Cmd::Mods(m)))
+                    }
+                    iced::Event::Window(iced::window::Event::FileHovered(_)) => {
+                        Some(resources::work::send(resources::work::Cmd::Hover(true)))
+                    }
+                    iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
+                        Some(resources::work::send(resources::work::Cmd::Hover(false)))
+                    }
                     iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
                         repeat: false,
@@ -1051,6 +1066,7 @@ impl App {
             }
             Msg::Page(page) => return self.navigate(page),
             Msg::Dropped(path) => {
+                self.resources.end_hover();
                 if path.is_dir() {
                     self.select_folder(path.display().to_string());
                     if self.page != Reports {

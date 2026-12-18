@@ -1,0 +1,50 @@
+[package]
+name = "rust-apk"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Build, align, sign, verify, and inspect Android APKs in pure Rust"
+license = "Apache-2.0 OR MIT"
+readme = "README.md"
+keywords = ["android", "apk", "apksigner", "zipalign", "manifest"]
+categories = ["development-tools::build-utils", "encoding", "parser-implementations"]
+exclude = ["tools/", "REVIEW.md", ".oracles.env"]
+
+[lib]
+name = "apk"
+
+[features]
+default = ["keystore"]
+# PBES2 PEM files may use the older PBKDF2-HMAC-SHA1 PRF.
+keystore = ["dep:p12-keystore", "dep:jks", "pkcs8/encryption", "pkcs8/sha1-insecure"]
+
+[dependencies]
+base64 = "0.23"
+binrw = "0.15"
+bitflags = "2"
+cms = "0.3.0-pre.1"
+der = { version = "0.8", features = ["alloc", "ber", "derive", "oid"] }
+goblin = { version = "0.10", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
+jks = { version = "0.3", default-features = false, optional = true }
+nutype = "0.8"
+p12-keystore = { version = "0.4", optional = true }
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+p384 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+pem-rfc7468 = { version = "1", features = ["alloc"] }
+pkcs1 = "0.8.0-rc.5"
+pkcs8 = { version = "0.11", features = ["alloc"] }
+quick-xml = "0.42"
+rsa = "0.10.0-rc.19"
+sha1 = { version = "0.11", features = ["oid"] }
+sha2 = { version = "0.11", features = ["oid"] }
+signature = "3"
+spki = { version = "0.8", features = ["alloc"] }
+tempfile = "3.20"
+thiserror = "2"
+x509-cert = "0.3"
+zeroize = "1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[build-dependencies]
+proc-macro2 = "1"
+quote = "1"

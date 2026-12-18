@@ -179,6 +179,21 @@ pub fn preview(p: &str, s: &str, t: &Catalog) -> Option<String> {
     let root = doc.root_element();
     let mut out = String::new();
     let (w, h) = match root.tag_name().name() {
+        "resources" if root.children().any(|n| n.has_tag_name("color")) => {
+            let mut count = 0;
+            for n in root.children().filter(|n| n.has_tag_name("color")).take(12) {
+                let value = color(n.text().unwrap_or("").trim(), t, "#808080");
+                let name = escape(attr(n, "name"));
+                let y = count * 26;
+                let _ = write!(
+                    out,
+                    "<rect x='0' y='{y}' width='34' height='22' fill='{value}'/><text x='43' y='{}' fill='#86bce3' font-size='13'>{name}</text>",
+                    y + 16
+                );
+                count += 1
+            }
+            (320, count * 26)
+        }
         "vector" | "shape" => {
             drawable(root, t, &mut out);
             (192, 112)
@@ -232,4 +247,31 @@ pub fn preview(p: &str, s: &str, t: &Catalog) -> Option<String> {
     Some(format!(
         "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'>{out}</svg>"
     ))
+}
+
+pub(super) fn live(p: &str, s: &str) -> Option<iced::widget::svg::Handle> {
+    if s.len() > 512 << 10 {
+        return None;
+    }
+    let svg = if p.ends_with(".svg") {
+        let doc = roxmltree::Document::parse(s).ok()?;
+        if doc.root_element().tag_name().name() != "svg"
+            || doc.descendants().any(|n| {
+                n.is_element()
+                    && (matches!(
+                        n.tag_name().name(),
+                        "image" | "script" | "foreignObject" | "style" | "use"
+                    ) || n.attributes().any(|a| {
+                        a.name() == "href"
+                            || a.value().contains("url(") && !a.value().contains("url(#")
+                    }))
+            })
+        {
+            return None;
+        }
+        s.to_owned()
+    } else {
+        preview(p, s, &Catalog::default())?
+    };
+    Some(iced::widget::svg::Handle::from_memory(svg.into_bytes()))
 }

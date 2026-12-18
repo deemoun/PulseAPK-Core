@@ -3,6 +3,8 @@ fn request(path: &Path, mode: Mode) -> Request {
     let lib = Arc::new(reader::run(path.to_owned(), Job::Load, Control::default()).unwrap());
     let Output::Library(l) = &*lib else { panic!() };
     Request {
+        page: 0,
+        progress: Default::default(),
         mode,
         path: path.to_owned(),
         lib: lib.clone(),
@@ -84,6 +86,7 @@ fn batch_preview_export_duplicates_and_locales() {
         &[p.to_owned()].into(),
         &out,
         &Control::default(),
+        &AtomicU64::default(),
     )
     .unwrap();
     assert_eq!(assets::read(&out, p).unwrap(), b"hello everyone");
@@ -93,7 +96,8 @@ fn batch_preview_export_duplicates_and_locales() {
             &changes,
             &["../x".to_owned()].into(),
             &d.path().join("bad.zip"),
-            &Control::default()
+            &Control::default(),
+            &AtomicU64::default()
         )
         .is_err()
     );
@@ -276,7 +280,7 @@ fn external_and_drop_preview_keep_original_untouched() {
     req.p = name.into();
     req.source = "hello world".into();
     req.external = Arc::new(Report {
-        external: Some(tmp.into_temp_path()),
+        external: Some(Arc::new(tmp.into_temp_path())),
         ..Report::default()
     });
     let report = req.run(None).unwrap();
@@ -337,8 +341,19 @@ async fn workspace_preview_apply_then_undo() {
         dispatch(&mut app, Event::Work(c)).await;
     }
     assert!(!app.resources.changed());
+    dispatch(
+        &mut app,
+        Event::Work(Cmd::Exclude("assets/flutter_assets/assets/a.txt".into())),
+    )
+    .await;
     dispatch(&mut app, Event::Work(Cmd::Apply)).await;
-    assert_eq!(app.resources.studio.changes.len(), 4);
+    assert_eq!(app.resources.studio.changes.len(), 3);
+    assert!(
+        !app.resources
+            .studio
+            .changes
+            .contains_key("assets/flutter_assets/assets/a.txt")
+    );
     dispatch(&mut app, Event::Studio(Action::Undo)).await;
     assert!(!app.resources.changed());
     let name = "assets/flutter_assets/assets/en.json".to_string();
@@ -352,4 +367,261 @@ async fn workspace_preview_apply_then_undo() {
         app.resources.studio.editor.as_ref().unwrap().text(),
         "world"
     );
+}
+
+#[test]
+fn translations_nested_escapes_and_metadata() {
+    let json = r#"{"a/b":{"t~":[0,"hello"],"@hint":"skip"},"@note":{"a":"skip"}}"#;
+    let mut cells = assets::fields("en.arb", json);
+    assert_eq!(cells.len(), 1);
+    let c = &mut cells[0];
+    assert_eq!(c.name, "a~1b/t~0/1");
+    c.text = "привет".into();
+    let out: serde_json::Value =
+        serde_json::from_str(&assets::update_field(json, c).unwrap()).unwrap();
+    assert_eq!(out["a/b"]["t~"][1], "привет");
+    assert_eq!(out["@note"]["a"], "skip");
+}
+#[test]
+fn translation_transfer_and_compare() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    for ext in ["csv", "json"] {
+        let file = root.path().join(format!("out.{ext}"));
+        request(&apk, TranslationsOut)
+            .run(Some(file.clone()))
+            .unwrap();
+        let raw = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, raw.replace("world", "bonjour")).unwrap();
+        let edits = request(&apk, TranslationsIn)
+            .run(Some(file.clone()))
+            .unwrap()
+            .changes
+            .unwrap();
+        assert_eq!(edits.len(), 2);
+        assert!(
+            edits
+                .values()
+                .all(|v| std::str::from_utf8(v).unwrap().contains("bonjour"))
+        );
+        std::fs::write(&file, raw.replace("title", "missing")).unwrap();
+        assert!(request(&apk, TranslationsIn).run(Some(file)).is_err());
+    }
+    let mut req = request(&apk, TranslateTable);
+    req.find.clear();
+    req.value.clear();
+    let table = req.run(None).unwrap().table;
+    assert_eq!(table[1], ["title", "world", "world"]);
+}
+#[test]
+fn raster_transform_and_gallery() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let mut req = request(&apk, Transform);
+    req.p = format!("{ROOT}icon.png");
+    req.find = "8x5 90 ↔ ↕".into();
+    req.value = "1,2,8,6".into();
+    let result = req.run(None).unwrap();
+    let img = assets::image(&result.changes.unwrap()[&format!("{ROOT}icon.png")]).unwrap();
+    assert_eq!((img.width(), img.height()), (5, 8));
+    let gallery = request(&apk, Gallery).run(None).unwrap();
+    assert_eq!(gallery.thumbs.len(), 2);
+    assert!(render::live("foo.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>").is_some());
+    assert!(render::live("foo.svg", "<svg><image href='file:///a'/></svg>").is_none());
+    assert!(render::live("shape.xml", "<shape/>").is_some())
+}
+#[test]
+fn differences_include_both_sides() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let mut req = request(&apk, Diff);
+    req.edits
+        .insert(format!("{ROOT}assets/a.txt"), Arc::new(b"current".to_vec()));
+    let diff = req.run(Some(apk)).unwrap();
+    assert!(
+        diff.rows
+            .iter()
+            .any(|(_, v)| v.starts_with('-') && v.contains("current"))
+    );
+    assert!(
+        diff.rows
+            .iter()
+            .any(|(_, v)| v.starts_with('+') && v.contains("hello world"))
+    );
+}
+#[test]
+fn streamed_cross_boundary_match_and_cancel() {
+    let mut buf = vec![0; 65535];
+    buf.extend_from_slice("мир".as_bytes());
+    let stop = Control::default();
+    assert!(extra::contains(buf.as_slice(), "мир", &stop).unwrap());
+    stop.cancel();
+    assert!(extra::contains(buf.as_slice(), "мир", &stop).is_err());
+}
+#[test]
+fn restored_history_is_bound_to_apk() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let digest = pulse_platform::project::repack::fingerprint(&apk).unwrap();
+    let key = format!("{ROOT}assets/a.txt");
+    let mut edits = Changes::new();
+    for text in ["first", "second"] {
+        let job = Job::Modify(
+            key.clone(),
+            assets::Op::Text(text.into()),
+            edits,
+            digest.clone(),
+            Some(root.path().to_owned()),
+        );
+        let Output::Changed(next) = reader::run(apk.clone(), job, Control::default()).unwrap()
+        else {
+            panic!()
+        };
+        edits = next;
+    }
+    let Output::Library(lib) =
+        reader::run(apk, Job::Resume(root.path().to_owned()), Control::default()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(lib.restored[&key].as_slice(), b"second");
+    assert_eq!(lib.revisions[0][&key].as_slice(), b"first");
+    assert!(lib.revisions[1].is_empty());
+}
+#[test]
+fn replace_over_512_members() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let mut zip =
+        zip::ZipWriter::new_append(File::options().read(true).write(true).open(&apk).unwrap())
+            .unwrap();
+    for n in 0..520 {
+        zip.start_file(
+            format!("assets/batch-{n}.txt"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"world").unwrap()
+    }
+    zip.finish().unwrap();
+    let req = request(&apk, Replace);
+    let progress = req.progress.clone();
+    assert_eq!(req.run(None).unwrap().changes.unwrap().len(), 524);
+    assert!(progress.load(Ordering::Relaxed) > 520)
+}
+#[test]
+#[ignore = "requires PULSE_LOCALSEND_APK"]
+fn real_flutter_editors() {
+    let apk = PathBuf::from(std::env::var_os("PULSE_LOCALSEND_APK").unwrap());
+    let mut req = request(&apk, Font);
+    let Output::Library(l) = req.lib.as_ref() else {
+        panic!()
+    };
+    req.p = l
+        .files
+        .iter()
+        .find(|f| f.path.ends_with(".ttf"))
+        .unwrap()
+        .path
+        .clone();
+    req.value = "44".into();
+    assert_eq!(req.run(None).unwrap().images.len(), 1);
+    let info = request(&apk, Flutter).run(None).unwrap();
+    assert!(info.rows.iter().any(|(_, v)| v.contains("NOTICES")));
+    assert!(info.rows.iter().any(|(_, v)| v.contains("Ubuntu")));
+    assert!(!request(&apk, Gallery).run(None).unwrap().thumbs.is_empty());
+}
+#[test]
+#[ignore = "requires PULSE_STRESS_APK"]
+fn streaming_large_archive() {
+    let path = PathBuf::from(std::env::var_os("PULSE_STRESS_APK").unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("out.zip");
+    let mut req = request(&path, Export);
+    req.selected.insert("assets/stress.bin".into());
+    req.run(Some(dest.clone())).unwrap();
+    let mut z = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
+    let mut f = z.by_name("assets/stress.bin").unwrap();
+    assert!(std::io::copy(&mut f, &mut std::io::sink()).unwrap() > 512 << 20);
+    let r = request(&path, Replace).run(None).unwrap();
+    assert!(r.rows.iter().any(|(p, _)| p == "assets/after.txt"));
+}
+
+#[test]
+fn range_selection_and_session_filters() {
+    let mut app = App::new();
+    app.resources.rows = ["a", "dir/", "b", "c"]
+        .map(|p| (p.into(), p.into(), None))
+        .to_vec();
+    let _ = app.resource_work_event(Cmd::Select("a".into()));
+    let _ = app.resource_work_event(Cmd::Range("c".into()));
+    assert_eq!(
+        app.resources.work.selected,
+        ["a", "b", "c"].map(String::from).into()
+    );
+    app.resources
+        .studio
+        .changes
+        .insert("b".into(), Arc::new(vec![1]));
+    let _ = app.resource_work_event(Cmd::Filter(2));
+    assert_eq!(app.resources.rows.len(), 1);
+    assert_eq!(app.resources.rows[0].0, "b");
+    assert!(
+        render::live(
+            "res/values/colors.xml",
+            r#"<resources><color name="test">#123456</color></resources>"#
+        )
+        .is_some()
+    );
+}
+#[test]
+fn explicit_engine_metadata_and_font_map() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let mut edits = Changes::new();
+    let p = format!("{ROOT}FontManifest.json");
+    edits.insert(
+        p.clone(),
+        Arc::new(
+            br#"[{"family":"Example","fonts":[{"asset":"a.ttf","style":"italic","weight":700}]}]"#
+                .to_vec(),
+        ),
+    );
+    let mut out = Report::default();
+    bundle::fonts(&apk, &edits, &[p].into(), &mut out).unwrap();
+    assert!(out.rows.iter().any(|r| r.1.contains("⚠ 700 italic")));
+    let mut zip =
+        zip::ZipWriter::new_append(File::options().read(true).write(true).open(&apk).unwrap())
+            .unwrap();
+    zip.start_file(
+        format!("{ROOT}flutter.version.json"),
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(br#"{"engineRevision":"f6344b75dcf861d8bf1f1322780b8811f982e31a"}"#)
+        .unwrap();
+    zip.finish().unwrap();
+    let info = request(&apk, Flutter).run(None).unwrap();
+    assert!(info.rows.iter().any(|(_, label)| label.contains("3.22.0")));
+}
+
+#[test]
+#[ignore = "requires PULSE_STRESS_APK and PULSE_UNITY_STRESS"]
+fn large_single_and_nested() {
+    let path = PathBuf::from(std::env::var_os("PULSE_STRESS_APK").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("large.bin");
+    reader::run(
+        path,
+        Job::Save("assets/stress.bin".into(), dest.clone(), None),
+        Control::default(),
+    )
+    .unwrap();
+    assert_eq!(dest.metadata().unwrap().len(), 513 << 20);
+    let unity = PathBuf::from(std::env::var_os("PULSE_UNITY_STRESS").unwrap());
+    let job = Job::File("assets/bin/Data/data.unity3d!/level0".into(), None);
+    let Output::Detail(d) = reader::run(unity, job, Control::default()).unwrap() else {
+        panic!()
+    };
+    assert!(d.doc.is_some() || !d.text.is_empty())
 }

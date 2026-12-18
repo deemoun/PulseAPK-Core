@@ -73,6 +73,7 @@ pub(crate) enum Action {
     Select(usize),
     Page(usize),
     Channel(usize, u8),
+    Preset(u32),
     Apply,
     Pick(u8),
     Picked(u64, Option<Op>),
@@ -262,7 +263,7 @@ impl App {
         if s.studio.editor.is_some()
             && !matches!(
                 a,
-                Text(_) | Channel(..) | Apply | Preview | Switch(_) | Switched(..)
+                Text(_) | Preset(_) | Channel(..) | Apply | Preview | Switch(_) | Switched(..)
             )
         {
             return Task::none();
@@ -301,6 +302,11 @@ impl App {
                     s.studio.editor = Some(text_editor::Content::with_text(&c.text));
                     s.studio.value = Some(c);
                     s.studio.panel = Panel::Edit
+                }
+            }
+            Preset(n) => {
+                if let Some(e) = &mut s.studio.editor {
+                    *e = text_editor::Content::with_text(&format!("#{n:08X}"))
                 }
             }
             Channel(i, v) => {
@@ -559,6 +565,31 @@ impl App {
                             container(space().width(Fill).height(40))
                                 .style(move |_| container::Style::default().background(color)),
                         );
+                        let mut palette =
+                            row![text(format!("#{n:08X}")).font(design::CODE).size(12)].spacing(4);
+                        for n in [
+                            0xff000000u32,
+                            0xffffffff,
+                            0xffe53935,
+                            0xfffb8c00,
+                            0xffffd600,
+                            0xff43a047,
+                            0xff00acc1,
+                            0xff1e88e5,
+                            0xff8e24aa,
+                        ] {
+                            let [_, r, g, b] = n.to_be_bytes();
+                            palette = palette.push(
+                                button(space().width(18).height(18))
+                                    .padding(2)
+                                    .style(move |_, _| {
+                                        iced::widget::button::Style::default()
+                                            .with_background(iced::Color::from_rgb8(r, g, b))
+                                    })
+                                    .on_press(act(Preset(n))),
+                            )
+                        }
+                        body = body.push(palette.wrap());
                         for (i, v) in [b, g, r, a].into_iter().enumerate().rev() {
                             body = body.push(
                                 row![
@@ -569,6 +600,21 @@ impl App {
                                 .spacing(6),
                             )
                         }
+                    }
+                }
+                if t.value.is_none()
+                    && (self.resources.selected.ends_with(".svg")
+                        || group(5, &self.resources.selected))
+                {
+                    let source = editor.text();
+                    if let Some(h) = render::live(&self.resources.selected, &source) {
+                        body = body.push(iced::widget::svg(h).width(Fill).height(122))
+                    } else if let Err(e) = roxmltree::Document::parse(&source) {
+                        body = body.push(
+                            text(e.to_string())
+                                .size(12)
+                                .style(iced::widget::text::danger),
+                        )
                     }
                 }
                 body = body.push(
@@ -736,6 +782,17 @@ impl App {
         Some(body.into())
     }
 }
+pub(super) fn wheel(z: u16, delta: iced::mouse::ScrollDelta) -> Msg {
+    let step = match delta {
+        iced::mouse::ScrollDelta::Lines { y, .. } => y * 9.,
+        iced::mouse::ScrollDelta::Pixels { y, .. } => y * 0.3,
+    };
+    lab::send(lab::Action::Zoom(
+        (z as f32 * (step.clamp(-30., 30.) / 100. + 1.))
+            .round()
+            .clamp(10., 800.) as u16,
+    ))
+}
 pub fn picture(handle: Handle, zoom: u16, dimensions: Option<(u32, u32)>) -> Element<'static, Msg> {
     static TILE: std::sync::OnceLock<Handle> = std::sync::OnceLock::new();
     let tile = TILE
@@ -753,9 +810,12 @@ pub fn picture(handle: Handle, zoom: u16, dimensions: Option<(u32, u32)>) -> Ele
     {
         let z = zoom as f32 / 100.;
         scrollable(
-            iced::widget::image(handle)
-                .width(w as f32 * z)
-                .height(h as f32 * z),
+            iced::widget::mouse_area(
+                iced::widget::image(handle)
+                    .width(w as f32 * z)
+                    .height(h as f32 * z),
+            )
+            .on_scroll(move |delta| wheel(zoom, delta)),
         )
         .direction(iced::widget::scrollable::Direction::Both {
             vertical: Default::default(),

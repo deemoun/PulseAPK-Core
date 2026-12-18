@@ -1,7 +1,7 @@
 //! On-demand reports and transactional batch edits for the current APK.
 use super::*;
 use iced::widget::image::Handle;
-use pulse_platform::project::repack::{self, Changes};
+use pulse_platform::project::repack::Changes;
 use std::{collections::BTreeMap, fs::File, io::Write, path::Path};
 type R<T> = std::result::Result<T, String>;
 const ROOT: &str = "assets/flutter_assets/";
@@ -12,6 +12,13 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
+    Transform,
+    Font,
+    TranslateTable,
+    TranslationsIn,
+    TranslationsOut,
+    Diff,
+    Gallery,
     Flutter,
     Manifest,
     Locales,
@@ -30,6 +37,13 @@ use Mode::*;
 impl Mode {
     pub(super) fn title(self) -> &'static str {
         match self {
+            Transform => "TransformImage",
+            Font => "FontSample",
+            TranslateTable => "LocaleTable",
+            TranslationsIn => "LocaleImport",
+            TranslationsOut => "LocaleExport",
+            Diff => "ResourceDiff",
+            Gallery => "FlutterGallery",
             Flutter => "FlutterDashboard",
             Manifest => "FlutterManifest",
             Locales => "FlutterLocales",
@@ -50,12 +64,16 @@ impl Mode {
 pub(crate) struct Report {
     rows: Vec<(String, String)>,
     partial: bool,
+    thumbs: BTreeMap<String, Handle>,
     keys: BTreeMap<(String, String), String>,
     changes: Option<Changes>,
     images: Vec<Handle>,
     shares: BTreeMap<usize, f32>,
     sections: Vec<(&'static str, usize)>,
-    external: Option<tempfile::TempPath>,
+    external: Option<Arc<tempfile::TempPath>>,
+    stamp: Option<(std::time::SystemTime, u64)>,
+    table: Vec<[String; 3]>,
+    cards: Vec<String>,
 }
 impl Report {
     fn add(&mut self, p: &str, title: impl Into<String>) {
@@ -69,6 +87,15 @@ impl Report {
 #[derive(Default)]
 pub(super) struct Work {
     pub mode: Option<Mode>,
+    pub mods: iced::keyboard::Modifiers,
+    pub hover: bool,
+    pub pinned: bool,
+    pub hash: (u64, String),
+    pub anchor: String,
+    pub filter: u8,
+    pub toast: Option<(std::time::Instant, String)>,
+    excluded: BTreeSet<String>,
+    progress: Arc<AtomicU64>,
     section: usize,
     report: Arc<Report>,
     find: String,
@@ -83,6 +110,14 @@ pub(super) struct Work {
 #[derive(Clone, Debug)]
 pub(crate) enum Cmd {
     Show(Mode),
+    Pulse,
+    Hash(u64, String),
+    Mods(iced::keyboard::Modifiers),
+    Hover(bool),
+    Pin,
+    Range(String),
+    Filter(u8),
+    Exclude(String),
     Section(usize),
     Close,
     Quick,
@@ -116,31 +151,77 @@ fn bytes(path: &Path, edits: &Changes, p: &str) -> R<Vec<u8>> {
     }
 }
 mod bundle;
+pub(super) fn fingerprint(path: &Path, stop: &Control) -> R<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = File::open(path).map_err(err)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        checked(stop)?;
+        let n = f.read(&mut buf).map_err(err)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", h.finalize()))
+}
+mod extra;
 use bundle::{flutter, variants};
 pub(super) use bundle::{image_file, manifest};
+pub(super) use extra::free;
 fn export(
     path: &Path,
     edits: &Changes,
     selected: &BTreeSet<String>,
     dest: &Path,
     stop: &Control,
+    progress: &AtomicU64,
 ) -> R<()> {
     let mut temp =
         tempfile::NamedTempFile::new_in(dest.parent().ok_or("Invalid path")?).map_err(err)?;
     let mut zip = zip::ZipWriter::new(temp.as_file_mut());
     let mut original = zip::ZipArchive::new(File::open(path).map_err(err)?).map_err(err)?;
-    let mut budget = 512usize << 20;
+    let mut budget = extra::free(dest.parent().ok_or("Invalid path")?)?.saturating_sub(1 << 20);
+    let mut expected = 0u64;
+    for p in selected {
+        checked(stop)?;
+        expected = expected.saturating_add(if let Some(b) = edits.get(p) {
+            b.len() as u64
+        } else {
+            original.by_name(p).map_err(err)?.size()
+        });
+    }
+    if expected > budget {
+        return Err(format!("ZIP: {} > {}", size(expected), size(budget)));
+    }
     for p in selected {
         checked(stop)?;
         if p.contains(['\\', ':', '\0']) || p.split('/').any(|s| matches!(s, "" | "." | "..")) {
             return Err(format!("Invalid ZIP path: {p}"));
         }
 
-        zip.start_file(p.as_str(), zip::write::SimpleFileOptions::default())
+        let opts = zip::write::SimpleFileOptions::default();
+        let n = if let Some(b) = edits.get(p) {
+            b.len() as u64
+        } else {
+            original.by_name(p).map_err(err)?.size()
+        };
+        let opts = if n >= 64 << 20 {
+            opts.compression_method(zip::CompressionMethod::Stored)
+        } else {
+            opts
+        };
+        zip.start_file(p.as_str(), opts.large_file(n >= u32::MAX as u64))
             .map_err(err)?;
         if let Some(b) = edits.get(p) {
-            budget = budget.checked_sub(b.len()).ok_or("512 MiB")?;
-            zip.write_all(b).map_err(err)?;
+            for block in b.chunks(65536) {
+                checked(stop)?;
+                budget = budget.checked_sub(block.len() as u64).ok_or("Disk full")?;
+                zip.write_all(block).map_err(err)?;
+                progress.fetch_add(block.len() as u64, Ordering::Relaxed);
+            }
         } else {
             use std::io::Read;
             let mut r = original.by_name(p).map_err(err)?;
@@ -151,8 +232,9 @@ fn export(
                 if n == 0 {
                     break;
                 }
-                budget = budget.checked_sub(n).ok_or("512 MiB")?;
+                budget = budget.checked_sub(n as u64).ok_or("Disk full")?;
                 zip.write_all(&block[..n]).map_err(err)?;
+                progress.fetch_add(n as u64, Ordering::Relaxed);
             }
         }
     }
@@ -191,6 +273,7 @@ fn editor(source: &str) -> R<tempfile::TempPath> {
 }
 
 struct Request {
+    page: usize,
     mode: Mode,
     path: PathBuf,
     p: String,
@@ -202,11 +285,20 @@ struct Request {
     value: String,
     external: Arc<Report>,
     source: String,
+    progress: Arc<AtomicU64>,
     stop: Control,
 }
 impl Request {
     fn run(self, chosen: Option<PathBuf>) -> R<Report> {
+        if matches!(
+            self.mode,
+            Transform | Font | TranslateTable | TranslationsIn | TranslationsOut | Diff | Gallery
+        ) {
+            return self.extra(chosen);
+        }
         let Self {
+            page: _,
+            progress,
             mode,
             path,
             p,
@@ -232,7 +324,7 @@ impl Request {
         let mut out = Report::default();
         checked(&stop)?;
         if matches!(mode, Replace | Export | Variants | External | Dropped)
-            && repack::fingerprint(path).map_err(err)? != digest
+            && fingerprint(path, &stop)? != digest
         {
             return Err("APK changed".into());
         }
@@ -241,8 +333,11 @@ impl Request {
             Flutter => flutter(path, &edits, &names, &stop, &mut out)?,
             Manifest => {
                 let entries = manifest(path, &edits, &names, &stop)?;
+                bundle::fonts(path, &edits, &names, &mut out)?;
+                out.add("", "AssetManifest → assets");
                 let mut missing = 0;
                 for (key, links) in entries {
+                    progress.fetch_add(1, Ordering::Relaxed);
                     checked(&stop)?;
                     out.add(
                         if names.contains(&key) { &key } else { "" },
@@ -322,6 +417,7 @@ impl Request {
                 let mut next = edits;
                 let mut budget = 128usize << 20;
                 for k in targets {
+                    progress.fetch_add(1, Ordering::Relaxed);
                     checked(&stop)?;
                     let old = assets::read(path, &k)?;
                     let new = assets::png_or_jpeg(&input, &old, true)?;
@@ -347,7 +443,8 @@ impl Request {
                     if f.symlink_metadata().map_err(err)?.file_type().is_symlink() {
                         return Err("Invalid file".into());
                     }
-                    let handle = File::open(f).map_err(err)?;
+                    out.stamp = extra::stamp(f);
+                    let handle = File::open(f.as_ref()).map_err(err)?;
                     if !handle.metadata().map_err(err)?.is_file() {
                         return Err("Invalid file".into());
                     }
@@ -369,16 +466,16 @@ impl Request {
                             &digest,
                         )?);
                     } else {
-                        return Err("No changes".into());
+                        out.add("", p.clone());
                     }
                 } else {
-                    out.external = Some(editor(&source)?);
+                    out.external = Some(Arc::new(editor(&source)?));
                     out.add("", p)
                 }
             }
             Export => {
                 if let Some(file) = chosen {
-                    export(path, &edits, &selected, &file, &stop)?;
+                    export(path, &edits, &selected, &file, &stop, &progress)?;
                     out.add("", file.display().to_string())
                 }
             }
@@ -394,25 +491,32 @@ impl Request {
                     }
                 }
                 let mut z = zip::ZipArchive::new(File::open(path).map_err(err)?).map_err(err)?;
-                let mut budget = 512u64 << 20;
+                let mut block = vec![0; 65536];
                 for (n, files) in groups.into_iter().filter(|(_, v)| v.len() > 1) {
                     let mut hashes = BTreeMap::<[u8; 32], Vec<&str>>::new();
                     for k in files {
+                        progress.fetch_add(1, Ordering::Relaxed);
                         checked(&stop)?;
-                        if budget < n {
-                            out.partial = true;
-                            continue;
-                        }
-                        budget -= n;
                         let mut h = Sha256::new();
                         if let Some(b) = edits.get(k) {
                             h.update(b.as_slice())
                         } else {
                             use std::io::Read;
-                            if std::io::copy(&mut z.by_name(k).map_err(err)?.take(n + 1), &mut h)
-                                .map_err(err)?
-                                != n
-                            {
+                            let mut reader = z.by_name(k).map_err(err)?;
+                            let mut total = 0u64;
+                            loop {
+                                checked(&stop)?;
+                                let count = reader.read(&mut block).map_err(err)?;
+                                if count == 0 {
+                                    break;
+                                }
+                                total += count as u64;
+                                if total > n {
+                                    return Err(k.into());
+                                }
+                                h.update(&block[..count]);
+                            }
+                            if total != n {
                                 return Err(k.into());
                             }
                         }
@@ -451,16 +555,24 @@ impl Request {
             Replace | Locales => {
                 let mut z = zip::ZipArchive::new(File::open(path).map_err(err)?).map_err(err)?;
                 let mut next = edits.clone();
-                let mut budget = 64usize << 20;
+                let mut budget = 256usize << 20;
                 let mut count = 0;
                 for f in &lib.files {
                     checked(&stop)?;
+                    progress.fetch_add(1, Ordering::Relaxed);
                     let k = &f.path;
                     if !assets::editable(k) || !assets::text(k) || mode == Locales && !group(6, k) {
                         continue;
                     }
-                    if f.unpacked > 4 << 20 {
+                    if f.unpacked > 128 << 20 || mode == Locales && f.unpacked > 8 << 20 {
                         out.partial = true;
+                        continue;
+                    }
+                    if mode == Replace
+                        && f.unpacked > 4 << 20
+                        && !edits.contains_key(k)
+                        && !extra::contains(z.by_name(k).map_err(err)?, &find, &stop)?
+                    {
                         continue;
                     }
                     let data = if let Some(b) = edits.get(k) {
@@ -468,11 +580,6 @@ impl Request {
                     } else {
                         assets::bounded(z.by_name(k).map_err(err)?)?
                     };
-                    let Some(left) = budget.checked_sub(data.len()) else {
-                        out.partial = true;
-                        break;
-                    };
-                    budget = left;
                     if data.starts_with(&[3, 0, 8, 0]) {
                         out.partial |= mode == Replace;
                         continue;
@@ -514,7 +621,10 @@ impl Request {
                         continue;
                     }
                     let extra = hits.saturating_mul(value.len().saturating_sub(find.len()));
-                    budget = budget.checked_sub(extra).ok_or("64 MiB")?;
+                    if s.len().saturating_add(extra) > 128 << 20 {
+                        return Err(format!("{k}: 128 MiB"));
+                    }
+                    budget = budget.checked_sub(s.len() + extra).ok_or("256 MiB")?;
                     let new = s.replace(&find, &value);
                     let context = s.lines().find(|line| line.contains(&find)).unwrap_or("");
                     let before = short(context, 80);
@@ -526,11 +636,18 @@ impl Request {
                         ),
                     );
                     count += 1;
-                    if count > 512 {
-                        return Err("512 files".into());
+                    if count > 4096 {
+                        return Err("Change set exceeds limit".into());
                     }
-                    next = assets::change(path, k, next, assets::Op::Text(new), &digest)
+                    assets::validate(k, new.as_bytes(), s.as_bytes())
                         .map_err(|e| format!("{k}: {e}"))?;
+                    if edits.contains_key(k)
+                        && assets::bounded(z.by_name(k).map_err(err)?)? == new.as_bytes()
+                    {
+                        next.remove(k);
+                    } else {
+                        next.insert(k.clone(), Arc::new(new.into_bytes()));
+                    }
                 }
                 if mode == Replace && count > 0 {
                     out.changes = Some(next)
@@ -569,6 +686,16 @@ impl Request {
                 }
             }
             Summary | History => (),
+            Transform | Font | TranslateTable | TranslationsIn | TranslationsOut | Diff
+            | Gallery => unreachable!(),
+        }
+        if mode == External {
+            if out.external.is_none() {
+                out.external = external.external.clone()
+            }
+            if out.stamp.is_none() {
+                out.stamp = out.external.as_deref().and_then(|p| extra::stamp(p));
+            }
         }
         Ok(out)
     }
@@ -622,7 +749,10 @@ impl State {
         let stop = Control::default();
         self.pending = Some((id, stop.clone()));
         self.generation = id;
+        self.work.progress = Arc::default();
         let req = Request {
+            page: self.work.offset,
+            progress: self.work.progress.clone(),
             mode,
             path: apk.into(),
             p: self.selected.clone(),
@@ -640,11 +770,33 @@ impl State {
             },
             stop,
         };
-        self.work.offset = 0;
+        if mode != Gallery {
+            self.work.offset = 0;
+        }
         let dropped = self.work.dropped.take();
         Task::perform(
             async move {
                 let file = match mode {
+                    TranslationsOut => {
+                        rfd::AsyncFileDialog::new()
+                            .set_file_name("translations.csv")
+                            .add_filter("CSV", &["csv"])
+                            .add_filter("JSON", &["json"])
+                            .save_file()
+                            .await
+                    }
+                    TranslationsIn => {
+                        rfd::AsyncFileDialog::new()
+                            .add_filter("CSV / JSON", &["csv", "json"])
+                            .pick_file()
+                            .await
+                    }
+                    Diff => {
+                        rfd::AsyncFileDialog::new()
+                            .add_filter("APK", &["apk"])
+                            .pick_file()
+                            .await
+                    }
                     Variants => {
                         rfd::AsyncFileDialog::new()
                             .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
@@ -691,6 +843,90 @@ impl App {
             return Task::none();
         }
         match c {
+            Cmd::Mods(m) => s.work.mods = m,
+            Cmd::Hover(v) => s.work.hover = v,
+            Cmd::Pin => s.work.pinned = !s.work.pinned,
+            Cmd::Range(p) => {
+                let pos = |k: &str| s.rows.iter().position(|v| v.0 == k);
+                if let Some(j) = pos(&p) {
+                    let i = pos(&s.work.anchor)
+                        .or_else(|| pos(&s.selected))
+                        .unwrap_or(j);
+                    s.work.selected.extend(
+                        s.rows[i.min(j)..=i.max(j)]
+                            .iter()
+                            .filter(|r| !r.0.ends_with('/') && !r.0.contains("!/"))
+                            .map(|r| r.0.clone()),
+                    );
+                }
+            }
+            Cmd::Filter(v) => {
+                s.studio.changed_only = false;
+                s.work.filter = if s.work.filter == v { 0 } else { v };
+                s.list()
+            }
+            Cmd::Exclude(p) => {
+                if !s.work.excluded.remove(&p) {
+                    s.work.excluded.insert(p);
+                }
+            }
+            Cmd::Hash(id, v) => {
+                if id == s.generation {
+                    s.work.hash = (id, v)
+                }
+            }
+            Cmd::Pulse => {
+                if s.work.pinned
+                    && s.work.hash.0 != s.generation
+                    && s.pending.is_none()
+                    && s.detail().is_some()
+                {
+                    let id = s.generation;
+                    s.work.hash = (id, "…".into());
+                    let path = self.apk.clone();
+                    let name = s.selected.clone();
+                    let edit = s.studio.changes.get(&name).cloned();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || -> R<String> {
+                                use sha2::{Digest, Sha256};
+                                let mut h = Sha256::new();
+                                if let Some(v) = edit {
+                                    h.update(v.as_slice())
+                                } else {
+                                    let mut z =
+                                        zip::ZipArchive::new(File::open(path).map_err(err)?)
+                                            .map_err(err)?;
+                                    let mut f = z.by_name(&name).map_err(err)?;
+                                    std::io::copy(&mut f, &mut h).map_err(err)?;
+                                }
+                                Ok(format!("{:x}", h.finalize()))
+                            })
+                            .await
+                            .map_err(err)
+                            .and_then(|v| v)
+                            .unwrap_or_else(|_| "—".into())
+                        },
+                        move |v| send(Cmd::Hash(id, v)),
+                    );
+                }
+
+                if s.work
+                    .toast
+                    .as_ref()
+                    .is_some_and(|v| v.0.elapsed().as_secs() >= 3)
+                {
+                    s.work.toast = None
+                }
+                if s.work.mode == Some(External)
+                    && s.pending.is_none()
+                    && let Some(p) = s.work.report.external.as_deref()
+                    && extra::stamp(p) != s.work.report.stamp
+                {
+                    return s.execute(&self.apk, External);
+                }
+            }
+
             Cmd::Quick => {
                 if !s.selected.is_empty() && s.detail().is_some() && s.work.mode.is_none() {
                     s.work.quick = !s.work.quick
@@ -703,6 +939,7 @@ impl App {
                 return task;
             }
             Cmd::Select(p) => {
+                s.work.anchor = p.clone();
                 if !s.work.selected.remove(&p) {
                     s.work.selected.insert(p);
                 }
@@ -726,14 +963,25 @@ impl App {
                 s.work.section = n;
                 s.work.offset = 0;
             }
-            Cmd::Page(n) => s.work.offset = n,
+            Cmd::Page(n) => {
+                s.work.offset = n;
+                if s.work.mode == Some(Gallery) {
+                    return s.execute(&self.apk, Gallery);
+                }
+            }
             Cmd::Show(mode) => {
+                s.work.anchor.clear();
                 s.close_tool();
                 s.notice.clear();
                 s.work.section = 0;
                 s.work.mode = Some(mode);
+                s.work.excluded.clear();
                 s.work.find.clear();
                 s.work.replacement.clear();
+                if mode == Font {
+                    s.work.find = "PulseAPK  Aa Бб 123".into();
+                    s.work.replacement = "48".into();
+                }
                 match mode {
                     History => {
                         let mut r = Report::default();
@@ -777,8 +1025,22 @@ impl App {
                 }
                 s.pending = None;
                 match r {
-                    Ok(v) => s.work.report = v,
-                    Err(e) => s.notice = e,
+                    Ok(v) => {
+                        s.work.excluded.clear();
+                        s.work.report = v
+                    }
+                    Err(e) => {
+                        if s.work.mode == Some(External) {
+                            let file = s.work.report.external.clone();
+                            let stamp = file.as_deref().and_then(|p| extra::stamp(p));
+                            s.work.report = Arc::new(Report {
+                                external: file,
+                                stamp,
+                                ..Default::default()
+                            })
+                        }
+                        s.notice = e;
+                    }
                 }
             }
             Cmd::Find(_) | Cmd::Value(_) => {
@@ -797,9 +1059,25 @@ impl App {
                 }
             }
             Cmd::Apply => {
-                if s.pending.is_none()
-                    && let Some(edits) = s.work.report.changes.clone()
+                if s.work.mode == Some(External)
+                    && let Some(p) = s.work.report.external.as_deref()
+                    && extra::stamp(p) != s.work.report.stamp
                 {
+                    return s.execute(&self.apk, External);
+                }
+                if s.pending.is_none()
+                    && let Some(mut edits) = s.work.report.changes.clone()
+                {
+                    for p in &s.work.excluded {
+                        if let Some(v) = s.studio.changes.get(p) {
+                            edits.insert(p.clone(), v.clone());
+                        } else {
+                            edits.remove(p);
+                        }
+                    }
+                    if edits == s.studio.changes {
+                        return Task::none();
+                    }
                     s.close_tool();
                     return s.modify(&self.apk, assets::Op::Restore(edits), 0);
                 }
@@ -810,9 +1088,22 @@ impl App {
 }
 mod panel;
 impl State {
+    pub(crate) fn end_hover(&mut self) {
+        self.work.hover = false
+    }
+    pub(crate) fn polling(&self) -> bool {
+        self.work.toast.is_some()
+            || self.work.mode == Some(External)
+            || self.work.mode.is_some() && self.pending.is_some()
+            || self.work.pinned
+                && !self.selected.is_empty()
+                && self.detail().is_some()
+                && self.work.hash.0 != self.generation
+    }
     fn enter_dashboard(&mut self) {
         self.filter.clear();
         self.folder.clear();
+        self.work.filter = 0;
         self.group = 9;
         self.studio.grid = false;
         self.studio.changed_only = false;

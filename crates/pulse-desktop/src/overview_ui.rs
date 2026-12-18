@@ -473,7 +473,15 @@ mod tests {
         let path = PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
         let data = overview::read(&path).unwrap();
         let jar = pulse_platform::profile::sdk_signer().unwrap();
-        let fp = data.unverified_fingerprint.unwrap();
+        let fp = data
+            .unverified_fingerprint
+            .or_else(|| {
+                data.certificate?
+                    .lines()
+                    .find(|s| s.starts_with("SHA-256  "))
+                    .map(str::to_string)
+            })
+            .unwrap();
         assert!(
             sdk_check(
                 path.clone(),

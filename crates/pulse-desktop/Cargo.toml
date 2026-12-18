@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ab_glyph = "0.2"
 arboard = { version = "3.6", default-features = false }
 rayon = "1"
 ttf-parser = "0.25"
@@ -27,6 +28,8 @@ serde_json.workspace = true
 tempfile.workspace = true
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "wayland", "advanced-shaping", "advanced", "svg", "image-without-codecs"] }
 rfd = "0.15"
+csv = "1.3"
+similar = "2.7"
 
 [build-dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
@@ -57,4 +60,4 @@ muda = { version = "=0.17.1", default-features = false }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem","Win32_System_ProcessStatus", "Win32_System_Threading"] }

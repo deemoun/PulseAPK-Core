@@ -488,3 +488,14 @@ FlutterPlugins|Plugin candidates|Возможные плагины|Можлив�
 VerifySdk|Verify with Android SDK (Java)|Проверить через Android SDK (Java)|Перевірити через Android SDK (Java)|Verificar con Android SDK (Java)|使用 Android SDK 验证 (Java)|Mit Android SDK prüfen (Java)|Vérifier avec Android SDK (Java)|Verificar com Android SDK (Java)|التحقق عبر Android SDK (Java)
 VerifiedSdk|Verified with Android SDK|Проверено через Android SDK|Перевірено через Android SDK|Verificado con Android SDK|已通过 Android SDK 验证|Mit Android SDK geprüft|Vérifiée avec Android SDK|Verificada com Android SDK|تم التحقق عبر Android SDK
 SdkFailed|Verification failed. Check Java and reload the APK.|Проверка не удалась. Проверьте Java и откройте APK заново.|Перевірка не вдалася. Перевірте Java і відкрийте APK знову.|Error de verificación. Revisa Java y vuelve a abrir el APK.|验证失败。检查 Java 并重新打开 APK。|Prüfung fehlgeschlagen. Java prüfen und APK neu laden.|Échec de vérification. Vérifiez Java et rouvrez l’APK.|Falha na verificação. Confira Java e reabra o APK.|فشل التحقق. راجع Java وأعد فتح APK.
+
+TransformImage|Edit image|Правка изображения|Змінити зображення|Editar imagen|编辑图像|Bild bearbeiten|Modifier l’image|Editar imagem|تحرير الصورة
+FontSample|Try font|Проба шрифта|Зразок шрифту|Probar fuente|试用字体|Schrift testen|Essayer la police|Testar fonte|معاينة الخط
+LocaleTable|Compare translations|Сравнить переводы|Порівняти переклади|Comparar traducciones|比较翻译|Übersetzungen vergleichen|Comparer les traductions|Comparar traduções|مقارنة الترجمات
+LocaleImport|Import CSV / JSON|Импорт CSV / JSON|Імпорт CSV / JSON|Importar CSV / JSON|导入 CSV / JSON|CSV / JSON importieren|Importer CSV / JSON|Importar CSV / JSON|استيراد CSV / JSON
+LocaleExport|Export CSV / JSON|Экспорт CSV / JSON|Експорт CSV / JSON|Exportar CSV / JSON|导出 CSV / JSON|CSV / JSON exportieren|Exporter CSV / JSON|Exportar CSV / JSON|تصدير CSV / JSON
+ResourceDiff|Compare APK resources|Сравнить ресурсы APK|Порівняти ресурси APK|Comparar recursos APK|比较 APK 资源|APK-Ressourcen vergleichen|Comparer les ressources APK|Comparar recursos APK|مقارنة موارد APK
+FlutterGallery|Flutter gallery|Галерея Flutter|Галерея Flutter|Galería Flutter|Flutter 图库|Flutter-Galerie|Galerie Flutter|Galeria Flutter|معرض Flutter
+PropertiesDock|Properties|Свойства|Властивості|Propiedades|属性|Eigenschaften|Propriétés|Propriedades|الخصائص
+NewEdits|This session|За сеанс|За сеанс|Esta sesión|本次会话|Diese Sitzung|Cette session|Nesta sessão|هذه الجلسة
+ChangedFiles|Modified|Изменены|Змінені|Modificados|已修改|Geändert|Modifiés|Modificados|معدلة

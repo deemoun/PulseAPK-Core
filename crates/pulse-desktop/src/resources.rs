@@ -233,11 +233,39 @@ impl State {
         self.partial = false;
         self.offset = 0;
         self.deep = false;
-        if self.studio.changed_only {
+        if self.work.filter == 3 {
+            self.rows = self
+                .lab
+                .reports
+                .get(&7)
+                .and_then(|(o, _)| {
+                    if let Output::Detail(d) = o.as_ref() {
+                        d.report.as_ref()
+                    } else {
+                        None
+                    }
+                })
+                .map(|r| {
+                    r.rows
+                        .iter()
+                        .filter(|(p, _, _)| !p.is_empty() && p.contains(&self.filter))
+                        .map(|(p, label, _)| (p.clone(), label.clone(), None))
+                        .collect()
+                })
+                .unwrap_or_default();
+            return;
+        }
+        if self.studio.changed_only || self.work.filter > 0 {
             self.rows = self
                 .studio
                 .changes
                 .keys()
+                .filter(|p| {
+                    self.work.filter != 2
+                        || self
+                            .library()
+                            .is_none_or(|l| l.restored.get(*p) != self.studio.changes.get(*p))
+                })
                 .filter(|p| p.to_lowercase().contains(&self.filter.to_lowercase()))
                 .map(|p| (p.clone(), p.clone(), None))
                 .collect();
@@ -452,7 +480,10 @@ impl App {
         let s = &mut self.resources;
         if !matches!(
             event,
-            Ready(..) | Studio(Action::Thumbs(..)) | Lab(lab::Action::Scroll(_))
+            Work(work::Cmd::Pulse | work::Cmd::Hash(..) | work::Cmd::Hover(_) | work::Cmd::Mods(_))
+                | Ready(..)
+                | Studio(Action::Thumbs(..))
+                | Lab(lab::Action::Scroll(_))
         ) {
             s.lab.popup = None
         }
@@ -506,6 +537,8 @@ impl App {
                         Output::Changed(c) => {
                             s.lab.invalidate();
                             s.studio.commit(c.clone());
+                            s.work.toast =
+                                Some((std::time::Instant::now(), format!("✓  Δ {}", c.len())));
                             s.reset_detail();
                             s.list();
                             let task = if !s.selected.is_empty() {
@@ -517,6 +550,15 @@ impl App {
                         }
                         Output::Library(lib) => {
                             s.studio.changes = lib.restored.clone();
+                            if let Some(oldest) = lib.revisions.last() {
+                                s.studio.changes = oldest.clone();
+                                for rev in lib.revisions.iter().rev().skip(1).chain([&lib.restored])
+                                {
+                                    if &s.studio.changes != rev {
+                                        s.studio.commit(rev.clone())
+                                    }
+                                }
+                            }
                             if !lib.files.iter().any(|e| e.path.starts_with(&s.folder)) {
                                 s.folder.clear()
                             }
@@ -606,6 +648,7 @@ impl App {
                 }
             }
             Group(g) => {
+                s.work.filter = 0;
                 s.studio.changed_only = false;
                 s.studio.grid = false;
                 s.group = g;
@@ -623,6 +666,7 @@ impl App {
                 return s.thumbs(&self.apk);
             }
             Folder(p) => {
+                s.work.filter = 0;
                 s.lab.hidden = false;
                 s.studio.changed_only = false;
                 s.studio.grid = false;
@@ -674,6 +718,7 @@ impl App {
                     }
                     s.history.push(s.selected.clone())
                 }
+                s.work.anchor = p.clone();
                 s.selected = p.clone();
                 s.reset_detail();
                 return s.start(&self.apk, Job::File(p, key));
@@ -815,7 +860,33 @@ impl App {
     pub(super) fn resource_view(&self) -> Element<'_, Msg> {
         iced::widget::responsive(move |size| {
             let base = self.resource_area(size.width);
-            self.resource_popup(base, size)
+            let base = self.resource_popup(base, size);
+            let s = &self.resources;
+            if s.work.hover || s.work.toast.is_some() {
+                let message = if s.work.hover {
+                    format!("↓  APK  /  {}", short(&s.selected, 50))
+                } else {
+                    s.work.toast.as_ref().unwrap().1.clone()
+                };
+                return iced::widget::stack![
+                    base,
+                    container(
+                        container(text(message).font(BOLD))
+                            .padding(12)
+                            .style(design::popup)
+                    )
+                    .center_x(Fill)
+                    .height(Fill)
+                    .align_y(if s.work.hover {
+                        iced::alignment::Vertical::Center
+                    } else {
+                        iced::Bottom
+                    })
+                    .padding(24)
+                ]
+                .into();
+            }
+            base
         })
         .into()
     }
@@ -837,7 +908,24 @@ impl App {
             body = body.push(text(short(&s.notice, 120)).size(13))
         }
         let Some(lib) = s.library() else {
-            return body.into();
+            if busy {
+                return body.push(crate::explorer::skeleton()).height(Fill).into();
+            }
+            return body
+                .push(
+                    container(
+                        column![
+                            text(self.tr("ResourceExplorer")).size(24).font(BOLD),
+                            text("Android  ·  Flutter  ·  Unity  ·  React Native"),
+                            button(self.tr("OpenApk")).on_press(Msg::Browse(Field::Apk))
+                        ]
+                        .spacing(14)
+                        .align_x(iced::Center),
+                    )
+                    .center(Fill),
+                )
+                .height(Fill)
+                .into();
         };
         if let Some(mode) = s.work.mode {
             return body.push(self.work_panel(mode)).height(Fill).into();
@@ -892,6 +980,23 @@ impl App {
             .align_y(iced::Center)
         ]
         .spacing(4);
+        let mut filters = row![].spacing(3);
+        for (n, k) in [(1, "ChangedFiles"), (2, "NewEdits"), (3, "ProblemsPanel")] {
+            let action = if n == 3 && !s.lab.reports.contains_key(&7) {
+                lab::send(lab::Action::Menu(7))
+            } else {
+                work::send(work::Cmd::Filter(n))
+            };
+            filters = filters.push(chrome::label(self.tr(k), action, s.work.filter == n))
+        }
+        if !s.work.selected.is_empty() {
+            filters = filters.push(chrome::label(
+                format!("ZIP · {}", s.work.selected.len()),
+                work::show(work::Mode::Export),
+                true,
+            ))
+        }
+        left = left.push(filters.wrap());
         if !s.folder.is_empty() && s.filter.is_empty() {
             let parent = s
                 .folder
@@ -974,11 +1079,19 @@ impl App {
             }
             let action = if dir {
                 Toggle(p.clone())
+            } else if !p.contains("!/") && s.work.mods.shift() {
+                Work(work::Cmd::Range(p.clone()))
+            } else if !p.contains("!/") && s.work.mods.command() {
+                Work(work::Cmd::Select(p.clone()))
             } else {
                 Open(p.clone(), key.clone())
             };
             let marked = s.studio.changes.contains_key(p)
                 || dir && s.studio.changes.keys().any(|k| k.starts_with(p));
+            if s.work.selected.contains(p) {
+                title = title.push(text("✓ ZIP").size(11))
+            }
+            let kind = (2..=7).find(|g| group(*g, p));
             let glyph = chrome::glyph(p, s.studio.expanded.contains(p), s.marks.contains(p));
             let item = button(
                 row![
@@ -989,7 +1102,15 @@ impl App {
                             color: Some(if marked || active {
                                 design::highlight(t)
                             } else {
-                                t.extended_palette().background.weak.text.scale_alpha(0.72)
+                                match kind {
+                                    Some(2) => t.palette().success,
+                                    Some(3 | 4) => t.palette().warning,
+                                    Some(5 | 6) => t.palette().primary,
+                                    Some(7) => t.palette().danger,
+                                    _ => {
+                                        t.extended_palette().background.weak.text.scale_alpha(0.72)
+                                    }
+                                }
                             })
                         }),
                     title
@@ -1404,8 +1525,55 @@ impl App {
                 )
                 .push(s.divider())
         }
+        workspace = workspace.push(container(right).padding([4, 8]).width(Fill).height(Fill));
+        if s.work.pinned
+            && let Some(f) = lib.files.iter().find(|f| f.path == s.selected)
+        {
+            let dims = s
+                .detail()
+                .and_then(|d| d.dimensions)
+                .map_or(String::new(), |(x, y)| format!("{x} × {y}"));
+            let hash = if s.work.hash.0 == s.generation {
+                &s.work.hash.1
+            } else {
+                "…"
+            };
+            let data = format!(
+                "{} · {}   {dims}\nZIP {} → {}\nSHA-256  {hash}",
+                f.path.rsplit('.').next().unwrap_or(""),
+                size(
+                    s.studio
+                        .changes
+                        .get(&s.selected)
+                        .map_or(f.unpacked, |v| v.len() as u64)
+                ),
+                size(f.unpacked),
+                size(f.packed)
+            );
+            let props = column![
+                row![
+                    text(self.tr("PropertiesDock")).width(Fill).font(BOLD),
+                    design::tool(
+                        design::CLOSE,
+                        self.tr("CloseTab"),
+                        Some(work::send(work::Cmd::Pin))
+                    )
+                ],
+                text(data)
+                    .size(12)
+                    .font(design::CODE)
+                    .wrapping(iced::widget::text::Wrapping::Glyph)
+            ]
+            .spacing(6);
+            if pane_width >= 630. {
+                workspace =
+                    workspace.push(container(props).padding(6).width(185).style(design::popup))
+            } else {
+                body = body.push(props)
+            }
+        }
         let area = body
-            .push(workspace.push(container(right).padding([4, 8]).width(Fill).height(Fill)))
+            .push(workspace)
             .push(self.resource_status(width))
             .height(Fill);
         let area = iced::widget::mouse_area(area);

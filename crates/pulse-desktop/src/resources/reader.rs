@@ -17,6 +17,7 @@ pub(crate) struct Library {
     pub digest: String,
     pub icons: Vec<String>,
     pub restored: Changes,
+    pub revisions: Vec<Changes>,
     pub largest: Vec<usize>,
     pub files: Vec<pulse_inspect::Entry>,
     pub tech: Vec<String>,
@@ -162,12 +163,41 @@ fn prefix(path: &std::path::Path, p: &str) -> Result<Detail> {
 fn with_session<T>(
     path: &std::path::Path,
     stop: &Control,
+    member: &str,
     f: impl FnOnce(&Session<'_>) -> Result<T>,
 ) -> Result<T> {
-    const CAP: u64 = 512 << 20;
+    const CAP: u64 = 128 << 20;
     let file = std::fs::File::open(path).map_err(err)?;
     if file.metadata().map_err(err)?.len() > CAP {
-        return Err("APK > 512 MiB".into());
+        // The deep API borrows a ZIP slice. Keep only the manifest, the
+        // selected outer bundle and its companion streams in a private ZIP.
+        let mut source = zip::ZipArchive::new(file).map_err(err)?;
+        let outer = member.split_once("!/").map_or(member, |v| v.0);
+        let mut dest = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut left = CAP;
+        for key in [
+            "AndroidManifest.xml",
+            outer,
+            &format!("{outer}.resS"),
+            &format!("{outer}.resource"),
+        ] {
+            if !stop.running() {
+                return Err("Cancelled".into());
+            }
+            let entry = match source.by_name(key) {
+                Err(zip::result::ZipError::FileNotFound) if key != outer => continue,
+                result => result.map_err(err)?,
+            };
+            left = left
+                .checked_sub(entry.compressed_size())
+                .ok_or("Unity bundle > 128 MiB")?;
+            dest.raw_copy_file(entry).map_err(err)?;
+        }
+        let bytes = dest.finish().map_err(err)?.into_inner();
+        if !stop.running() {
+            return Err("Cancelled".into());
+        }
+        return f(&Session::new(&bytes, Default::default()).map_err(err)?);
     }
     let mut bytes = Vec::new();
     let mut input = file.take(CAP + 1);
@@ -239,7 +269,7 @@ fn records(doc: Arc<Document>, key: Option<Key>) -> Detail {
 }
 fn preview(apk: &mut PulseInspect, p: &str, key: Option<Key>, stop: &Control) -> Result<Detail> {
     if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
-        return with_session(apk.path(), stop, |s| match s.open(p) {
+        return with_session(apk.path(), stop, p, |s| match s.open(p) {
             Ok(doc) if !doc.items.is_empty() => Ok(records(doc, key)),
             _ => s.preview(p).map(media),
         });
@@ -291,7 +321,7 @@ pub(super) fn cached(
             assets::save(&file, &digest, &edits, false)?;
             return Ok(Output::Saved(file));
         }
-        if repack::fingerprint(&path).map_err(err)? != digest {
+        if work::fingerprint(&path, &stop)? != digest {
             return Err("Reload the changed APK".into());
         }
         let updated = assets::change(&path, &p, edits, op, &digest)?;
@@ -299,7 +329,23 @@ pub(super) fn cached(
             return Err("Cancelled".into());
         }
         if let Some(root) = dir {
-            assets::save(&root.join(format!("{digest}.zip")), &digest, &updated, true)?
+            let current = root.join(format!("{digest}.zip"));
+            let revision = |n| root.join(format!("{digest}.{n}.zip"));
+            if current.is_file() {
+                for n in (1..=2).rev() {
+                    if revision(n).exists() {
+                        std::fs::rename(revision(n), revision(n + 1)).map_err(err)?
+                    }
+                }
+                // Snapshot the old inode before the atomic replacement.
+                let _ = std::fs::remove_file(revision(1));
+                if std::fs::hard_link(&current, revision(1)).is_err() {
+                    std::fs::copy(&current, revision(1)).map_err(err)?;
+                }
+            } else {
+                assets::save(&revision(1), &digest, &Changes::new(), true)?;
+            }
+            assets::save(&current, &digest, &updated, true)?
         }
         return Ok(Output::Changed(updated));
     }
@@ -311,12 +357,26 @@ pub(super) fn cached(
     let detail = match job {
         Job::Inspect(..) | Job::Modify(..) => unreachable!(),
         Job::Load | Job::Resume(_) => {
-            let digest = repack::fingerprint(&path).map_err(err)?;
+            let digest = work::fingerprint(&path, &stop)?;
             let mut restored = Changes::new();
+            let mut revisions = Vec::new();
             if let Job::Resume(root) = job {
                 let f = root.join(format!("{digest}.zip"));
                 if f.is_file() {
-                    restored = assets::load(&path, &f, &digest)?
+                    restored = assets::load(&path, &f, &digest)?;
+                    let mut remaining = 96u64 << 20;
+                    for i in 1..=3 {
+                        let prev = root.join(format!("{digest}.{i}.zip"));
+                        let Ok(meta) = prev.metadata() else { break };
+                        let Some(left) = remaining.checked_sub(meta.len()) else {
+                            break;
+                        };
+                        remaining = left;
+                        let Ok(v) = assets::load(&path, &prev, &digest) else {
+                            break;
+                        };
+                        revisions.push(v)
+                    }
                 }
             }
             let tech = apk
@@ -347,6 +407,7 @@ pub(super) fn cached(
                 icons,
                 digest,
                 restored,
+                revisions,
                 largest,
                 tech,
                 frameworks,
@@ -448,12 +509,15 @@ pub(super) fn cached(
             if p.starts_with("res/") {
                 decorate(&path, &p, &mut d, &cache, &changes)
             }
+            if p.ends_with(".svg") {
+                d.drawing = render::live(&p, &d.text)
+            }
             d
         }
         Job::EditedHex(bytes) => hex(&bytes),
         Job::Hex(p) => {
             if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
-                with_session(&path, &stop, |s| Ok(hex(&s.read(&p)?)))?
+                with_session(&path, &stop, &p, |s| Ok(hex(&s.read(&p)?)))?
             } else {
                 prefix(&path, &p)?
             }
@@ -499,21 +563,35 @@ pub(super) fn cached(
             .map_err(err)?,
         )?,
         Job::Framework(_) => json(&apk.unity().map_err(err)?)?,
-        Job::Unity(p, id, k) => with_session(&path, &stop, |s| unity(s, &p, id, k))?,
+        Job::Unity(p, id, k) => with_session(&path, &stop, &p, |s| unity(s, &p, id, k))?,
         Job::Save(p, dest, bytes) => {
             let parent = dest
                 .parent()
                 .ok_or("Invalid path")?
                 .canonicalize()
                 .map_err(err)?;
+            let available = work::free(&parent)?.saturating_sub(1 << 20);
             let mut t = tempfile::NamedTempFile::new_in(&parent).map_err(err)?;
             if let Some(bytes) = bytes {
+                if bytes.len() as u64 > available {
+                    return Err("Disk full".into());
+                }
                 t.write_all(&bytes).map_err(err)?
             } else if p.contains("!/") && !apk.entries().iter().any(|e| e.path == p) {
-                let data = with_session(&path, &stop, |s| s.read(&p))?;
+                let data = with_session(&path, &stop, &p, |s| s.read(&p))?;
+                if data.len() as u64 > available {
+                    return Err("Disk full".into());
+                }
                 t.write_all(&data).map_err(err)?
             } else {
-                apk.copy_member(&p, &mut t, 512 << 20).map_err(err)?;
+                if apk
+                    .entries()
+                    .iter()
+                    .any(|f| f.path == p && f.unpacked > available)
+                {
+                    return Err("Disk full".into());
+                }
+                apk.copy_member(&p, &mut t, available).map_err(err)?;
             }
             if !stop.running() {
                 return Err("Cancelled".into());

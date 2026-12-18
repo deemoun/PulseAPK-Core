@@ -248,21 +248,24 @@ pub fn read(path: &Path) -> Result<Overview> {
     let bytes = member(&mut zip, "resources.arsc", 128 << 20).ok();
     let table = bytes.as_deref().and_then(|b| ResourceTable::parse(b).ok());
     let label = label(&manifest, table.as_ref()).unwrap_or_else(|| package.clone());
-    let certificate = apk::sign::verify(path).ok().map(|v| {
-        v.signers()
-            .iter()
-            .map(|s| {
-                let c = s.certificate();
-                let digest: String = c
-                    .sha256_fingerprint()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                format!("{}\nSHA-256  {digest}", c.subject())
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
+    let certificate = apk::sign::verify(path)
+        .or_else(|_| apk::sign::verify_padded(path))
+        .ok()
+        .map(|v| {
+            v.signers()
+                .iter()
+                .map(|s| {
+                    let c = s.certificate();
+                    let digest: String = c
+                        .sha256_fingerprint()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    format!("{}\nSHA-256  {digest}", c.subject())
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
     Ok(Overview {
         unverified_fingerprint: if certificate.is_none() {
             embedded_fingerprint(path)
@@ -316,6 +319,22 @@ mod tests {
         let bytes=pulse_dex::assemble(&[".class public Ldemo/A;\n.super Ljava/lang/Object;\n.method public static f()V\n    .locals 0\n    invoke-static {}, Lexternal/B;->other()V\n    return-void\n.end method\n"]).unwrap();
         assert_eq!(counts(&bytes).unwrap(), (1, 1));
         assert!(counts(&bytes[..100]).is_err());
+    }
+    #[test]
+    #[ignore = "requires PULSE_TEST_APK"]
+    fn padded_apk() {
+        let path = std::path::PathBuf::from(std::env::var_os("PULSE_TEST_APK").unwrap());
+        let verified = apk::sign::verify_padded(&path).unwrap();
+        assert_eq!(verified.certificate().subject(), "O=LocalSend");
+        let temp = tempfile::tempdir().unwrap();
+        let copy = temp.path().join("modified.apk");
+        let mut data = std::fs::read(path).unwrap();
+        for i in [31, 1024] {
+            data[i] ^= 1;
+            std::fs::write(&copy, &data).unwrap();
+            assert!(apk::sign::verify_padded(&copy).is_err());
+            data[i] ^= 1;
+        }
     }
     #[test]
     #[ignore = "requires PULSE_TEST_APK"]

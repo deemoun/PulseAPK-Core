@@ -458,6 +458,7 @@ impl App {
         )
         .padding(3)
         .style(design::popup);
+        let base = mouse_area(base).on_scroll(move |delta| studio::wheel(z, delta));
         hover(
             base,
             container(opaque(tools))
@@ -579,6 +580,8 @@ impl App {
                     add(FILE, "FlutterManifest", work::show(work::Mode::Manifest));
                 }
                 for mode in [
+                    work::Mode::Diff,
+                    work::Mode::Gallery,
                     work::Mode::Locales,
                     work::Mode::Replace,
                     work::Mode::Export,
@@ -711,6 +714,13 @@ impl App {
                             "SelectExport",
                             work::send(work::Cmd::Select(p.clone())),
                         );
+                        add(BOOKMARK, "PropertiesDock", work::send(work::Cmd::Pin));
+                        if work::image_file(p) {
+                            add(PICTURE, "TransformImage", work::show(work::Mode::Transform))
+                        }
+                        if group(4, p) {
+                            add(FILE, "FontSample", work::show(work::Mode::Font))
+                        }
                         if d.source && !l.hex && assets::editable(p) {
                             add(FILE, "ExternalText", work::show(work::Mode::External))
                         }

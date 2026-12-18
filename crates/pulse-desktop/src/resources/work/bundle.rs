@@ -80,11 +80,57 @@ pub(super) fn flutter(
         .map_err(err)?;
     let info = apk.flutter(true).map_err(err)?;
     out.sections.push(("ResourceInfo", 0));
+    revisions(path, names, out)?;
+    let notes = licenses(path, names);
+    let mut packages = info.packages;
+    for k in notes.keys() {
+        packages.entry(k.clone()).or_default();
+    }
+    out.cards
+        .push(format!("Flutter · {}", size(info.sizes.values().sum())));
+    out.cards.push(format!("pkg · {}", packages.len()));
+    out.cards.push(format!(
+        "{} PNG / SVG / WebP",
+        names
+            .iter()
+            .filter(|p| p.starts_with(ROOT) && group(2, p))
+            .count()
+    ));
+    let kernel = names.iter().any(|n| n.ends_with("/kernel_blob.bin"));
+    let aot = names.iter().any(|n| n.ends_with("/libapp.so"));
+    let mode = if kernel {
+        "Debug · kernel_blob.bin"
+    } else if aot
+        && info.modes.iter().any(|m| m.contains("profile"))
+        && !info.modes.iter().any(|m| m.contains("release"))
+    {
+        "Profile ? · AOT"
+    } else if aot
+        && info.modes.iter().any(|m| m.contains("release"))
+        && !info.modes.iter().any(|m| m.contains("profile"))
+    {
+        "Release ? · AOT"
+    } else if aot {
+        "Profile / Release ? · AOT"
+    } else {
+        "Dart ?"
+    };
+    out.cards.push(mode.into());
     for v in info.versions {
         out.add(&v.source, format!("{}  {}", v.component, v.version))
     }
     for hint in info.modes {
-        out.add("", format!("Dart · {hint}"))
+        out.add(
+            "",
+            format!(
+                "Dart · {hint} · {}",
+                if hint.contains("kernel") {
+                    "kernel_blob.bin"
+                } else {
+                    "snapshot"
+                }
+            ),
+        )
     }
     let total = info.sizes.values().sum::<u64>().max(1);
     for (k, v) in info.sizes {
@@ -111,40 +157,32 @@ pub(super) fn flutter(
         }
     }
     out.sections.push(("FlutterPackages", out.rows.len()));
-    for (pkg, files) in info.packages {
+    for (pkg, files) in packages {
+        checked(stop)?;
+        let spec = format!("{ROOT}packages/{pkg}/pubspec.yaml");
+        if names.contains(&spec)
+            && let Ok(data) = bytes(path, edits, &spec)
+            && let Ok(y) = std::str::from_utf8(&data)
+            && let Some(v) = y.lines().find_map(|s| s.strip_prefix("version:"))
+        {
+            out.add(&spec, format!("{pkg} · {}", v.trim()))
+        }
         out.add("", format!("📦 {pkg}  ·  {}", files.len()));
+        if let Some(note) = notes.get(&pkg) {
+            out.add("", format!("   ├─ NOTICES · {note}"))
+        }
         for p in files {
             out.add(&p, format!("  ↳ {}", p.trim_start_matches(ROOT)))
         }
     }
     out.sections.push(("FlutterPlugins", out.rows.len()));
-    // Release builds may rename every plugin class, but Flutter's generated
-    // registration diagnostics can still carry the original package name.
-    let registration = regex::bytes::Regex::new(
-        r"Error registering plugin ([a-zA-Z0-9_]{1,150}), ([a-zA-Z0-9_.$]{1,300})",
-    )
-    .map_err(err)?;
-    for dex in names
-        .iter()
-        .filter(|p| p.starts_with("classes") && p.ends_with(".dex") && !p.contains('/'))
-    {
-        checked(stop)?;
-        let Ok(data) = apk.read(dex) else {
-            out.partial = true;
-            continue;
-        };
-        let mut seen = BTreeSet::new();
-        for cap in registration.captures_iter(&data).take(2048) {
-            let plugin = String::from_utf8_lossy(&cap[1]);
-            let class = String::from_utf8_lossy(&cap[2]);
-            if seen.insert(plugin.to_string()) {
-                out.add(dex, format!("Plugin   {plugin}   ·   {class}"));
-            }
-        }
-    }
+    registrations(&mut apk, names, stop, out)?;
     for (dex, items) in info.plugins {
         for class in items {
-            out.add(&dex, format!("Plugin?   {class}   ·   {dex}"))
+            out.add(
+                &dex,
+                format!("Plugin?   {class}   ·   {dex} · class / interface"),
+            )
         }
     }
     for warning in info.warnings {
@@ -152,6 +190,7 @@ pub(super) fn flutter(
         out.partial = true
     }
     out.sections.push(("FlutterAssets", out.rows.len()));
+    fonts(path, edits, names, out)?;
     let mut groups = BTreeMap::<&str, Vec<&str>>::new();
     for p in names
         .iter()
@@ -181,6 +220,168 @@ pub(super) fn flutter(
                     p.trim_start_matches(ROOT)
                 ),
             )
+        }
+    }
+    Ok(())
+}
+
+// Flutter's notices group package names above a blank line and license body.
+pub(super) fn licenses(path: &Path, names: &BTreeSet<String>) -> BTreeMap<String, String> {
+    use std::io::Read;
+    let mut found = BTreeMap::new();
+    for p in [
+        "assets/flutter_assets/NOTICES.Z",
+        "assets/flutter_assets/NOTICES",
+    ] {
+        if !names.contains(p) {
+            continue;
+        }
+        let Ok(data) = assets::read(path, p) else {
+            continue;
+        };
+        let mut notices = String::new();
+        let reader: Box<dyn Read> = if data.starts_with(&[31, 139]) {
+            Box::new(flate2::read::GzDecoder::new(data.as_slice()))
+        } else {
+            Box::new(data.as_slice())
+        };
+        if reader.take(8 << 20).read_to_string(&mut notices).is_err() {
+            continue;
+        }
+        for entry in notices
+            .split(&format!("\n{}\n", "-".repeat(80)))
+            .skip(1)
+            .take(4096)
+        {
+            let Some((names, text)) = entry.split_once("\n\n") else {
+                continue;
+            };
+            let license = if text.contains("Permission is hereby granted, free of charge") {
+                "MIT?"
+            } else if text.contains("Apache License") && text.contains("Version 2.0") {
+                "Apache-2.0?"
+            } else if text.contains("Redistribution and use in source and binary forms") {
+                "BSD?"
+            } else {
+                "NOTICES"
+            };
+            let note = short(text.lines().next().unwrap_or(""), 85);
+            for name in names.lines().take(200) {
+                if found.len() >= 4096 {
+                    return found;
+                }
+                if name.len() <= 128 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    found.insert(name.into(), format!("{license} · {note}"));
+                }
+            }
+        }
+    }
+    found
+}
+pub(super) fn fonts(
+    path: &Path,
+    edits: &Changes,
+    names: &BTreeSet<String>,
+    out: &mut Report,
+) -> R<()> {
+    let key = "assets/flutter_assets/FontManifest.json";
+    if !names.contains(key) {
+        return Ok(());
+    }
+    let data = bytes(path, edits, key)?;
+    if data.len() > 4 << 20 {
+        out.partial = true;
+        return Ok(());
+    }
+    let Ok(items) = serde_json::from_slice::<Vec<serde_json::Value>>(&data) else {
+        out.partial = true;
+        return Ok(());
+    };
+    out.add(key, "FontManifest.json");
+    for item in items {
+        let family = item["family"].as_str().unwrap_or("?");
+        out.add(key, format!("  ├─ {family}"));
+        for font in item["fonts"].as_array().into_iter().flatten() {
+            let Some(asset) = font["asset"].as_str() else {
+                continue;
+            };
+            let p = format!("{ROOT}{asset}");
+            let weight = font["weight"].as_u64().unwrap_or(400);
+            let style = font["style"].as_str().unwrap_or("normal");
+            let ok = names.contains(&p);
+            out.add(
+                if ok { &p } else { "" },
+                format!(
+                    "  │   └─ {} {weight} {style}   {asset}",
+                    if ok { "" } else { "⚠" }
+                ),
+            )
+        }
+    }
+    Ok(())
+}
+fn revisions(path: &Path, names: &BTreeSet<String>, out: &mut Report) -> R<()> {
+    // Engine metadata can also be packaged in a Flutter SDK version JSON.
+    let mut candidates = BTreeMap::<&str, Vec<&str>>::new();
+    for line in include_str!("flutter-engines.txt").lines() {
+        if let Some((hash, version)) = line.split_once(' ') {
+            candidates.entry(hash).or_default().push(version)
+        }
+    }
+    for k in names
+        .iter()
+        .filter(|k| k.ends_with("/flutter.version.json") || k.ends_with("/flutter_version.json"))
+        .take(8)
+    {
+        let data = assets::read(path, k)?;
+        let Ok(obj) = serde_json::from_slice::<serde_json::Value>(&data) else {
+            continue;
+        };
+        if let Some(id) = obj["engineRevision"].as_str() {
+            out.add(k, format!("engineRevision · {id}"));
+            if let Some(tags) = candidates.get(id) {
+                out.add(k, format!("Flutter SDK ? · {}", tags.join(" / ")))
+            }
+        }
+        if let Some(v) = obj["frameworkVersion"].as_str() {
+            out.add(k, format!("Flutter · {v} · {k}"))
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn registrations(
+    apk: &mut pulse_inspect::PulseInspect,
+    names: &BTreeSet<String>,
+    stop: &Control,
+    out: &mut Report,
+) -> R<()> {
+    // Release builds may rename every plugin class, but Flutter's generated
+    // registration diagnostics can still carry the original package name.
+    let registration = regex::bytes::Regex::new(
+        r"Error registering plugin ([a-zA-Z0-9_]{1,150}), ([a-zA-Z0-9_.$]{1,300})",
+    )
+    .map_err(err)?;
+    for dex in names
+        .iter()
+        .filter(|p| p.starts_with("classes") && p.ends_with(".dex") && !p.contains('/'))
+    {
+        checked(stop)?;
+        let Ok(data) = apk.read(dex) else {
+            out.partial = true;
+            continue;
+        };
+        let mut seen = BTreeSet::new();
+        for cap in registration.captures_iter(&data).take(2048) {
+            let plugin = String::from_utf8_lossy(&cap[1]);
+            let class = String::from_utf8_lossy(&cap[2]);
+            if seen.insert(plugin.to_string()) {
+                out.add(
+                    dex,
+                    format!("Plugin   {plugin}   ·   {class} · {dex} · ✓ registration string"),
+                );
+            }
         }
     }
     Ok(())

@@ -159,7 +159,7 @@ pub(super) fn png_or_jpeg(source: &[u8], original: &[u8], resize: bool) -> Resul
     img.write_to(&mut out, format).map_err(err)?;
     Ok(out.into_inner())
 }
-fn validate(p: &str, b: &[u8], old: &[u8]) -> Result<()> {
+pub(super) fn validate(p: &str, b: &[u8], old: &[u8]) -> Result<()> {
     if !allowed(p) || b.len() as u64 > LIMIT {
         return Err(format!("Unsupported replacement: {p}"));
     }
@@ -357,6 +357,7 @@ pub fn load(apk: &Path, f: &Path, digest: &str) -> Result<Changes> {
     }
     let mut edits = Changes::new();
     let mut total = 0;
+    let mut source = zip::ZipArchive::new(File::open(apk).map_err(err)?).map_err(err)?;
     for i in 0..z.len() {
         let e = z.by_index(i).map_err(err)?;
         let p = e.name().map_err(err)?.into_owned();
@@ -365,7 +366,7 @@ pub fn load(apk: &Path, f: &Path, digest: &str) -> Result<Changes> {
         if total > 256 << 20 {
             return Err("Change set exceeds limit".into());
         }
-        validate(&p, &b, &read(apk, &p)?)?;
+        validate(&p, &b, &bounded(source.by_name(&p).map_err(err)?)?)?;
         if edits.insert(p, Arc::new(b)).is_some() {
             return Err("Duplicate change".into());
         }
@@ -403,22 +404,48 @@ pub fn fields(p: &str, source: &str) -> Vec<Cell> {
     if group(6, p)
         && let Ok(serde_json::Value::Object(obj)) = serde_json::from_str(source)
     {
-        return obj
-            .into_iter()
-            .filter_map(|(name, v)| {
-                if name.starts_with('@') {
-                    return None;
-                }
-                Some(Cell {
+        let mut rows = Vec::new();
+        fn visit(v: &serde_json::Value, path: &str, kind: &str, rows: &mut Vec<Cell>) {
+            match v {
+                serde_json::Value::String(text) => rows.push(Cell {
                     id: 0,
-                    name,
-                    text: v.as_str()?.into(),
-                    qualifier: if p.ends_with(".arb") { "ARB" } else { "JSON" }.into(),
+                    name: path.into(),
+                    text: text.clone(),
+                    qualifier: kind.into(),
                     color: false,
                     range: None,
-                })
-            })
-            .collect();
+                }),
+                serde_json::Value::Object(o) => {
+                    for (k, v) in o {
+                        if !k.starts_with('@') {
+                            visit(
+                                v,
+                                &format!("{path}/{}", k.replace('~', "~0").replace('/', "~1")),
+                                kind,
+                                rows,
+                            )
+                        }
+                    }
+                }
+                serde_json::Value::Array(items) => {
+                    for (i, v) in items.iter().enumerate() {
+                        visit(v, &format!("{path}/{i}"), kind, rows)
+                    }
+                }
+                _ => (),
+            }
+        }
+        for (k, v) in obj {
+            if !k.starts_with('@') {
+                visit(
+                    &v,
+                    &k.replace('~', "~0").replace('/', "~1"),
+                    if p.ends_with(".arb") { "ARB" } else { "JSON" },
+                    &mut rows,
+                )
+            }
+        }
+        return rows;
     }
     vec![]
 }
@@ -439,7 +466,7 @@ pub fn update_field(src: &str, cell: &Cell) -> Result<String> {
     }
     let mut json = serde_json::from_str::<serde_json::Value>(src).map_err(err)?;
     let field = json
-        .get_mut(&cell.name)
+        .pointer_mut(&format!("/{}", cell.name))
         .filter(|v| v.is_string())
         .ok_or("Missing ARB key")?;
     *field = serde_json::Value::String(cell.text.clone());
