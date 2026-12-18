@@ -29,7 +29,11 @@
 
 Resource Explorer에서 Flutter 에셋, 패키지, 글꼴을 살펴보세요. 번역과 이미지를 비교하고 서명된 사본에 포함할 변경 사항을 선택할 수 있습니다.
 
-![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+| Explore Code | Resource Explorer |
+| --- | --- |
+| [![LocalSend · Packages](images/desktop/class-tree.png)](images/desktop/class-tree.png) | [![LocalSend · Gallery](images/desktop/gallery.png)](images/desktop/gallery.png) |
+
+[Flutter Gallery](images/desktop/flutter-gallery.png)
 
 [PulseAPK 3.3.0 · EN](RELEASE_NOTES_3.3.0.md)
 

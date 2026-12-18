@@ -29,7 +29,13 @@
 
 В Resource Explorer можно просматривать ресурсы, пакеты и шрифты Flutter, искать текст внутри файлов и проверять замены по регулярным выражениям. Сравните два Flutter APK, выберите правки и укажите, нужно ли подписать копию при сборке.
 
-![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+В дереве пакетов виден выбранный класс. Список классов теперь можно прокручивать без переключения страниц.
+
+| Explore Code | Resource Explorer |
+| --- | --- |
+| [![LocalSend · Packages](images/desktop/class-tree.png)](images/desktop/class-tree.png) | [![LocalSend · Gallery](images/desktop/gallery.png)](images/desktop/gallery.png) |
+
+[Flutter Gallery](images/desktop/flutter-gallery.png)
 
 [PulseAPK 3.3.0 · EN](RELEASE_NOTES_3.3.0.md)
 

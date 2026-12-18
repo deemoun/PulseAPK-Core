@@ -1187,6 +1187,12 @@ fn rc_flutter_roundtrip() {
             );
         }
         assert_eq!(digest, repack::fingerprint(&path).unwrap());
+        if let Some(dir) = std::env::var_os("PULSE_RC_OUTPUT") {
+            let mut out =
+                std::fs::File::create_new(PathBuf::from(dir).join(format!("{name}-signed.apk")))
+                    .unwrap();
+            std::io::copy(&mut std::fs::File::open(&signed).unwrap(), &mut out).unwrap();
+        }
         println!("{name}: {} verified", changes.len());
     }
 }

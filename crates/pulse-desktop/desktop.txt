@@ -448,7 +448,7 @@ ResRefs|References|Где используется|Де використано|R
 ResMatrix|Translations|Переводы|Переклади|Traducciones|翻译|Übersetzungen|Traductions|Traduções|الترجمات
 ResSizes|APK size|Размер APK|Розмір APK|Tamaño del APK|APK 大小|APK-Größe|Taille de l’APK|Tamanho do APK|حجم APK
 ResCompare|Compare resources…|Сравнить ресурсы…|Порівняти ресурси…|Comparar recursos…|比较资源…|Ressourcen vergleichen…|Comparer les ressources…|Comparar recursos…|مقارنة الموارد…
-ResBuild|Build preview|Оценка сборки|Оцінка збірки|Vista previa de compilación|构建预览|Build-Vorschau|Aperçu de compilation|Prévia da compilação|معاينة البناء
+ResBuild|Build preview|Предпросмотр сборки|Перегляд збірки|Vista previa de compilación|构建预览|Build-Vorschau|Aperçu de compilation|Prévia da compilação|معاينة البناء
 ResValidate|Validate resources|Проверить ресурсы|Перевірити ресурси|Validar recursos|验证资源|Ressourcen prüfen|Vérifier les ressources|Validar recursos|التحقق من الموارد
 ResBulkHint|Select languages for replacement (up to 256 cells)|Выбери языки для замены (до 256 ячеек)|Вибери мови для заміни (до 256 клітинок)|Elige idiomas (hasta 256 celdas)|选择替换语言（最多 256 个单元格）|Sprachen auswählen (bis zu 256 Zellen)|Choisir les langues (256 cellules max.)|Escolha os idiomas (até 256 células)|اختر لغات الاستبدال (حتى 256 خلية)
 ResDraw|Schematic preview|Схема|Схема|Vista esquemática|示意图|Schema|Schéma|Esquema|رسم تخطيطي
@@ -536,14 +536,14 @@ ResCompareScales|Compare densities|Сравнить плотности|Порі�
 
 RcOptimize|Optimize image|Оптимизация изображения|Оптимізація зображення|Optimizar imagen|优化图片|Bild optimieren|Optimiser l’image|Otimizar imagem|تحسين الصورة
 RcInventory|Resource statistics|Статистика ресурсов|Статистика ресурсів|Estadísticas de recursos|资源统计|Ressourcenstatistik|Statistiques des ressources|Estatísticas dos recursos|إحصائيات الموارد
-RcAssetTree|Flutter asset tree|Дерево ресурсов Flutter|Дерево ресурсів Flutter|Árbol de Flutter|Flutter 资源树|Flutter-Ressourcenbaum|Arborescence Flutter|Árvore do Flutter|شجرة موارد Flutter
+RcAssetTree|Flutter asset tree|Дерево ресурсов Flutter|Дерево ресурсів Flutter|Árbol de recursos de Flutter|Flutter 资源树|Flutter-Ressourcenbaum|Arborescence des ressources Flutter|Árvore de recursos do Flutter|شجرة موارد Flutter
 RcLinks|Dependencies|Зависимости|Залежності|Dependencias|依赖关系|Abhängigkeiten|Dépendances|Dependências|التبعيات
 RcFlutterDelta|Compare Flutter APKs|Сравнить Flutter APK|Порівняти Flutter APK|Comparar APK de Flutter|比较 Flutter APK|Flutter-APKs vergleichen|Comparer les APK Flutter|Comparar APKs Flutter|مقارنة تطبيقات Flutter
 RcSavings|Duplicate bytes before compression|Объём дубликатов до сжатия|Обсяг дублікатів до стиснення|Duplicados sin comprimir|未压缩重复数据|Duplikate vor Komprimierung|Doublons avant compression|Duplicatas sem compressão|حجم التكرار قبل الضغط
 RcLoss|Re-encoding may remove metadata or animation. JPEG quality|При перекодировании возможна потеря метаданных или анимации. Качество JPEG|Можлива втрата метаданих або анімації. Якість JPEG|Pueden perderse metadatos o animación. Calidad JPEG|可能丢失元数据或动画。JPEG 质量|Metadaten oder Animationen können verloren gehen. JPEG-Qualität|Perte possible de métadonnées ou d’animation. Qualité JPEG|Pode perder metadados ou animação. Qualidade JPEG|قد تُفقد بيانات أو حركة. جودة JPEG
 
-NavExpand|Expand all|Развернуть всё|Розгорнути все|Expandir todo|全部展开|Alle aufklappen|Tout développer|Expandir tudo|توسيع الكل
-NavCollapse|Collapse all|Свернуть всё|Згорнути все|Contraer todo|全部折叠|Alle zuklappen|Tout réduire|Recolher tudo|طي الكل
+NavExpand|Expand all|Развернуть всё|Розгорнути все|Expandir todo|全部展开|Alle ausklappen|Tout développer|Expandir tudo|توسيع الكل
+NavCollapse|Collapse all|Свернуть всё|Згорнути все|Contraer todo|全部折叠|Alle einklappen|Tout réduire|Recolher tudo|طي الكل
 NavCopyName|Copy name|Копировать имя|Копіювати ім’я|Copiar nombre|复制名称|Namen kopieren|Copier le nom|Copiar nome|نسخ الاسم
 NavOpenTab|Open in tab|Открыть во вкладке|Відкрити у вкладці|Abrir en pestaña|在标签页中打开|In Tab öffnen|Ouvrir dans un onglet|Abrir em aba|فتح في علامة تبويب
 ResetResources|Revert all resource edits|Сбросить правки ресурсов|Скинути правки ресурсів|Restaurar recursos|还原所有资源|Ressourcen zurücksetzen|Rétablir les ressources|Restaurar recursos|استعادة الموارد الأصلية

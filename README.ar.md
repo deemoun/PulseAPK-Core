@@ -29,7 +29,11 @@
 
 استعرض موارد Flutter وحزمه وخطوطه في Resource Explorer. قارن الترجمات والصور واختر التغييرات التي تريد تضمينها في النسخة الموقّعة.
 
-![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+| Explore Code | Resource Explorer |
+| --- | --- |
+| [![LocalSend · Packages](images/desktop/class-tree.png)](images/desktop/class-tree.png) | [![LocalSend · Gallery](images/desktop/gallery.png)](images/desktop/gallery.png) |
+
+[Flutter Gallery](images/desktop/flutter-gallery.png)
 
 [PulseAPK 3.3.0 · EN](RELEASE_NOTES_3.3.0.md)
 

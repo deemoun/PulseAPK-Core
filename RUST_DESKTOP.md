@@ -727,4 +727,8 @@ For a local Flutter round trip, set `PULSE_RC_APKS` to a directory with these th
 
 Run `cargo test --locked -p pulse-desktop rc_flutter_roundtrip -- --ignored --nocapture`. It changes a PNG and its existing density variants, repacks with a temporary key, compares the signed entries byte for byte and checks that the input digest is unchanged.
 
+To retain the three signed copies for emulator testing, set `PULSE_RC_OUTPUT` to an empty directory before the round trip. Existing files are never overwritten. Unset it for routine tests.
+
+To reproduce the README images, set `PULSE_LOCALSEND_APK` to LocalSend 1.17.0 ARM64 and `PULSE_UI_PREVIEW` to an existing output directory. Run `cargo test --locked -p pulse-desktop release_explorer_frames -- --ignored`. Inspect the package tree and image gallery at 100%, 125% and 150%. The headless Iced renderer simulates scaling on the host. Verify Windows font rendering separately on Windows.
+
 For the isolated Android upgrade fixture, set `PULSE_RESOURCE_ADB` to the adb executable and `PULSE_RESOURCE_EMULATOR` to a disposable emulator serial. Run `cargo test --locked -p pulse-desktop resource_upgrade_emulator -- --ignored`. The test requires that its fixture package is absent.

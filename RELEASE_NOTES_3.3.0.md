@@ -1,5 +1,9 @@
 # PulseAPK 3.3.0
 
+## Explore Code
+
+Switch between **Classes** and **Packages** to browse a continuous list or see where a class lives in the package tree. The tree expands to reveal the selected class. Folder guides and class icons make short names easier to follow. Use the arrow keys to move through the tree and expand or collapse branches.
+
 ## Resource Explorer
 
 Open an APK, select **Resource Explorer** and pick a file. You can inspect and edit supported resources without extracting the entire application. Use the file menu to open a temporary copy in another app. To bring external edits back, save a separate file and use Replace.
@@ -14,6 +18,8 @@ Open an APK, select **Resource Explorer** and pick a file. You can inspect and e
 - Search inside text files, including staged changes. Results load in pages of 64. Expand a replacement preview to review individual matches before applying a batch. Enable `.*` for regex capture groups such as `$1`.
 - Check **Resource statistics** for the largest entries and duplicate bytes before compression. Check the dependencies of the selected file from its context menu.
 - Preview XML and SVG edits and change literal XML colors with the palette. Compare PNG, JPEG or WebP re-encoding before applying it. Only smaller results can be applied. Keep the original when metadata or animation matters.
+- Switch to **Gallery** under **Images** to browse adjustable thumbnails. Rows keep their height when you resize the panel.
+- Open **Build preview** to review the files going into the APK. Size estimates can differ from the compressed output. Build and signing controls stay disabled until there are changes to include.
 - **Build APK** uses the **Sign APK** checkbox. The build checks changed entries again in the signed copy. Installing directly on a device still requires signing.
 
 ## Flutter support

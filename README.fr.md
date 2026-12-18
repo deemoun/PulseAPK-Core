@@ -29,7 +29,11 @@
 
 Parcourez les ressources, les paquets et les polices Flutter dans Resource Explorer. Comparez les traductions et les images, puis sélectionnez les modifications à inclure dans la copie signée.
 
-![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+| Explore Code | Resource Explorer |
+| --- | --- |
+| [![LocalSend · Packages](images/desktop/class-tree.png)](images/desktop/class-tree.png) | [![LocalSend · Gallery](images/desktop/gallery.png)](images/desktop/gallery.png) |
+
+[Flutter Gallery](images/desktop/flutter-gallery.png)
 
 [PulseAPK 3.3.0 · EN](RELEASE_NOTES_3.3.0.md)
 

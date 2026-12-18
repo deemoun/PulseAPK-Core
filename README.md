@@ -33,7 +33,13 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 Browse Flutter assets, package files and fonts in Resource Explorer. Search inside files, preview regex replacements and compare two Flutter APKs. Review your edits, choose whether to sign and build a copy.
 
-![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+Follow the selected class in the package tree and scroll through classes without switching pages.
+
+| Explore Code | Resource Explorer |
+| --- | --- |
+| [![LocalSend · Packages](images/desktop/class-tree.png)](images/desktop/class-tree.png) | [![LocalSend · Gallery](images/desktop/gallery.png)](images/desktop/gallery.png) |
+
+[Flutter Gallery](images/desktop/flutter-gallery.png)
 
 [PulseAPK 3.3.0 · Release notes](RELEASE_NOTES_3.3.0.md)
 

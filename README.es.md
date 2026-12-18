@@ -29,7 +29,11 @@
 
 Explora recursos, paquetes y fuentes de Flutter en Resource Explorer. Compara traducciones e imágenes y elige qué cambios incluir en la copia firmada.
 
-![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+| Explore Code | Resource Explorer |
+| --- | --- |
+| [![LocalSend · Packages](images/desktop/class-tree.png)](images/desktop/class-tree.png) | [![LocalSend · Gallery](images/desktop/gallery.png)](images/desktop/gallery.png) |
+
+[Flutter Gallery](images/desktop/flutter-gallery.png)
 
 [PulseAPK 3.3.0 · EN](RELEASE_NOTES_3.3.0.md)
 

@@ -569,21 +569,8 @@ fn structured_manifest_and_arb_preserve_other_fields() {
 
 #[tokio::test]
 async fn resource_ui_operations_and_restart() {
-    use iced::futures::StreamExt;
     use iced::widget::text_editor::{Action as Input, Edit};
     use std::io::Write;
-    async fn send(app: &mut App, task: Task<Msg>) {
-        let mut queue = vec![task];
-        while let Some(task) = queue.pop() {
-            if let Some(mut stream) = iced_runtime::task::into_stream(task) {
-                while let Some(v) = stream.next().await {
-                    if let iced_runtime::Action::Output(m) = v {
-                        queue.push(app.update(m))
-                    }
-                }
-            }
-        }
-    }
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("small.apk");
     let mut zip = zip::ZipWriter::new(std::fs::File::create_new(&path).unwrap());
@@ -1738,4 +1725,109 @@ fn flutter_runtime_assets() {
         signer.sign(&out, dir.join(name)).unwrap();
     }
     assert!(repack::compatible(&dir.join("original.apk"), &dir.join("rebuilt.apk")).unwrap());
+}
+
+async fn send(app: &mut App, task: Task<Msg>) {
+    use iced::futures::StreamExt;
+    let mut queue = vec![task];
+    while let Some(task) = queue.pop() {
+        if let Some(mut stream) = iced_runtime::task::into_stream(task) {
+            while let Some(v) = stream.next().await {
+                if let iced_runtime::Action::Output(m) = v {
+                    queue.push(app.update(m))
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires LocalSend 1.17.0 ARM64 in PULSE_LOCALSEND_APK"]
+async fn release_explorer_frames() {
+    use iced::{Pixels, Renderer, Size};
+    use iced_runtime::{
+        UserInterface,
+        core::{
+            mouse::Cursor,
+            renderer::{Headless, Style},
+        },
+    };
+    let path = PathBuf::from(std::env::var_os("PULSE_LOCALSEND_APK").unwrap());
+    let mut app = App::new();
+    app.session = None;
+    app.settings.selected_language = "en-US".into();
+    let _ = app.update(Msg::Dropped(path));
+    let mut renderer = Renderer::new(design::UI, Pixels(16.));
+    let theme = design::theme(false);
+    for page in [Page::Explore, Page::Resources] {
+        let task = app.update(Msg::Page(page));
+        send(&mut app, task).await;
+        let name = if page == Page::Resources {
+            app.resources.studio.ratio = 38;
+            app.resources.work.zoom = 96;
+            let task = app.resource_event(Event::Filter("assets/flutter_assets/".into()));
+            send(&mut app, task).await;
+            let task = app.resource_work_event(work::Cmd::Layout(2));
+            send(&mut app, task).await;
+            assert!(app.resources.studio.thumbnails.len() >= 6);
+            let task = app.resource_event(Event::Open(
+                "assets/flutter_assets/assets/img/logo-512.png".into(),
+                None,
+            ));
+            send(&mut app, task).await;
+            assert!(app.resources.detail().unwrap().png.is_some());
+            "gallery"
+        } else {
+            assert!(app.explorer.resource_inputs().is_some());
+            "class-tree"
+        };
+        for (width, height, percent) in [(1360, 840, 100), (1440, 900, 125), (1536, 960, 150)] {
+            let scale = percent as f32 / 100.;
+            let size = Size::new(width as f32 / scale, height as f32 / scale);
+            let _ = app.update(Msg::WindowWidth(size.width));
+            // A fresh headless widget tree has no stored scroll position.
+            // Replay the same reveal operation used by the Packages tab.
+            use crate::explorer::browser::{Action, Tab};
+            use iced::futures::StreamExt;
+            let reveal = (page == Page::Explore).then(|| app.browse(Action::Tab(Tab::Packages)));
+            let mut ui = UserInterface::build(app.view(), size, Default::default(), &mut renderer);
+            if let Some(mut stream) = reveal.and_then(iced_runtime::task::into_stream) {
+                while let Some(action) = stream.next().await {
+                    if let iced_runtime::Action::Widget(mut op) = action {
+                        ui.operate(&renderer, op.as_mut());
+                    }
+                }
+            }
+            let _ = ui.update(
+                &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                    std::time::Instant::now(),
+                ))],
+                Cursor::Unavailable,
+                &mut renderer,
+                &mut iced_runtime::core::clipboard::Null,
+                &mut vec![],
+            );
+            ui.draw(
+                &mut renderer,
+                &theme,
+                &Style {
+                    text_color: theme.palette().text,
+                },
+                Cursor::Unavailable,
+            );
+            let pixels =
+                renderer.screenshot(Size::new(width, height), scale, theme.palette().background);
+            assert_eq!(pixels.len(), (width * height * 4) as usize);
+            if let Some(dir) = std::env::var_os("PULSE_UI_PREVIEW") {
+                ::image::save_buffer(
+                    PathBuf::from(dir).join(format!("{name}-{percent}.png")),
+                    &pixels,
+                    width,
+                    height,
+                    ::image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        }
+    }
 }
