@@ -20,7 +20,7 @@ def main():
         # Include the stamped manifest and lockfile, never local settings or build outputs.
         paths = subprocess.check_output([
             "git", "ls-files", "-z", "--", "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
-            "crates", "Resources", "scripts", "tests/tools/PulseDebugFixture",
+            "crates", "vendor/rust-apk", "Resources", "scripts", "tests/tools/PulseDebugFixture",
             "src/PulseAPK.Core/Properties/*.resx", ".github/workflows", "run.sh", "run.cmd",
             "smali_analysis_rules.json", "LICENSE.md", "LICENSE-APACHE", "NOTICE",
             "CLA.md", "README*.md", "RUST*.md", "TESTING.md", ".gitattributes",
@@ -29,8 +29,9 @@ def main():
             dest = folder / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, dest)
+        # Keep Cargo from cleaning the local rust-apk patch in vendor/.
         config = subprocess.check_output(
-            ["cargo", "vendor", "--locked", "--versioned-dirs", "vendor"], cwd=folder,
+            ["cargo", "vendor", "--locked", "--versioned-dirs", "cargo-vendor"], cwd=folder,
             text=True,
         )
         with (folder / ".cargo/config.toml").open("a") as stream:
