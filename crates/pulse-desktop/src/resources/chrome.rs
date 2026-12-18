@@ -286,6 +286,7 @@ impl App {
         }
         Some(
             scrollable(container(tabs).padding(iced::Padding::default().bottom(9)))
+                .id("resource-tabs")
                 .direction(iced::widget::scrollable::Direction::Horizontal(
                     iced::widget::scrollable::Scrollbar::new()
                         .width(4)

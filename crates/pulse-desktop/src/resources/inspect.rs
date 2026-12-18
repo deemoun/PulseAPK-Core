@@ -98,6 +98,7 @@ pub struct Report {
     pub rows: Vec<(String, String, u64)>,
     pub heading: String,
     pub lines: BTreeMap<usize, usize>,
+    pub records: BTreeMap<usize, pulse_inspect::desktop::Key>,
     pub kind: usize,
     pub smali: Option<String>,
     pub partial: bool,
@@ -364,7 +365,54 @@ pub fn run(
                     needles.push(t.names[&id].clone());
                     report.smali = Some(format!("0x{id:08x}"))
                 } else {
-                    needles.push(q.clone());
+                    // Flutter manifests store paths relative to the asset bundle root.
+                    if let Some(relative) = q
+                        .strip_prefix("assets/flutter_assets/")
+                        .or_else(|| q.strip_prefix("flutter_assets/"))
+                        .filter(|s| !s.is_empty())
+                    {
+                        needles.push(relative.to_string());
+                        let target = format!("assets/flutter_assets/{relative}");
+                        let bin = "assets/flutter_assets/AssetManifest.bin";
+                        if files.contains_key(bin) {
+                            cancel()?;
+                            let doc = pulse_inspect::PulseInspect::builder()
+                                .memory_limit_mb(192)
+                                .cancellation(stop.clone())
+                                .open(path)
+                                .and_then(|mut apk| apk.document(bin));
+                            if let Ok(doc) = doc {
+                                for (id, row) in doc
+                                    .items
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, r)| r.links.contains(&target))
+                                {
+                                    if report.rows.len() >= 20000 {
+                                        report.partial = true;
+                                        break;
+                                    }
+                                    report.records.insert(
+                                        report.rows.len(),
+                                        pulse_inspect::desktop::Key::Record {
+                                            path: bin.into(),
+                                            kind: row.kind.into(),
+                                            id: id as i64,
+                                        },
+                                    );
+                                    report.add(
+                                        bin,
+                                        format!("AssetManifest.bin   ·   {}", short(&row.name, 72)),
+                                        0,
+                                    );
+                                }
+                            } else {
+                                report.partial = true
+                            }
+                        }
+                    } else {
+                        needles.push(q.clone());
+                    }
                     report.smali = Some(q.trim_start_matches("assets/").into())
                 }
                 report.heading = needles.join("   ");

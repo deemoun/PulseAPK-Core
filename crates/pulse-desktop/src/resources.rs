@@ -41,14 +41,21 @@ fn group(g: usize, p: &str) -> bool {
     match g {
         2 => matches!(
             ext.as_str(),
-            "png" | "jpg" | "jpeg" | "svg" | "webp" | "gif"
+            "png" | "jpg" | "jpeg" | "svg" | "webp" | "gif" | "ico"
         ),
         3 => matches!(ext.as_str(), "ogg" | "mp3" | "wav" | "flac"),
         4 => matches!(ext.as_str(), "ttf" | "otf"),
         5 => ext == "xml",
         6 => matches!(ext.as_str(), "json" | "arb"),
         7 => ext == "so",
-        9 => p.starts_with("assets/flutter_assets/"),
+        9 => {
+            p.starts_with("assets/flutter_assets/")
+                || p.strip_prefix("lib/")
+                    .and_then(|s| s.split_once('/'))
+                    .is_some_and(|(abi, lib)| {
+                        !abi.is_empty() && matches!(lib, "libapp.so" | "libflutter.so")
+                    })
+        }
         10 => p.starts_with("assets/bin/Data/") || ext == "unity3d" || ext == "assets",
         11 => {
             p.ends_with(".bundle")
@@ -263,6 +270,17 @@ impl State {
                         ));
                     }
                 } else if group(self.group, p)
+                    && (self.group != 9
+                        || p.starts_with("assets/")
+                        || lib.tech.iter().any(|tech| tech == "Flutter")
+                        || lib.frameworks.contains(&"flutter"))
+                    && (self.group != 11
+                        || lib
+                            .tech
+                            .iter()
+                            .any(|tech| tech == "ReactNative" || tech == "Hermes")
+                        || p.ends_with(".bundle")
+                        || p.ends_with(".hbc"))
                     && (self.group != 8 || self.marks.contains(p))
                     && (query.is_empty() || p.to_lowercase().contains(&query))
                 {
@@ -511,6 +529,7 @@ impl App {
                             s.lab.preview = (d.drawing.is_some() || d.source && d.png.is_some())
                                 && s.lab.line.is_none()
                                 && !s.lab.source_requested;
+                            s.lab.links_open = d.links.len() <= 3;
                             s.lab.store(&r);
                             s.record = d.selected;
                             s.studio.mesh = d.mesh.as_ref().map(|g| studio::wireframe(g, 0));
@@ -521,6 +540,20 @@ impl App {
                                 .lab
                                 .line
                                 .unwrap_or_else(|| s.record.unwrap_or(0) / PAGE * PAGE);
+                            if let Some(index) = s.studio.tabs.iter().position(|p| p == &s.selected)
+                            {
+                                let tools = s.lab.reports.len() + usize::from(s.lab.translations);
+                                let x = if s.lab.matrix {
+                                    0.
+                                } else {
+                                    (tools + index) as f32
+                                        / (tools + s.studio.tabs.len() - 1).max(1) as f32
+                                };
+                                return iced::widget::operation::snap_to(
+                                    "resource-tabs",
+                                    iced::widget::operation::RelativeOffset { x, y: 0. },
+                                );
+                            }
                         }
                         Output::Matches(rows, limited) => {
                             s.rows = rows.clone();
@@ -1094,13 +1127,33 @@ impl App {
             {
                 let mut view = Column::new().spacing(5);
                 if !d.links.is_empty() && s.lab.line.is_none() {
-                    view = view.push(text(self.tr("ResourceLink")).font(BOLD));
-                    for p in d.links.iter().take(100) {
-                        view = view.push(
-                            button(text(short(p, 72)).size(13))
-                                .style(button::text)
-                                .on_press(msg(Open(p.clone(), None))),
+                    view = view.push(
+                        button(
+                            row![
+                                design::icon(if s.lab.links_open {
+                                    "M6 9l6 6 6-6"
+                                } else {
+                                    chrome::NEXT
+                                })
+                                .width(14)
+                                .height(14),
+                                text(format!("{} ({})", self.tr("ResourceLink"), d.links.len()))
+                                    .size(13)
+                            ]
+                            .spacing(5)
+                            .align_y(iced::Center),
                         )
+                        .style(|t, status| chrome::flat(t, status, false))
+                        .on_press(lab::send(lab::Action::Links)),
+                    );
+                    if s.lab.links_open {
+                        for p in d.links.iter().take(100) {
+                            view = view.push(
+                                button(text(short(p, 72)).size(13))
+                                    .style(button::text)
+                                    .on_press(msg(Open(p.clone(), None))),
+                            )
+                        }
                     }
                 }
                 if !image_visible {
@@ -1126,7 +1179,25 @@ impl App {
                         }
                     })
                     .collect::<Vec<_>>();
-                view = view.push(syntax::view(lines.join("\n"), light));
+                // Expand minified Flutter manifests only in the viewer. Copy, edit and export retain the original bytes.
+                let formatted = if s.selected.starts_with("assets/flutter_assets/")
+                    && s.selected.ends_with(".json")
+                    && d.text.len() <= 256 << 10
+                    && count == 1
+                    && s.within.is_empty()
+                    && s.lab.line.is_none()
+                {
+                    serde_json::from_str::<serde_json::Value>(&d.text)
+                        .ok()
+                        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                        .filter(|v| v.len() < 512 << 10)
+                } else {
+                    None
+                };
+                view = view.push(syntax::view(
+                    formatted.unwrap_or_else(|| lines.join("\n")),
+                    light,
+                ));
                 if image_visible {
                     right = right.push(text(short(&d.text, 80)).size(12))
                 } else {

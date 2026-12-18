@@ -21,6 +21,7 @@ pub(super) struct Lab {
     pub narrow_tree: bool,
     pub popup: Option<super::chrome::Popup>,
     pub hex: bool,
+    pub links_open: bool,
     pub source_requested: bool,
     pub reports: BTreeMap<usize, (Arc<Output>, usize)>,
     pub translations: bool,
@@ -88,6 +89,7 @@ impl Lab {
     }
     pub fn reset_view(&mut self) {
         self.narrow_tree = false;
+        self.links_open = false;
         self.hex = false;
         self.source_requested = false;
         self.line = None;
@@ -120,6 +122,7 @@ pub(crate) enum Action {
     Menu(usize),
     Compare(u64, Option<PathBuf>),
     Draw,
+    Links,
     Source,
     Zoom(u16),
     Full,
@@ -221,6 +224,7 @@ impl App {
                 }
             }
             Draw => l.preview = !l.preview,
+            Links => l.links_open = !l.links_open,
             Source => {
                 if l.hex {
                     let file = s.selected.clone();
@@ -421,7 +425,7 @@ impl App {
                         if let Some(&index) = r.lines.get(&i) {
                             send(Action::Jump(p.clone(), index))
                         } else {
-                            msg(Event::Open(p.clone(), None))
+                            msg(Event::Open(p.clone(), r.records.get(&i).cloned()))
                         }
                     })),
             )

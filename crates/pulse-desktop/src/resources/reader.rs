@@ -269,19 +269,7 @@ fn preview(apk: &mut PulseInspect, p: &str, key: Option<Key>, stop: &Control) ->
         pulse_inspect::desktop::Preview::Records(_) => {
             Ok(records(apk.document(p).map_err(err)?, None))
         }
-        pulse_inspect::desktop::Preview::Media(value) => {
-            let mut d = media(value);
-            if (p.ends_with(".json") || p.ends_with("AssetManifest.bin"))
-                && p.starts_with("assets/flutter_assets/")
-            {
-                d.links = apk
-                    .asset_references(p)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect();
-            }
-            Ok(d)
-        }
+        pulse_inspect::desktop::Preview::Media(value) => Ok(media(value)),
     }
 }
 #[cfg(test)]
@@ -367,6 +355,16 @@ pub(super) fn cached(
             }));
         }
         Job::File(p, key) => {
+            // Preserve the record selected in global search instead of opening the JSON at byte zero.
+            if matches!(key, Some(Key::Record { .. }))
+                && matches!(
+                    p.as_str(),
+                    "assets/flutter_assets/AssetManifest.json"
+                        | "assets/flutter_assets/FontManifest.json"
+                )
+            {
+                return preview(&mut apk, &p, key, &stop).map(Output::Detail);
+            }
             let mut d = if group(2, &p) && !p.ends_with(".svg") && !p.contains("!/") {
                 let bytes = assets::read(&path, &p)?;
                 if let Some((w, h)) = dimensions(&bytes).filter(|&(w, h)| {
@@ -404,7 +402,9 @@ pub(super) fn cached(
             if group(3, &p) {
                 d.audio = Some(Arc::new(assets::read(&path, &p)?))
             }
-            if p.starts_with("assets/flutter_assets/") {
+            if p.starts_with("assets/flutter_assets/")
+                && (p.ends_with(".json") || p.ends_with("AssetManifest.bin"))
+            {
                 d.links = apk
                     .asset_references(&p)
                     .unwrap_or_default()
@@ -429,6 +429,9 @@ pub(super) fn cached(
                 d.source = true;
                 d.cells = assets::fields(&p, &d.text);
                 d.original = Some(assets::decode(&old)?);
+                if p.starts_with("assets/flutter_assets/") && p.ends_with(".json") {
+                    d.links = edited_links(&d.text, &apk);
+                }
                 if group(5, &p) {
                     d.links = repack::links(&path, &b, false).unwrap_or_default();
                     d.decoded = Some("xml")
@@ -457,15 +460,32 @@ pub(super) fn cached(
         }
         Job::Search(q) => {
             let m = apk.global_search(&q, 500).map_err(err)?;
+            let mut matched_files = std::collections::BTreeSet::new();
             let hits = m
                 .hits
                 .into_iter()
                 .filter_map(|n| {
                     let p = match &n.key {
-                        Key::File { path } | Key::Record { path, .. } => path.clone(),
+                        Key::File { path } => {
+                            matched_files.insert(path.clone());
+                            path.clone()
+                        }
+                        Key::Record { path, kind, .. }
+                            if kind == "image"
+                                && group(2, path)
+                                && matched_files.contains(path) =>
+                        {
+                            return None;
+                        }
+                        Key::Record { path, .. } => path.clone(),
                         _ => return None,
                     };
-                    Some((p, n.label, Some(n.key)))
+                    let title = if matches!(n.key, Key::File { .. }) {
+                        p.rsplit('/').next().unwrap_or(&p).to_owned()
+                    } else {
+                        n.label
+                    };
+                    Some((p, title, Some(n.key)))
                 })
                 .collect();
             return Ok(Output::Matches(hits, m.limited || !m.issues.is_empty()));
@@ -525,4 +545,41 @@ fn decorate(
     d.ids = t.paths.get(p).cloned().unwrap_or_default();
     d.drawing = render::preview(p, &d.text, t)
         .map(|s| iced::widget::svg::Handle::from_memory(s.into_bytes()));
+}
+
+// The archive index still holds the original JSON while an edit is staged.
+fn edited_links(text: &str, apk: &PulseInspect) -> Vec<String> {
+    use serde_json::Value;
+    if text.len() > 8 << 20 {
+        return vec![];
+    }
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return vec![];
+    };
+    let mut found = std::collections::BTreeSet::new();
+    let mut pending = vec![&value];
+    let mut add = |s: &str| {
+        let path = format!("assets/flutter_assets/{s}");
+        if apk
+            .entries()
+            .binary_search_by(|e| e.path.cmp(&path))
+            .is_ok()
+        {
+            found.insert(path);
+        }
+    };
+    while let Some(item) = pending.pop() {
+        match item {
+            Value::String(s) => add(s),
+            Value::Object(map) => {
+                for (k, v) in map {
+                    add(k);
+                    pending.push(v)
+                }
+            }
+            Value::Array(a) => pending.extend(a),
+            _ => {}
+        }
+    }
+    found.into_iter().collect()
 }

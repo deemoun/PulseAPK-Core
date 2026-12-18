@@ -1203,3 +1203,258 @@ fn tool_tabs_keep_results_and_cancel_stale_requests() {
     app.resources.lab.invalidate();
     assert!(app.resources.lab.reports.is_empty())
 }
+
+#[test]
+#[ignore = "Set PULSE_LOCALSEND_APK to LocalSend 1.17.0 Android arm64v8"]
+fn localsend_arm64() {
+    use std::path::Path;
+    let path = PathBuf::from(std::env::var_os("PULSE_LOCALSEND_APK").unwrap());
+    let run = |job| reader::run(path.clone(), job, Control::default()).unwrap();
+    let mut app = App::new();
+    app.page = Page::Resources;
+    app.session = None;
+    app.apk = path.display().to_string();
+    app.resources.lib = Some(Arc::new(run(Job::Load)));
+    let lib = app.resources.library().unwrap();
+    println!("{} {:?} {:?}", lib.files.len(), lib.tech, lib.frameworks);
+    assert!(lib.tech.iter().any(|t| t == "Flutter"));
+    assert!(lib.frameworks.contains(&"flutter"));
+    let Output::Detail(report) = run(Job::Framework("flutter")) else {
+        panic!()
+    };
+    use iced::{Pixels, Renderer, Size};
+    use iced_runtime::{
+        UserInterface,
+        core::{
+            mouse::Cursor,
+            renderer::{Headless, Style},
+        },
+    };
+    use pulse_platform::project::repack;
+    const LOGO: &str = "assets/flutter_assets/assets/img/logo-128.png";
+    const JSON: &str = "assets/flutter_assets/AssetManifest.json";
+    const BIN: &str = "assets/flutter_assets/AssetManifest.bin";
+    const WEB: &str = "assets/flutter_assets/assets/web/index.html";
+    let digest = lib.digest.clone();
+    assert_eq!(lib.files.len(), 1022);
+    assert!(report.text.contains("3.5.4"));
+    let mut renderer = Renderer::new(design::UI, Pixels(16.));
+    app.resources.studio.ratio = 34;
+    let _ = app.resource_event(Event::Group(11));
+    assert!(!app.resources.rows.iter().any(|r| r.0 == LOGO));
+    let _ = app.resource_event(Event::Group(9));
+    let files: Vec<_> = app.resources.rows.iter().map(|v| v.0.clone()).collect();
+    assert_eq!(files.len(), 31);
+    assert_eq!(
+        files
+            .iter()
+            .filter(|p| p.starts_with("assets/flutter_assets/"))
+            .count(),
+        29
+    );
+    for n in ["libapp.so", "libflutter.so"] {
+        assert!(files.contains(&format!("lib/arm64-v8a/{n}")))
+    }
+    let mut fonts = 0;
+    for p in files {
+        let _ = app.resource_event(Event::Open(p.clone(), None));
+        let id = app.resources.generation;
+        let _ = app.resource_event(Event::Ready(
+            id,
+            Ok(Arc::new(run(Job::File(p.clone(), None)))),
+        ));
+        let d = app.resources.detail().unwrap();
+        let name = Path::new(&p).file_name().unwrap().to_str().unwrap();
+        match name {
+            "AssetManifest.bin" => assert_eq!(d.doc.as_ref().unwrap().items.len(), 23),
+            "AssetManifest.json" => assert_eq!(d.links.len(), 23),
+            "FontManifest.json" => assert_eq!(d.links.len(), 10),
+            "NOTICES.Z" => assert_eq!(d.doc.as_ref().unwrap().items.len(), 1114),
+            "logo.ico" => assert_eq!(d.dimensions, Some((256, 256))),
+            "libapp.so" | "libflutter.so" => assert!(d.text.contains(".text")),
+            _ if group(4, &p) => {
+                fonts += 1;
+                assert!(d.png.is_some())
+            }
+            _ if group(2, &p) => assert!(d.png.is_some()),
+            _ => assert!(!d.text.is_empty()),
+        }
+        println!("Opened {name}");
+        let mut ui = UserInterface::build(
+            app.resource_view(),
+            Size::new(1100., 670.),
+            Default::default(),
+            &mut renderer,
+        );
+        let theme = design::theme(false);
+        let _ = ui.update(
+            &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))],
+            Cursor::Unavailable,
+            &mut renderer,
+            &mut iced_runtime::core::clipboard::Null,
+            &mut vec![],
+        );
+        ui.draw(
+            &mut renderer,
+            &theme,
+            &Style {
+                text_color: theme.palette().text,
+            },
+            Cursor::Unavailable,
+        );
+        let pixels = renderer.screenshot(Size::new(1100, 670), 1., theme.palette().background);
+        if matches!(name, "logo-128.png" | "logo.ico" | "AssetManifest.json")
+            && let Some(root) = std::env::var_os("PULSE_UI_PREVIEW")
+        {
+            ::image::save_buffer(
+                PathBuf::from(root).join(format!("localsend-{name}.png")),
+                &pixels,
+                1100,
+                670,
+                ::image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(fonts, 10);
+    let Output::Matches(rows, _) = run(Job::Search("logo-128".into())) else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 3);
+    for path in [JSON, BIN] {
+        let hit = rows.iter().find(|r| r.0 == path).unwrap();
+        let Output::Detail(d) = run(Job::File(path.into(), hit.2.clone())) else {
+            panic!()
+        };
+        let item = &d.doc.as_ref().unwrap().items[d.selected.unwrap()];
+        assert!(item.links.iter().any(|link| link == LOGO));
+    }
+    let refs = inspect::run(
+        &path,
+        inspect::Mode::References(LOGO.trim_start_matches("assets/").into()),
+        &Default::default(),
+        &Default::default(),
+        &Control::default(),
+    )
+    .unwrap()
+    .report
+    .unwrap();
+    for p in [BIN, JSON] {
+        assert!(refs.rows.iter().any(|row| row.0 == p))
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let html = format!(
+        "{}\n<!-- resource round trip -->",
+        assets::decode(&assets::read(&path, WEB).unwrap()).unwrap()
+    );
+    let staged = assets::change(
+        &path,
+        WEB,
+        Default::default(),
+        assets::Op::Text(html.clone()),
+        &digest,
+    )
+    .unwrap();
+    let replacement = temp.path().join("replacement.png");
+    ::image::RgbaImage::from_pixel(128, 128, ::image::Rgba([0, 199, 255, 255]))
+        .save(&replacement)
+        .unwrap();
+    let staged = assets::change(
+        &path,
+        LOGO,
+        staged,
+        assets::Op::Replace(replacement),
+        &digest,
+    )
+    .unwrap();
+    let target = temp.path().join("rebuilt.apk");
+    repack::write(&path, &target, &digest, staged, || true).unwrap();
+    assert_eq!(assets::read(&target, WEB).unwrap(), html.as_bytes());
+    assert_eq!(
+        assets::image(&assets::read(&target, LOGO).unwrap())
+            .unwrap()
+            .to_rgba8()
+            .get_pixel(0, 0)
+            .0,
+        [0, 199, 255, 255]
+    );
+    for p in [
+        JSON,
+        BIN,
+        "lib/arm64-v8a/libapp.so",
+        "lib/arm64-v8a/libflutter.so",
+    ] {
+        assert_eq!(
+            assets::read(&target, p).unwrap(),
+            assets::read(&path, p).unwrap()
+        )
+    }
+    assert_eq!(digest, repack::fingerprint(&path).unwrap());
+}
+
+#[test]
+fn flutter_filter_and_manifest_hits() {
+    assert!(group(9, "lib/arm64-v8a/libflutter.so"));
+    assert!(group(9, "lib/x86_64/libapp.so"));
+    assert!(!group(9, "lib/x86_64/some/libapp.so"));
+    assert!(!group(9, "lib/arm64-v8a/libother.so"));
+    assert!(group(2, "assets/logo.ICO"));
+    assert!(!assets::replaceable("assets/logo.ico"));
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.apk");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let manifest_path = "assets/flutter_assets/AssetManifest.json";
+    let asset = "assets/flutter_assets/assets/hello.txt";
+    for (p, b) in [
+        ("AndroidManifest.xml", manifest()),
+        (asset, b"hello".to_vec()),
+        (
+            manifest_path,
+            br#"{"assets/hello.txt":["assets/hello.txt"]}"#.to_vec(),
+        ),
+    ] {
+        z.start_file(p, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(&b).unwrap();
+    }
+    z.finish().unwrap();
+    let key = Key::Record {
+        kind: "asset".into(),
+        path: manifest_path.into(),
+        id: 0,
+    };
+    let Output::Detail(d) = reader::run(
+        path.clone(),
+        Job::File(manifest_path.into(), Some(key)),
+        Control::default(),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(d.selected, Some(0));
+    assert_eq!(d.doc.unwrap().items[0].links, [asset]);
+    let edited = Arc::new(br#"{"name":["assets/hello.txt"]}"#.to_vec());
+    let Output::Detail(d) = reader::run(
+        path.clone(),
+        Job::Edited(manifest_path.into(), edited),
+        Control::default(),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(d.links, [asset]);
+    let report = inspect::run(
+        &path,
+        inspect::Mode::References(asset.into()),
+        &Default::default(),
+        &Default::default(),
+        &Control::default(),
+    )
+    .unwrap()
+    .report
+    .unwrap();
+    assert_eq!(report.rows[0].0, manifest_path);
+}

@@ -58,7 +58,10 @@ pub fn text(p: &str) -> bool {
     )
 }
 pub fn replaceable(p: &str) -> bool {
-    !p.contains("!/") && !p.ends_with(".9.png") && (2..=4).any(|g| group(g, p))
+    !p.contains("!/")
+        && !p.ends_with(".9.png")
+        && !p.to_ascii_lowercase().ends_with(".ico")
+        && (2..=4).any(|g| group(g, p))
 }
 fn allowed(p: &str) -> bool {
     !p.contains("!/")
