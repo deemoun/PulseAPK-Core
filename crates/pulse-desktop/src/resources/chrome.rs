@@ -112,14 +112,10 @@ fn tab<'a>(
             container(x).align_right(Fill),
         )
     };
-    let line = container(space().width(Fill).height(2)).style(move |t: &Theme| {
-        if active {
-            container::Style::default().background(t.palette().primary)
-        } else {
-            Default::default()
-        }
-    });
-    column![content, line].width(iced::Shrink).into()
+    container(content)
+        .style(move |t| design::code_tab(t, active, false, false, false))
+        .padding([1, 3])
+        .into()
 }
 impl App {
     pub(super) fn resource_toolbar(&self, width: f32) -> Element<'_, Msg> {
@@ -136,14 +132,21 @@ impl App {
         if width >= 960. && idle {
             bar = bar.push(label(self.tr("ResourceExplorer"), msg(Event::Info), false))
         }
-        bar = bar.push(
-            self.clearable(self.tr("ResourceFilter"), &s.filter)
-                .style(design::input)
-                .id("resource-filter")
-                .on_input_maybe(idle.then_some(|q| msg(Event::Filter(q))))
-                .on_submit(msg(Event::Search))
-                .width(Fill),
-        );
+        bar = bar.push(tooltip(
+            container(
+                self.clearable(self.tr("ResourceFilter"), &s.filter)
+                    .style(design::input)
+                    .id("resource-filter")
+                    .on_input_maybe(idle.then_some(|q| msg(Event::Filter(q))))
+                    .on_submit(msg(Event::Search))
+                    .width(Fill),
+            )
+            .width(Fill),
+            container(text("ext:png   path:assets/   size:>100kb").size(12))
+                .padding(6)
+                .style(design::popup),
+            tooltip::Position::Bottom,
+        ));
         if busy && !s.studio.writing {
             bar = bar.push(design::tool(
                 design::CLOSE,
@@ -310,7 +313,16 @@ impl App {
         }
         let mut crumbs = row![].align_y(iced::Center).spacing(2);
         let mut path = String::new();
-        let parts = p.split('/').collect::<Vec<_>>();
+        let mut parts = p.split('/').collect::<Vec<_>>();
+        if p.starts_with("assets/flutter_assets/") {
+            parts.drain(0..2);
+            path = "assets/flutter_assets/".into();
+            if width > 680. {
+                crumbs = crumbs
+                    .push(label("Flutter", msg(Event::Folder(path.clone())), false))
+                    .push(small(NEXT))
+            }
+        }
         let count = if width >= 850. {
             4
         } else if width >= 620. || (415.0..515.0).contains(&width) {
@@ -356,7 +368,7 @@ impl App {
         let Some(d) = s.detail().filter(|_| s.studio.plain()) else {
             return bar.into();
         };
-        if width >= 515. {
+        if width >= 630. {
             if d.drawing.is_some() || d.png.is_some() || l.hex || !d.source {
                 bar = bar.push(label(
                     self.tr("ResourcePreview"),
@@ -377,8 +389,37 @@ impl App {
             }
             bar = bar.push(label("Hex", msg(Event::Hex), l.hex));
         }
-        if width >= 355. {
-            if d.source {
+        if width >= 435. && group(2, p) {
+            bar = bar.push(design::tool(
+                design::FULL,
+                self.tr("ResScreen"),
+                Some(work::send(work::Cmd::FocusImage)),
+            ));
+        }
+        if width >= 810. {
+            bar = bar.push(design::tool(
+                design::PIN,
+                self.tr("PropertiesDock"),
+                Some(work::send(work::Cmd::Pin)),
+            ));
+            bar = bar.push(design::tool(
+                design::SEARCH,
+                self.tr("ResRefs"),
+                Some(send(L::Query(p.clone()))),
+            ));
+        }
+        if width >= 400. {
+            if work::image_file(p) {
+                bar = bar.push(label(
+                    self.tr("EditSmali"),
+                    work::show(work::Mode::Transform),
+                    false,
+                ))
+            } else if group(4, p) {
+                bar = bar.push(label("Aa", work::show(work::Mode::Font), false))
+            } else if l.hex {
+                bar = bar.push(label("HEX", work::show(work::Mode::ByteSearch), false))
+            } else if d.source {
                 bar = bar.push(label(self.tr("EditSmali"), act(Action::Edit), false))
             } else if !d.cells.is_empty() {
                 bar = bar.push(label(self.tr("ResValues"), act(Action::Table), false))
@@ -585,6 +626,7 @@ impl App {
                     work::Mode::Locales,
                     work::Mode::Replace,
                     work::Mode::Export,
+                    work::Mode::SaveTree,
                     work::Mode::Duplicates,
                     work::Mode::Unused,
                 ] {
@@ -597,6 +639,12 @@ impl App {
             }
             Build => {
                 let ready = idle && (s.changed() || self.explorer.has_changes());
+                if s.changed() {
+                    add(UNDO, "ResourceClear", act(Action::Clear))
+                }
+                if ready {
+                    add(LIST, "ReviewChanges", work::show(work::Mode::Review))
+                }
                 add(design::REPORT, "ResBuild", send(L::Menu(6)));
                 entries.push((
                     design::BUILD,
@@ -644,6 +692,11 @@ impl App {
             }
             Context(p) if p.ends_with('/') => {
                 add(
+                    design::DECODE,
+                    "ExportTree",
+                    work::send(work::Cmd::Tree(p.clone())),
+                );
+                add(
                     design::OPEN_FILE,
                     "ResourcePreview",
                     msg(Event::Folder(p.clone())),
@@ -662,7 +715,13 @@ impl App {
                 };
                 let context = matches!(popup, Context(_));
                 if let Some(d) = s.detail() {
-                    if pane < 515. || context {
+                    if !d.text.is_empty() {
+                        add(design::DUP, "Copy", msg(Event::CopyText))
+                    }
+                    if group(2, p) && (context || pane < 435.) {
+                        add(design::FULL, "ResScreen", work::send(work::Cmd::FocusImage))
+                    }
+                    if pane < 630. || context {
                         if l.hex {
                             add(
                                 PICTURE,
@@ -704,15 +763,22 @@ impl App {
                     if t.changes.contains_key(p) {
                         add(UNDO, "ResRevert", act(Action::Revert(p.clone())))
                     }
-                    if !d.text.is_empty() {
-                        add(design::DUP, "Copy", msg(Event::CopyText))
-                    }
                     if !p.contains("!/") {
                         add(PICTURE, "ResourcePreview", work::send(work::Cmd::Quick));
                         add(
                             BOOKMARK,
                             "SelectExport",
                             work::send(work::Cmd::Select(p.clone())),
+                        );
+                        add(
+                            design::OPEN_FILE,
+                            "OpenWithApp",
+                            work::show(work::Mode::OpenWith),
+                        );
+                        add(
+                            design::SEARCH,
+                            "ByteSearch",
+                            work::show(work::Mode::ByteSearch),
                         );
                         add(BOOKMARK, "PropertiesDock", work::send(work::Cmd::Pin));
                         if work::image_file(p) {

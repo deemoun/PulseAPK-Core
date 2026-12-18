@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.2</h1>
+<h1 align="center">PulseAPK 3.3</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,11 +19,19 @@
 
 <p align="center"><strong>APKs unter Windows, macOS und Linux untersuchen, bearbeiten, neu erstellen und signieren.</strong></p>
 
-[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Handbuch (EN)](RUST_DESKTOP.md) · [PulseAPK 3.2.0](README.md)
+[GitHub Releases](https://github.com/deemoun/PulseAPK-Core/releases) · [GitHub Actions](https://github.com/deemoun/PulseAPK-Core/actions/workflows/rust-desktop.yml) · [Handbuch (EN)](RUST_DESKTOP.md) · [PulseAPK 3.3.0](README.md)
 
-![PulseAPK 3.2.0 · Java · internal_storage_path · Fossify Calculator](images/desktop/search.png)
+![PulseAPK 3.3.0 · Flutter · LocalSend](images/desktop/flutter.png)
 
 ## Änderungen
+
+### 3.3.0
+
+Im Resource Explorer lassen sich Flutter-Assets, Pakete und Schriften durchsuchen. Vergleiche Übersetzungen und Bilder und wähle die Änderungen für die signierte Kopie aus.
+
+![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+
+[PulseAPK 3.3.0 · EN](RELEASE_NOTES_3.3.0.md)
 
 ### 3.2.0
 

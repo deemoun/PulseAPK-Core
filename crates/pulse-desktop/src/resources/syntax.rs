@@ -57,17 +57,34 @@ pub fn format(k: &usize, t: &Theme) -> Format<Font> {
     }
 }
 pub fn view(s: String, light: bool) -> Element<'static, Msg> {
-    let mut spans: Vec<iced::widget::text::Span<'_, ()>> = vec![];
-    let mut start = 0;
-    for (r, k) in tokens(&s).take(4000) {
-        if r.start > start {
-            spans.push(span(s[start..r.start].to_string()))
+    static ID: OnceLock<regex::Regex> = OnceLock::new();
+    let re = ID.get_or_init(|| regex::Regex::new(r"(?i)\b0x[0-9a-f]{8}\b").unwrap());
+    let mut spans: Vec<iced::widget::text::Span<'_, String>> = vec![];
+    let mut pos = 0;
+    for part in re.find_iter(&s).take(500).map(Some).chain([None]) {
+        let end = part.as_ref().map_or(s.len(), |m| m.start());
+        let line = &s[pos..end];
+        let mut start = 0;
+        for (r, k) in tokens(line).take(4000) {
+            if r.start > start {
+                spans.push(span(line[start..r.start].to_string()))
+            }
+            start = r.end;
+            spans.push(span(line[r].to_string()).color(color(k, light)))
         }
-        start = r.end;
-        spans.push(span(s[r].to_string()).color(color(k, light)))
+        spans.push(span(line[start..].to_string()));
+        if let Some(id) = part {
+            spans.push(
+                span(id.as_str().to_owned())
+                    .link(id.as_str().to_owned())
+                    .underline(true)
+                    .color(color(4, light)),
+            );
+            pos = id.end()
+        }
     }
-    spans.push(span(s[start..].to_string()));
     rich_text(spans)
+        .on_link_click(|v| lab::send(lab::Action::Resolve(v)))
         .font(design::CODE)
         .size(13)
         .wrapping(iced::widget::text::Wrapping::Glyph)

@@ -84,7 +84,43 @@ impl App {
             }
             panel = panel.push(tools.wrap())
         }
-        if matches!(m, Transform | Font | TranslateTable) {
+        if m == OpenWith {
+            panel = panel.push(text(self.tr("SnapshotHint")).size(13))
+        }
+        if m == Review {
+            let ready = w.excluded.len() < report.rows.len();
+            panel = panel.push(
+                row![
+                    button(self.tr("MenuBuild"))
+                        .on_press_maybe(ready.then(|| send(Cmd::Reviewed(false)))),
+                    button(self.tr("RebuildSign"))
+                        .on_press_maybe(ready.then(|| send(Cmd::Reviewed(true))))
+                ]
+                .spacing(5)
+                .wrap(),
+            )
+        }
+        if m == Compatibility {
+            for (v, k) in report
+                .cards
+                .iter()
+                .zip(["EditSmali", "ReplaceText", "ResourcePreview"])
+            {
+                panel = panel.push(text(format!("{} · {v}", self.tr(k))))
+            }
+        }
+        if m == ByteSearch {
+            panel = panel.push(
+                row![
+                    iced::widget::text_input("DE AD BE EF", &w.find)
+                        .on_input(|v| send(Cmd::Find(v)))
+                        .on_submit(send(Cmd::Run)),
+                    button(self.tr("CodeSearch")).on_press(send(Cmd::Run))
+                ]
+                .spacing(5),
+            )
+        }
+        if matches!(m, Transform | Font | Families | TranslateTable) {
             if m == Transform {
                 let mut ops = row![].spacing(5);
                 for op in ["90", "180", "270", "↔", "↕"] {
@@ -94,11 +130,18 @@ impl App {
                             .on_press(send(Cmd::Find(format!("{} {op}", w.find)))),
                     )
                 }
-                panel = panel.push(ops.wrap())
+                panel = panel.push(
+                    ops.push(
+                        button(self.tr("ResBefore"))
+                            .style(design::secondary)
+                            .on_press(show(Transform)),
+                    )
+                    .wrap(),
+                )
             }
             let (a, b) = match m {
                 Transform => ("640x480 90 ↔", "x,y,w,h"),
-                Font => ("Aa", "px"),
+                Font | Families => ("Aa", "px"),
                 _ => ("en.json", "ru.json"),
             };
             panel = panel.push(
@@ -156,6 +199,15 @@ impl App {
             panel = panel.push(tabs.wrap());
             panel = panel.push(
                 row![
+                    button(text(self.tr("ProjectTree")).size(13))
+                        .style(design::secondary)
+                        .on_press(msg(Event::Folder(ROOT.to_owned()))),
+                    button(text(self.tr("FamilySamples")).size(13))
+                        .style(design::secondary)
+                        .on_press(show(Families)),
+                    button(text(self.tr("FlutterSupport")).size(13))
+                        .style(design::secondary)
+                        .on_press(show(Compatibility)),
                     button(text(self.tr("FlutterGallery")).size(13))
                         .style(design::secondary)
                         .on_press(show(Gallery)),
@@ -199,6 +251,13 @@ impl App {
                 button(self.tr("ReadEditor")).on_press_maybe((!busy).then(|| send(Cmd::Run))),
             );
         }
+        if m == Manifest {
+            panel = panel.push(chrome::label(
+                self.tr("ProjectTree"),
+                msg(Event::Folder(ROOT.to_owned())),
+                false,
+            ))
+        }
         if m == Export {
             panel = panel.push(
                 row![
@@ -219,7 +278,21 @@ impl App {
                     (w.excluded.len() < report.rows.len()).then(|| send(Cmd::Apply)),
                 ))
         }
-        if m == Compare && report.images.len() == 2 {
+        if matches!(m, Compare | Dropped) && report.images.len() == 2 {
+            if report.dims.0 > 1 {
+                return panel
+                    .push(
+                        row![
+                            text(format!("{} · {}", self.tr("ResAfter"), report.rows[1].1))
+                                .width(Fill),
+                            text(format!("{} · {}", self.tr("ResBefore"), report.rows[0].1))
+                        ]
+                        .spacing(6),
+                    )
+                    .push(finish::picture(w))
+                    .height(Fill)
+                    .into();
+            }
             let mut pair = row![].spacing(8);
             for (i, h) in report.images.iter().enumerate() {
                 pair = pair.push(
@@ -234,6 +307,21 @@ impl App {
             }
             return panel.push(pair.height(Fill)).height(Fill).into();
         }
+        if m == Transform && report.dims.0 > 0 && !report.images.is_empty() {
+            return panel
+                .push(
+                    text(format!(
+                        "{} × {} · {}",
+                        report.dims.0,
+                        report.dims.1,
+                        self.tr("DragCrop")
+                    ))
+                    .size(13),
+                )
+                .push(finish::picture(w))
+                .height(Fill)
+                .into();
+        }
         let mut list = column![].spacing(4);
         if matches!(m, Transform | Font)
             && let Some(img) = report.images.first()
@@ -246,6 +334,7 @@ impl App {
         }
         if m == TranslateTable && !report.table.is_empty() {
             let head = &report.table[0];
+            let mut matrix = column![].spacing(4);
             for (i, cells) in report
                 .table
                 .iter()
@@ -259,7 +348,7 @@ impl App {
                             .size(13)
                             .wrapping(iced::widget::text::Wrapping::Glyph),
                     )
-                    .width(Fill)
+                    .width(194)
                     .style(design::secondary);
                     if i > 0 && j > 0 && v != "⚠ —" {
                         cell =
@@ -267,8 +356,15 @@ impl App {
                     }
                     line = line.push(cell)
                 }
-                list = list.push(line)
+                matrix = matrix.push(line)
             }
+            list = list.push(
+                scrollable(matrix.padding(iced::Padding::default().bottom(14)))
+                    .direction(iced::widget::scrollable::Direction::Horizontal(
+                        Default::default(),
+                    ))
+                    .width(Fill),
+            );
         }
         let len = if m == TranslateTable {
             report.table.len().saturating_sub(1)
@@ -302,10 +398,30 @@ impl App {
         }
         if report.images.is_empty() && len == 0 && !busy && report.external.is_none() && m != Export
         {
-            list = list.push(text(self.tr("CodeEmpty")).size(13))
+            if matches!(m, ByteSearch | Replace) {
+                list = list.push(
+                    text(if m == ByteSearch {
+                        "50 4B 03 04"
+                    } else {
+                        "abc → xyz"
+                    })
+                    .size(13)
+                    .style(design::muted),
+                )
+            } else {
+                list = list.push(text(self.tr("CodeEmpty")).size(13));
+                if matches!(m, Locales | Families | Gallery | TranslateTable) {
+                    list = list.push(
+                        button(self.tr("ProjectTree"))
+                            .on_press(msg(Event::Folder(ROOT.to_owned()))),
+                    )
+                }
+            }
         }
         for (i, (p, label)) in rows.iter().enumerate().skip(w.offset).take(PAGE) {
-            if matches!(m, Replace | TranslationsIn | Variants) && report.changes.is_some() {
+            if m == Review
+                || matches!(m, Replace | TranslationsIn | Variants) && report.changes.is_some()
+            {
                 let path = p.clone();
                 list = list.push(
                     iced::widget::checkbox(!w.excluded.contains(p))
@@ -314,17 +430,20 @@ impl App {
                 );
                 continue;
             }
-            if m == Gallery
+            if matches!(m, Gallery | Families)
                 && let Some(img) = report.thumbs.get(p)
             {
                 list = list.push(
                     button(
                         row![
-                            iced::widget::image(img.clone()).width(96).height(72),
+                            iced::widget::image(img.clone())
+                                .width(if m == Families { 245 } else { 96 })
+                                .height(72),
                             text(label).size(13)
                         ]
                         .align_y(iced::Center)
-                        .spacing(8),
+                        .spacing(8)
+                        .wrap(),
                     )
                     .width(Fill)
                     .style(design::secondary)
@@ -342,7 +461,9 @@ impl App {
                 ));
                 continue;
             }
-            let action = if m == Flutter && label.starts_with("Plugin   ") {
+            let action = if m == Flutter && p.ends_with('/') {
+                Some(msg(Event::Folder(p.clone())))
+            } else if m == Flutter && label.starts_with("Plugin   ") {
                 label.split_whitespace().nth(1).map(|plugin| {
                     studio::act(Action::Lookup(format!(
                         "Error registering plugin {plugin},"

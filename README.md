@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Resources/PulseAPK.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">PulseAPK 3.2</h1>
+<h1 align="center">PulseAPK 3.3</h1>
 <p align="center">
   <a href="https://github.com/deemoun/PulseAPK-Core/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
   <a href="https://github.com/deemoun/PulseAPK-Core/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/deemoun/PulseAPK-Core?style=for-the-badge" /></a>
@@ -19,15 +19,23 @@
 
 <p align="center"><strong>Inspect, edit, rebuild and sign Android APKs on Windows, macOS and Linux.</strong></p>
 
-Search every DEX file in an APK, read a method as Java-like pseudocode, then switch to Smali to edit it. You can rebuild and sign a copy without unpacking the entire app. For resource or manifest changes, decompile to a folder instead.
+Search every DEX file in an APK, read a method as Java-like pseudocode, then switch to Smali to edit it. You can rebuild and sign a copy without unpacking the entire app. Open Resource Explorer to edit supported files directly or decompile to a folder for external tools.
 
 [Download](https://github.com/deemoun/PulseAPK-Core/releases) · [Changes](#changes) · [Explore Code](#explore-code) · [Rebuild an APK](#rebuild-an-apk) · [Read a scan](#read-a-scan) · [Desktop guide](RUST_DESKTOP.md)
 
-![PulseAPK 3.2.0 showing two Java search results for internal_storage_path and the selected line in Fossify Calculator](images/desktop/search.png)
+![PulseAPK 3.3.0 · Flutter · LocalSend](images/desktop/flutter.png)
 
-*The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`. Searching for `internal_storage_path` finds two matches across 5,280 classes.*
+*The Flutter overview shows LocalSend 1.17.0 for Android ARM64. A question mark marks an estimated build mode.*
 
 ## Changes
+
+### 3.3.0
+
+Browse Flutter assets, packages and fonts in Resource Explorer. Compare translations and images, then choose which edits to include in a signed copy.
+
+![Resource Explorer · Flutter Gallery](images/desktop/flutter-gallery.png)
+
+[PulseAPK 3.3.0 · Release notes](RELEASE_NOTES_3.3.0.md)
 
 ### 3.2.0
 
@@ -81,13 +89,17 @@ Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK reme
 | What you want to do | Where to start |
 | --- | --- |
 | Read or edit one class | **Explore Code** loads classes on demand across DEX files. Filter by package or class, choose **Edit**, then **Save** and **Rebuild & sign**. |
-| Edit resources, the manifest or several files | **Decompile** creates a folder you can edit in your usual tools. **Build APK** picks up that folder. |
+| Edit resources, the manifest or several files | Use **Resource Explorer** for supported edits. For an external editor workflow, use **Decompile** and then **Build APK**. |
 | Change the app label or version | **Patch APK** previews the output names and which DEX files will be rebuilt. |
 | Review permissions and code patterns | **APK Analyser** scans the APK directly or checks a decoded folder with your edits. |
 | Sign an existing build | **Sign APK** aligns and signs an unsigned APK with the key selected in Settings. |
 | Test on Android | Enable **Device Tools** in Settings, configure ADB and select an authorized device or emulator. |
 
 ## Explore Code
+
+![Java search results for internal_storage_path](images/desktop/search.png)
+
+*The examples use Fossify Calculator 1.4.0, renamed to `Calculator.apk`. Searching for `internal_storage_path` finds two matches across 5,280 classes.*
 
 ### Follow a method from Java to Smali
 

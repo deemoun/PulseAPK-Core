@@ -144,6 +144,9 @@ pub(super) fn flutter(
             ),
         )
     }
+    if !info.snapshots.is_empty() {
+        out.sections.push(("DartOverview", out.rows.len()))
+    }
     for (p, items) in info.snapshots {
         for value in items {
             let title = value["symbol"].as_str().unwrap_or(&p);
@@ -167,7 +170,11 @@ pub(super) fn flutter(
         {
             out.add(&spec, format!("{pkg} · {}", v.trim()))
         }
-        out.add("", format!("📦 {pkg}  ·  {}", files.len()));
+        let prefix = format!("{ROOT}packages/{pkg}/");
+        out.add(
+            if files.is_empty() { "" } else { &prefix },
+            format!("▸ {pkg}  ·  {}", files.len()),
+        );
         if let Some(note) = notes.get(&pkg) {
             out.add("", format!("   ├─ NOTICES · {note}"))
         }

@@ -98,6 +98,14 @@ impl App {
         self.build_combined(sign, false)
     }
     pub(crate) fn build_combined(&mut self, sign: bool, install: bool) -> Task<Msg> {
+        self.build_reviewed(sign, install, Default::default())
+    }
+    pub(crate) fn build_reviewed(
+        &mut self,
+        sign: bool,
+        install: bool,
+        excluded: std::collections::BTreeSet<String>,
+    ) -> Task<Msg> {
         if self.running.is_some() || self.resources.locked() {
             self.status = self.tr("ResourceBusy").into();
             return Task::none();
@@ -107,11 +115,18 @@ impl App {
         }
         let index = self.explorer.index.clone();
         let dir = self.session.clone();
-        let overlay = self.resources.overlay();
+        let mut overlay = self.resources.overlay();
+        if let Some((_, changes)) = &mut overlay {
+            changes.retain(|p, _| !excluded.contains(p))
+        }
+        self.resources.set_build_exclusions(excluded.clone());
         let serial = self.serial.clone();
         let prompt = self.tr("InstallWarning");
         let apk = PathBuf::from(&self.apk);
-        let edits = self.explorer.edits.clone();
+        let mut edits = self.explorer.edits.clone();
+        if !excluded.is_empty() {
+            Arc::make_mut(&mut edits).retain(|i, _| !excluded.contains(&format!(":smali:{i}")))
+        }
         let mut settings = self.settings.clone();
         settings.sign_apk = sign;
         let (tx, log) = mpsc::channel(64);

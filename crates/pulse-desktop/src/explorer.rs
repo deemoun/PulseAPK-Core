@@ -706,6 +706,9 @@ impl App {
                         };
                         e.index = Some(index);
                         e.filter();
+                        if let Some((id, line)) = self.resources.location.take() {
+                            return self.resource_smali(id, line);
+                        }
                         if let Some(q) = self.resources.lookup.take() {
                             return self.resource_lookup(q);
                         }
@@ -1756,6 +1759,18 @@ impl Explorer {
 }
 
 impl App {
+    pub(crate) fn resource_smali(&mut self, id: usize, line: usize) -> Task<Msg> {
+        let nav = self.navigate(Explore);
+        if self.explorer.index.is_none() {
+            self.resources.lookup = None;
+            self.resources.location = Some((id, line));
+            return nav;
+        }
+        Task::batch([
+            nav,
+            self.open_location(id, line, String::new(), None, false),
+        ])
+    }
     pub(crate) fn resource_lookup(&mut self, q: String) -> Task<Msg> {
         let navigate = self.navigate(Explore);
         if self.explorer.index.is_none() {

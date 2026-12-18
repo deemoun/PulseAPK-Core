@@ -112,6 +112,7 @@ pub(super) struct State {
     studio: studio::Studio,
     lab: lab::Lab,
     pub(crate) lookup: Option<String>,
+    pub(crate) location: Option<(usize, usize)>,
     lib: Option<Arc<Output>>,
     content: Option<Arc<Output>>,
     pending: Option<(u64, Control)>,
@@ -277,6 +278,25 @@ impl State {
         if let Some(lib) = self.library() {
             for f in &lib.files {
                 let p = &f.path;
+                if work::finish::structured(&query) {
+                    if group(self.group, p)
+                        && work::finish::matches_filter(
+                            &query,
+                            p,
+                            self.studio
+                                .changes
+                                .get(p)
+                                .map_or(f.unpacked, |b| b.len() as u64),
+                        )
+                    {
+                        rows.push((
+                            p.clone(),
+                            p.rsplit('/').next().unwrap_or(p).to_owned(),
+                            None,
+                        ))
+                    }
+                    continue;
+                }
                 if self.group == 0 && query.is_empty() {
                     let Some(name) = p.strip_prefix(&self.folder) else {
                         continue;
@@ -445,6 +465,10 @@ fn msg(e: Event) -> Msg {
 }
 impl App {
     pub(super) fn resource_key(&mut self, full: bool) {
+        if self.resources.work.focus_image.is_some() {
+            self.resources.close_tool();
+            return;
+        }
         if !full && (self.resources.work.mode.is_some() || self.resources.work.quick) {
             self.resources.close_tool();
             return;
@@ -687,6 +711,7 @@ impl App {
                 s.offset = n;
                 return s.thumbs(&self.apk);
             }
+            Search if work::finish::structured(&s.filter) => s.list(),
             Search if s.lib.is_some() && !s.filter.trim().is_empty() => {
                 let q = s.filter.trim().trim_start_matches('@');
                 if q.strip_prefix("0x")
@@ -1022,7 +1047,15 @@ impl App {
         let mut grid = iced::widget::Grid::new().columns(2).spacing(4).height(105.);
 
         if s.rows.is_empty() {
-            list = list.push(text(self.tr("CodeEmpty")).size(13).style(design::muted))
+            list = list.push(
+                column![
+                    text(self.tr("TreeEmpty")).size(13).style(design::muted),
+                    button(text(self.tr("TreeReset")).size(13))
+                        .style(design::secondary)
+                        .on_press(msg(Folder(String::new())))
+                ]
+                .spacing(8),
+            )
         }
         let start = if s.studio.grid {
             s.offset
@@ -1199,7 +1232,11 @@ impl App {
                 )
             ])
         } else if !s.selected.is_empty() {
-            right = right.push(self.file_header(pane_width))
+            right = right.push(self.file_header(if s.work.pinned && pane_width >= 630. {
+                pane_width - 185.
+            } else {
+                pane_width
+            }))
         }
         if let Some(d) = s.detail()
             && d.report.is_some()
@@ -1526,7 +1563,8 @@ impl App {
                 .push(s.divider())
         }
         workspace = workspace.push(container(right).padding([4, 8]).width(Fill).height(Fill));
-        if s.work.pinned
+        if !s.work.quick
+            && s.work.pinned
             && let Some(f) = lib.files.iter().find(|f| f.path == s.selected)
         {
             let dims = s
@@ -1559,6 +1597,25 @@ impl App {
                         Some(work::send(work::Cmd::Pin))
                     )
                 ],
+                text(short(&f.path, 72)).size(12),
+                row![
+                    design::tool(
+                        design::SEARCH,
+                        self.tr("ResRefs"),
+                        Some(lab::send(lab::Action::Query(s.selected.clone())))
+                    ),
+                    design::tool(
+                        design::DECODE,
+                        self.tr("ResourceSave"),
+                        Some(msg(Save(false)))
+                    ),
+                    design::tool(
+                        design::DUP,
+                        self.tr("CopyPath"),
+                        Some(lab::send(lab::Action::CopyPath(s.selected.clone())))
+                    )
+                ]
+                .spacing(3),
                 text(data)
                     .size(12)
                     .font(design::CODE)
@@ -1569,7 +1626,7 @@ impl App {
                 workspace =
                     workspace.push(container(props).padding(6).width(185).style(design::popup))
             } else {
-                body = body.push(props)
+                body = body.push(scrollable(props).height(108))
             }
         }
         let area = body

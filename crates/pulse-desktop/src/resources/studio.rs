@@ -366,6 +366,10 @@ impl App {
                     move |v| act(Picked(id, v)),
                 );
             }
+            Picked(n, Some(Op::Replace(file))) if n == id && work::image_file(&p) => {
+                s.work.dropped = Some(file);
+                return self.resource_work_event(work::Cmd::Show(work::Mode::Dropped));
+            }
             Picked(n, Some(op)) if n == id => return s.modify(&self.apk, op, 0),
             Picked(..) => {}
             Replace(f)

@@ -499,3 +499,16 @@ FlutterGallery|Flutter gallery|Галерея Flutter|Галерея Flutter|Gal
 PropertiesDock|Properties|Свойства|Властивості|Propiedades|属性|Eigenschaften|Propriétés|Propriedades|الخصائص
 NewEdits|This session|За сеанс|За сеанс|Esta sesión|本次会话|Diese Sitzung|Cette session|Nesta sessão|هذه الجلسة
 ChangedFiles|Modified|Изменены|Змінені|Modificados|已修改|Geändert|Modifiés|Modificados|معدلة
+ReviewChanges|Review changes|Выбрать изменения|Вибрати зміни|Revisar cambios|检查更改|Änderungen prüfen|Vérifier les modifications|Revisar alterações|مراجعة التغييرات
+OpenWithApp|Open copy with…|Открыть копию в…|Відкрити копію в…|Abrir copia con…|打开副本…|Kopie öffnen mit…|Ouvrir la copie avec…|Abrir cópia com…|فتح نسخة باستخدام…
+ExportTree|Export folder|Экспорт папки|Експорт теки|Exportar carpeta|导出文件夹|Ordner exportieren|Exporter le dossier|Exportar pasta|تصدير المجلد
+ByteSearch|Find hex bytes|Поиск HEX-байтов|Пошук HEX-байтів|Buscar bytes HEX|查找十六进制字节|Hex-Bytes suchen|Rechercher des octets HEX|Pesquisar bytes HEX|البحث عن بايتات HEX
+FamilySamples|Font families|Семейства шрифтов|Сімейства шрифтів|Familias de fuentes|字体系列|Schriftfamilien|Familles de polices|Famílias de fontes|عائلات الخطوط
+FlutterSupport|Compatibility|Совместимость|Сумісність|Compatibilidad|兼容性|Kompatibilität|Compatibilité|Compatibilidade|التوافق
+DragCrop|Drag to crop, then preview|Выдели область мышью и нажми «Просмотр»|Виділіть область і натисніть перегляд|Arrastra y previsualiza|拖动裁剪并预览|Ziehen und Vorschau öffnen|Sélectionner puis prévisualiser|Arraste e visualize|اسحب ثم عاين القص
+ProjectTree|Asset tree|Дерево ресурсов|Дерево ресурсів|Árbol de recursos|资源树|Ressourcenbaum|Arborescence|Árvore de recursos|شجرة الموارد
+DartOverview|Dart snapshots|Снимки Dart|Знімки Dart|Instantáneas Dart|Dart 快照|Dart-Snapshots|Instantanés Dart|Snapshots Dart|لقطات Dart
+FolderHint|Choose a parent folder for a new copy|Выбери папку для новой копии|Виберіть теку для копії|Elige una carpeta para la copia|选择副本目录|Ordner für Kopie wählen|Choisir un dossier pour la copie|Escolha a pasta da cópia|اختر مجلد النسخة
+TreeEmpty|No matches. Clear filters or choose another folder.|Совпадений нет. Сбрось фильтры или выбери другую папку.|Немає збігів. Очистіть фільтри.|Sin resultados. Borra los filtros.|无结果，请清除筛选。|Keine Treffer. Filter löschen.|Aucun résultat. Effacer les filtres.|Sem resultados. Limpe os filtros.|لا نتائج. امسح الفلاتر.
+TreeReset|Clear filters|Сбросить фильтры|Очистити фільтри|Borrar filtros|清除筛选|Filter löschen|Effacer les filtres|Limpar filtros|مسح الفلاتر
+SnapshotHint|Open or export a temporary copy. Changes to that copy stay separate.|Изменения во внешней копии не попадут в APK автоматически.|Зміни в копії не потраплять в APK автоматично.|Los cambios de la copia se guardan por separado.|副本的更改不会自动写入 APK。|Änderungen der Kopie bleiben separat.|Les modifications de la copie restent séparées.|As alterações na cópia ficam separadas.|تظل التغييرات في النسخة منفصلة.

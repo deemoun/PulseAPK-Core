@@ -119,6 +119,8 @@ pub(crate) enum Action {
     TabRelease(String),
     Jump(String, usize),
     Query(String),
+    Resolve(String),
+    Smali(usize, usize),
     Menu(usize),
     Compare(u64, Option<PathBuf>),
     Draw,
@@ -278,6 +280,8 @@ impl App {
                 self.resources.lab.line = Some(index);
                 return task;
             }
+            Resolve(v) => return s.analyse(&self.apk, Mode::Resolve(v)),
+            Smali(id, line) => return self.resource_smali(id, line),
             Query(q) if q.is_empty() => s.notice = hint,
             Query(q) => return s.analyse(&self.apk, Mode::References(q)),
             Menu(3) => {
@@ -421,13 +425,17 @@ impl App {
                 button(line)
                     .width(Fill)
                     .style(design::secondary)
-                    .on_press_maybe((!p.is_empty()).then(|| {
-                        if let Some(&index) = r.lines.get(&i) {
-                            send(Action::Jump(p.clone(), index))
-                        } else {
-                            msg(Event::Open(p.clone(), r.records.get(&i).cloned()))
-                        }
-                    })),
+                    .on_press_maybe(if let Some(&(id, line)) = r.hits.get(&i) {
+                        Some(send(Action::Smali(id, line)))
+                    } else {
+                        (!p.is_empty()).then(|| {
+                            if let Some(&index) = r.lines.get(&i) {
+                                send(Action::Jump(p.clone(), index))
+                            } else {
+                                msg(Event::Open(p.clone(), r.records.get(&i).cloned()))
+                            }
+                        })
+                    }),
             )
         }
         column![head.align_y(iced::Center), scrollable(rows).height(Fill)]

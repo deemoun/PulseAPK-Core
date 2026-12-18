@@ -222,8 +222,25 @@ fn dashboard_layout() {
     app.resources.work.report = Arc::new(req.run(None).unwrap());
     let mut renderer = Renderer::new(design::UI, Pixels(16.));
     let theme = design::theme(false);
-    for (width, height) in [(900, 620), (360, 510)] {
-        for i in 0..4 {
+    let original = app.resources.work.report.clone();
+    for (width, height) in [(900, 620), (360, 510), (1120, 720)] {
+        for i in 0..original.sections.len() + 4 {
+            app.resources.work.mode = Some(Flutter);
+            app.resources.work.report = original.clone();
+            if i >= original.sections.len() {
+                let name = format!("{ROOT}assets/img/logo-128.png");
+                let mode =
+                    [Gallery, Families, Transform, Compatibility][i - original.sections.len()];
+                let mut req = request(&path, mode);
+                req.p = name.clone();
+                req.find.clear();
+                req.value.clear();
+                if mode == Families {
+                    req.find = "PulseAPK Aa 123".into()
+                }
+                app.resources.work.mode = Some(mode);
+                app.resources.work.report = Arc::new(req.run(None).unwrap());
+            }
             app.resources.work.section = i;
             let mut ui = UserInterface::build(
                 app.resource_view(),
@@ -624,4 +641,117 @@ fn large_single_and_nested() {
         panic!()
     };
     assert!(d.doc.is_some() || !d.text.is_empty())
+}
+
+#[test]
+fn filters_folder_and_archive_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let apk = sample(dir.path());
+    assert!(finish::matches_filter(
+        "path:flutter ext:png size:>1kb size:<3mb",
+        "assets/flutter_assets/Icon.PNG",
+        2048
+    ));
+    assert!(!finish::matches_filter("size:<10", "a", 10));
+    let mut q = request(&apk, SaveTree);
+    q.find = format!("{ROOT}assets/");
+    q.edits
+        .insert(format!("{ROOT}assets/a.txt"), Arc::new(b"edited".to_vec()));
+    q.run(Some(dir.path().into())).unwrap();
+    let folder = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .find(|v| v.path().is_dir())
+        .unwrap();
+    assert_eq!(
+        std::fs::read(folder.path().join(format!("{ROOT}assets/a.txt"))).unwrap(),
+        b"edited"
+    );
+    let mut q = request(&apk, SaveTree);
+    q.selected.insert("../outside".into());
+    assert!(q.run(Some(dir.path().into())).is_err());
+}
+#[test]
+fn hex_stream_and_drag_crop() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let mut q = request(&apk, ByteSearch);
+    let mut data = vec![0; 65535];
+    data.extend_from_slice(b"hello");
+    q.p = format!("{ROOT}assets/a.txt");
+    q.edits.insert(q.p.clone(), Arc::new(data));
+    q.find = "68 65 6C 6C".into();
+    let result = q.run(None).unwrap();
+    assert_eq!(result.rows.len(), 1);
+    assert!(result.rows[0].1.contains("0000FFFF"));
+    let mut app = App::new();
+    app.resources.work.mode = Some(Transform);
+    app.resources.work.report = Arc::new(Report {
+        dims: (200, 100),
+        ..Default::default()
+    });
+    for c in [
+        Cmd::Pointer(iced::Point::new(0.75, 0.75)),
+        Cmd::Drag(true),
+        Cmd::Pointer(iced::Point::new(0.25, 0.25)),
+        Cmd::Drag(false),
+    ] {
+        let _ = app.resource_work_event(c);
+    }
+    assert_eq!(app.resources.work.replacement, "50,25,100,50")
+}
+#[test]
+fn review_does_not_remove_excluded_files() {
+    let mut app = App::new();
+    app.resources
+        .studio
+        .changes
+        .insert("a".into(), Arc::new(vec![1]));
+    app.resources
+        .studio
+        .changes
+        .insert("b".into(), Arc::new(vec![2]));
+    let _ = app.resource_work_event(Cmd::Show(Review));
+    assert_eq!(app.resources.work.report.rows.len(), 2);
+    let _ = app.resource_work_event(Cmd::Exclude("a".into()));
+    app.resources
+        .set_build_exclusions(app.resources.work.excluded.clone());
+    app.resources.build_summary(Path::new("out.apk"), false, 0);
+    assert_eq!(app.resources.studio.changes.len(), 2);
+    assert!(app.resources.work.report.rows.iter().all(|(p, _)| p != "a"))
+}
+#[test]
+fn locale_matrix_and_config_exclusion() {
+    let root = tempfile::tempdir().unwrap();
+    let apk = sample(root.path());
+    let mut zip =
+        zip::ZipWriter::new_append(File::options().read(true).write(true).open(&apk).unwrap())
+            .unwrap();
+    for file in ["config.json", "fr.json", "de.json"] {
+        zip.start_file(
+            format!("{ROOT}assets/{file}"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(br#"{"title":"test","greeting":"Hi {name}"}"#)
+            .unwrap();
+    }
+    zip.finish().unwrap();
+    let mut q = request(&apk, TranslateTable);
+    q.find.clear();
+    q.value.clear();
+    let result = q.run(None).unwrap();
+    assert_eq!(result.table[0].len(), 5);
+    assert!(result.table[0].iter().all(|p| !p.contains("config")));
+    assert!(result.table.iter().any(|r| r.iter().any(|v| v == "⚠ —")));
+    assert!(
+        assets::change(
+            &apk,
+            &format!("{ROOT}assets/fr.json"),
+            Default::default(),
+            assets::Op::Text(r#"{"greeting":"Hi {other}"}"#.into()),
+            ""
+        )
+        .is_err()
+    )
 }

@@ -99,7 +99,7 @@ fn transform(input: &[u8], ops: &str, crop: &str) -> R<Vec<u8>> {
     img.write_to(&mut out, fmt).map_err(err)?;
     Ok(out.into_inner())
 }
-fn sample(data: &[u8], s: &str, px: &str) -> R<Handle> {
+pub(super) fn sample(data: &[u8], s: &str, px: &str) -> R<Handle> {
     use ab_glyph::{Font as _, FontRef, ScaleFont, point};
     let f = FontRef::try_from_slice(data).map_err(err)?;
     let f = f.as_scaled(px.parse::<u16>().unwrap_or(48).clamp(8, 180) as f32);
@@ -157,8 +157,8 @@ fn transfer(path: &Path, rows: &[Translation]) -> R<()> {
 }
 fn receive(path: &Path) -> R<Vec<Translation>> {
     let f = File::open(path).map_err(err)?;
-    if f.metadata().map_err(err)?.len() > 32 << 20 {
-        return Err("32 MiB".into());
+    if f.metadata().map_err(err)?.len() > 96 << 20 {
+        return Err("96 MiB".into());
     }
     if path
         .extension()
@@ -201,6 +201,7 @@ impl Request {
                             size(old.len() as u64)
                         ),
                     );
+                    out.dims = (img.width(), img.height());
                     out.images.push(handle(img));
                     return Ok(out);
                 }
@@ -257,13 +258,14 @@ impl Request {
                         }
                         checked(&self.stop)?;
                         self.progress.fetch_add(1, Ordering::Relaxed);
+                        let name = f.trim_start_matches(ROOT);
                         out.add(
                             f,
-                            format!(
-                                "{}   ·   {}",
-                                k.trim_start_matches(ROOT),
-                                f.trim_start_matches(ROOT)
-                            ),
+                            if k == f {
+                                name.to_owned()
+                            } else {
+                                format!("{}   ·   {name}", k.trim_start_matches(ROOT))
+                            },
                         );
                         if out.rows.len() > self.page && out.rows.len() <= self.page + PAGE {
                             let mut entry = z.by_name(f).map_err(err)?;
@@ -292,7 +294,7 @@ impl Request {
                 if let Some(path) = file {
                     let mut groups = BTreeMap::<String, BTreeMap<String, String>>::new();
                     for row in receive(&path)? {
-                        if row.path.ends_with("Manifest.json")
+                        if !locales::candidate(&row.path)
                             || !assets::editable(&row.path)
                             || !group(6, &row.path)
                             || row.key.split('/').any(|k| k.starts_with('@'))
@@ -353,15 +355,15 @@ impl Request {
         let mut z = zip::ZipArchive::new(File::open(&self.path).map_err(err)?).map_err(err)?;
         let mut rows = Vec::new();
         let mut by_file = BTreeMap::new();
-        let mut budget = 24usize << 20;
+        let mut budget = 64usize << 20;
         for f in &lib.files {
             checked(&self.stop)?;
             self.progress.fetch_add(1, Ordering::Relaxed);
             let p = &f.path;
-            if !group(6, p) || !assets::editable(p) || p.ends_with("Manifest.json") {
+            if !locales::candidate(p) || !assets::editable(p) {
                 continue;
             }
-            if f.unpacked > 8 << 20 {
+            if self.edits.get(p).map_or(f.unpacked, |b| b.len() as u64) > 16 << 20 {
                 out.partial = true;
                 continue;
             }
@@ -377,7 +379,7 @@ impl Request {
             for cell in assets::fields(p, s) {
                 budget = budget
                     .checked_sub(p.len() + cell.name.len() + cell.text.len() + 128)
-                    .ok_or("24 MiB")?;
+                    .ok_or("64 MiB")?;
                 if self.mode == TranslationsOut {
                     rows.push(Translation {
                         path: p.clone(),
@@ -400,52 +402,44 @@ impl Request {
             }
             return Ok(());
         }
-        let mut files = by_file.keys().collect::<Vec<_>>();
-        files.sort_by_key(|p| {
+        let mut files = by_file
+            .keys()
+            .filter(|p| {
+                self.find.is_empty()
+                    || p.contains(&self.find)
+                    || !self.value.is_empty() && p.contains(&self.value)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        files.sort_by_key(|k| {
             (
-                !p.ends_with(".arb")
-                    && !p.contains("i18n")
-                    && !p.contains("locale")
-                    && !p.contains("lang"),
-                *p,
+                !self.find.is_empty() && !k.contains(&self.find),
+                !k.ends_with(".arb"),
             )
         });
-        let pick = |q: &str| files.iter().copied().find(|k| k.contains(q));
-        let Some(a) = pick(&self.find) else {
+        if files.is_empty() {
             return Ok(());
-        };
-        let Some(b) = files
-            .iter()
-            .copied()
-            .find(|k| k != &a && k.contains(&self.value))
-        else {
-            return Ok(());
-        };
-        let (left, right) = (&by_file[a], &by_file[b]);
-        out.table.push(["Key".into(), a.clone(), b.clone()]);
-        if left
-            .keys()
-            .chain(right.keys())
-            .collect::<BTreeSet<_>>()
-            .len()
-            > 10000
-        {
-            out.partial = true
         }
-        for key in left
-            .keys()
-            .chain(right.keys())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .take(10000)
-        {
+        let mut header = vec!["Key".into()];
+        header.extend(files.iter().cloned());
+        out.table.push(header);
+        let keys = files
+            .iter()
+            .flat_map(|p| by_file[p].keys())
+            .collect::<BTreeSet<_>>();
+        let limit = (200_000 / files.len()).min(10000);
+        out.partial |= keys.len() > limit;
+        for k in keys.into_iter().take(limit) {
             checked(&self.stop)?;
-            let value = |m: &BTreeMap<String, String>| {
-                m.get(key)
-                    .map(|s| short(s, 240))
-                    .unwrap_or_else(|| "⚠ —".into())
-            };
-            out.table.push([key.clone(), value(left), value(right)]);
+            let mut row = vec![k.clone()];
+            for f in &files {
+                row.push(
+                    by_file[f]
+                        .get(k)
+                        .map_or_else(|| "⚠ —".into(), |v| short(v, 240)),
+                )
+            }
+            out.table.push(row);
         }
         Ok(())
     }

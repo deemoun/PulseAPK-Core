@@ -12,6 +12,12 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
+    Review,
+    OpenWith,
+    SaveTree,
+    ByteSearch,
+    Families,
+    Compatibility,
     Transform,
     Font,
     TranslateTable,
@@ -37,6 +43,12 @@ use Mode::*;
 impl Mode {
     pub(super) fn title(self) -> &'static str {
         match self {
+            Review => "ReviewChanges",
+            OpenWith => "OpenWithApp",
+            SaveTree => "ExportTree",
+            ByteSearch => "ByteSearch",
+            Families => "FamilySamples",
+            Compatibility => "FlutterSupport",
             Transform => "TransformImage",
             Font => "FontSample",
             TranslateTable => "LocaleTable",
@@ -68,11 +80,12 @@ pub(crate) struct Report {
     keys: BTreeMap<(String, String), String>,
     changes: Option<Changes>,
     images: Vec<Handle>,
+    dims: (u32, u32),
     shares: BTreeMap<usize, f32>,
     sections: Vec<(&'static str, usize)>,
     external: Option<Arc<tempfile::TempPath>>,
     stamp: Option<(std::time::SystemTime, u64)>,
-    table: Vec<[String; 3]>,
+    table: Vec<Vec<String>>,
     cards: Vec<String>,
 }
 impl Report {
@@ -90,6 +103,10 @@ pub(super) struct Work {
     pub mods: iced::keyboard::Modifiers,
     pub hover: bool,
     pub pinned: bool,
+    region: finish::Selection,
+    dragging: bool,
+    divider: f32,
+    build_skip: BTreeSet<String>,
     pub hash: (u64, String),
     pub anchor: String,
     pub filter: u8,
@@ -103,6 +120,7 @@ pub(super) struct Work {
     offset: usize,
     pub selected: BTreeSet<String>,
     pub quick: bool,
+    pub focus_image: Option<bool>,
     pub dropped: Option<PathBuf>,
     pub enter_flutter: bool,
     pub translation: Option<(u64, String)>,
@@ -110,6 +128,8 @@ pub(super) struct Work {
 #[derive(Clone, Debug)]
 pub(crate) enum Cmd {
     Show(Mode),
+    Reviewed(bool),
+    Tree(String),
     Pulse,
     Hash(u64, String),
     Mods(iced::keyboard::Modifiers),
@@ -121,6 +141,9 @@ pub(crate) enum Cmd {
     Section(usize),
     Close,
     Quick,
+    FocusImage,
+    Pointer(iced::Point),
+    Drag(bool),
     Select(String),
     SelectVisible,
     Translate(String, String),
@@ -168,6 +191,8 @@ pub(super) fn fingerprint(path: &Path, stop: &Control) -> R<String> {
     Ok(format!("{:x}", h.finalize()))
 }
 mod extra;
+pub(super) mod finish;
+pub(super) mod locales;
 use bundle::{flutter, variants};
 pub(super) use bundle::{image_file, manifest};
 pub(super) use extra::free;
@@ -292,6 +317,12 @@ impl Request {
     fn run(self, chosen: Option<PathBuf>) -> R<Report> {
         if matches!(
             self.mode,
+            OpenWith | SaveTree | ByteSearch | Families | Compatibility
+        ) {
+            return self.finish(chosen);
+        }
+        if matches!(
+            self.mode,
             Transform | Font | TranslateTable | TranslationsIn | TranslationsOut | Diff | Gallery
         ) {
             return self.extra(chosen);
@@ -376,6 +407,11 @@ impl Request {
                         ),
                     );
                     let img = img.thumbnail(1200, 1200).to_rgba8();
+                    if out.images.is_empty() {
+                        out.dims = img.dimensions()
+                    } else if img.dimensions() != out.dims {
+                        out.dims = (0, 0)
+                    }
                     out.images
                         .push(Handle::from_rgba(img.width(), img.height(), img.into_raw()))
                 }
@@ -561,7 +597,10 @@ impl Request {
                     checked(&stop)?;
                     progress.fetch_add(1, Ordering::Relaxed);
                     let k = &f.path;
-                    if !assets::editable(k) || !assets::text(k) || mode == Locales && !group(6, k) {
+                    if !assets::editable(k)
+                        || !assets::text(k)
+                        || mode == Locales && !locales::candidate(k)
+                    {
                         continue;
                     }
                     if f.unpacked > 128 << 20 || mode == Locales && f.unpacked > 8 << 20 {
@@ -670,6 +709,31 @@ impl Request {
                     assets::Op::Replace(file.clone())
                 };
                 let old = bytes(path, &edits, &p)?;
+                if image_file(&p) {
+                    let raw = assets::bounded(File::open(&file).map_err(err)?)?;
+                    let img = assets::image(&raw)?;
+                    let original = assets::image(&old)?;
+                    let from = ::image::guess_format(&old).map_err(err)?;
+                    let input = ::image::guess_format(&raw).map_err(err)?;
+                    let note = if from != input
+                        || original.width() != img.width()
+                        || original.height() != img.height()
+                    {
+                        "⚠"
+                    } else {
+                        "✓"
+                    };
+                    out.add(
+                        "",
+                        format!(
+                            "{note} {} × {} {from:?} → {} × {} {input:?} → {from:?}",
+                            original.width(),
+                            original.height(),
+                            img.width(),
+                            img.height()
+                        ),
+                    );
+                }
                 let next = assets::change(path, &p, edits, op, &digest)?;
                 let after = bytes(path, &next, &p)?;
                 out.add(
@@ -681,11 +745,22 @@ impl Request {
                         size(after.len() as u64)
                     ),
                 );
+                if image_file(&p) {
+                    for b in [&old, &after] {
+                        let img = assets::image(b)?.thumbnail(560, 400).to_rgba8();
+                        out.images.push(Handle::from_rgba(
+                            img.width(),
+                            img.height(),
+                            img.into_raw(),
+                        ))
+                    }
+                }
                 if old != after {
                     out.changes = Some(next);
                 }
             }
-            Summary | History => (),
+            Summary | History | Review => (),
+            OpenWith | SaveTree | ByteSearch | Families | Compatibility => unreachable!(),
             Transform | Font | TranslateTable | TranslationsIn | TranslationsOut | Diff
             | Gallery => unreachable!(),
         }
@@ -702,7 +777,12 @@ impl Request {
 }
 
 impl State {
+    pub(crate) fn set_build_exclusions(&mut self, skip: BTreeSet<String>) {
+        self.work.build_skip = skip
+    }
     pub(crate) fn build_summary(&mut self, output: &Path, signed: bool, smali: usize) {
+        let skip = std::mem::take(&mut self.work.build_skip);
+        let smali = smali.saturating_sub(skip.iter().filter(|p| p.starts_with(":smali:")).count());
         let mut report = Report::default();
         report.add("", output.display().to_string());
         report.add(
@@ -711,11 +791,18 @@ impl State {
                 "APK   {}   ·   Smali × {smali}   ·   {}   ·   Δ {}",
                 size(output.metadata().map_or(0, |m| m.len())),
                 if signed { "✓ APK signature" } else { "—" },
-                self.studio.changes.len()
+                self.studio
+                    .changes
+                    .keys()
+                    .filter(|k| !skip.contains(*k))
+                    .count()
             ),
         );
         if let Some(lib) = self.library() {
             for (p, b) in &self.studio.changes {
+                if skip.contains(p) {
+                    continue;
+                }
                 let old = lib
                     .files
                     .binary_search_by(|f| f.path.cmp(p))
@@ -736,6 +823,9 @@ impl State {
         }
         self.work.section = 0;
         self.work.report = Arc::default();
+        if let Some(prev) = self.work.focus_image.take() {
+            self.lab.full = prev
+        }
         self.work.quick = false;
         self.work.offset = 0;
     }
@@ -770,13 +860,15 @@ impl State {
             },
             stop,
         };
-        if mode != Gallery {
+        if !matches!(mode, Gallery | Families) {
             self.work.offset = 0;
         }
         let dropped = self.work.dropped.take();
         Task::perform(
             async move {
                 let file = match mode {
+                    SaveTree => rfd::AsyncFileDialog::new().pick_folder().await,
+                    OpenWith => rfd::AsyncFileDialog::new().pick_file().await,
                     TranslationsOut => {
                         rfd::AsyncFileDialog::new()
                             .set_file_name("translations.csv")
@@ -927,7 +1019,64 @@ impl App {
                 }
             }
 
+            Cmd::Reviewed(sign) if s.work.mode == Some(Review) => {
+                let excluded = s.work.excluded.clone();
+                s.close_tool();
+                return self.build_reviewed(sign, false, excluded);
+            }
+            Cmd::Reviewed(_) => (),
+            Cmd::Tree(folder) => {
+                s.close_tool();
+                s.work.mode = Some(SaveTree);
+                s.work.find = folder;
+                let saved = std::mem::take(&mut s.work.selected);
+                let task = s.execute(&self.apk, SaveTree);
+                s.work.selected = saved;
+                return task;
+            }
+            Cmd::Pointer(pt) => {
+                let w = &mut s.work;
+                w.region.cursor = pt;
+                if w.dragging {
+                    if w.mode == Some(Compare) {
+                        w.divider = pt.x
+                    } else {
+                        w.region.end = Some(pt)
+                    }
+                }
+            }
+            Cmd::Drag(start) => {
+                let w = &mut s.work;
+                if start {
+                    w.dragging = true;
+                    if w.mode == Some(Transform) {
+                        w.region.start = Some(w.region.cursor);
+                        w.region.end = None
+                    } else {
+                        w.divider = w.region.cursor.x
+                    }
+                } else if std::mem::take(&mut w.dragging)
+                    && w.mode == Some(Transform)
+                    && let Some(crop) = w.region.region(w.report.dims)
+                {
+                    w.replacement = crop;
+                }
+            }
+            Cmd::FocusImage => {
+                if s.work.focus_image.is_some() {
+                    s.close_tool()
+                } else if group(2, &s.selected) && s.detail().is_some() {
+                    s.work.focus_image = Some(s.lab.full);
+                    s.lab.full = true;
+                    s.work.quick = true;
+                    s.lab.preview = true;
+                }
+            }
             Cmd::Quick => {
+                if s.work.focus_image.is_some() {
+                    s.close_tool();
+                    return Task::none();
+                }
                 if !s.selected.is_empty() && s.detail().is_some() && s.work.mode.is_none() {
                     s.work.quick = !s.work.quick
                 }
@@ -965,8 +1114,8 @@ impl App {
             }
             Cmd::Page(n) => {
                 s.work.offset = n;
-                if s.work.mode == Some(Gallery) {
-                    return s.execute(&self.apk, Gallery);
+                if let Some(mode @ (Gallery | Families)) = s.work.mode {
+                    return s.execute(&self.apk, mode);
                 }
             }
             Cmd::Show(mode) => {
@@ -975,14 +1124,43 @@ impl App {
                 s.notice.clear();
                 s.work.section = 0;
                 s.work.mode = Some(mode);
+                s.work.divider = 0.5;
+                s.work.dragging = false;
+                s.work.region = Default::default();
                 s.work.excluded.clear();
                 s.work.find.clear();
                 s.work.replacement.clear();
-                if mode == Font {
+                if mode == SaveTree {
+                    s.work.find = s.folder.clone()
+                }
+                if matches!(mode, Font | Families) {
                     s.work.find = "PulseAPK  Aa Бб 123".into();
                     s.work.replacement = "48".into();
                 }
                 match mode {
+                    Review => {
+                        let mut report = Report::default();
+                        for (p, data) in &s.studio.changes {
+                            let old = s
+                                .library()
+                                .and_then(|l| l.files.iter().find(|f| f.path == *p))
+                                .map_or(0, |f| f.unpacked);
+                            report.add(
+                                p,
+                                format!("{p}   {} → {}", size(old), size(data.len() as u64)),
+                            );
+                        }
+                        if let Some((idx, edits)) = self.explorer.resource_inputs() {
+                            for i in edits.keys() {
+                                if let Some(c) = idx.classes.get(*i) {
+                                    report
+                                        .add(&format!(":smali:{i}"), format!("Smali · {}", c.name))
+                                }
+                            }
+                        }
+                        s.work.report = Arc::new(report);
+                    }
+                    ByteSearch => (),
                     History => {
                         let mut r = Report::default();
                         for (n, b) in s.studio.versions(&s.selected).enumerate() {
@@ -1045,7 +1223,9 @@ impl App {
             }
             Cmd::Find(_) | Cmd::Value(_) => {
                 s.cancel();
-                s.work.report = Arc::default();
+                if s.work.mode != Some(Transform) || s.work.report.changes.is_some() {
+                    s.work.report = Arc::default()
+                }
                 s.work.offset = 0;
                 if let Cmd::Find(t) = c {
                     s.work.find = t

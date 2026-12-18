@@ -1,5 +1,5 @@
 //! All replacements refer to existing APK members, never extracted filesystem paths.
-use super::{colors, group};
+use super::{colors, group, work};
 use pulse_dex::resources::{AndroidResources, EntryValue, ResourceId, ResourceTable, Value};
 use pulse_platform::project::repack::{self, Changes};
 use std::{
@@ -180,6 +180,9 @@ pub(super) fn validate(p: &str, b: &[u8], old: &[u8]) -> Result<()> {
         let s = decode(b)?;
         if group(6, p) {
             serde_json::from_str::<serde_json::Value>(&s).map_err(err)?;
+            if work::locales::candidate(p) {
+                work::locales::validate_json(old, b)?;
+            }
         }
         if group(5, p) || p.ends_with(".svg") {
             let doc = roxmltree::Document::parse(&s).map_err(err)?;

@@ -1,5 +1,6 @@
 //! Archive I/O and decoders run on the blocking pool. APK member names are never host paths.
 use super::*;
+const HISTORY: usize = 5;
 use pulse_inspect::{
     PulseInspect,
     deep::{Document, Preview, Session},
@@ -332,7 +333,7 @@ pub(super) fn cached(
             let current = root.join(format!("{digest}.zip"));
             let revision = |n| root.join(format!("{digest}.{n}.zip"));
             if current.is_file() {
-                for n in (1..=2).rev() {
+                for n in (1..HISTORY).rev() {
                     if revision(n).exists() {
                         std::fs::rename(revision(n), revision(n + 1)).map_err(err)?
                     }
@@ -365,7 +366,7 @@ pub(super) fn cached(
                 if f.is_file() {
                     restored = assets::load(&path, &f, &digest)?;
                     let mut remaining = 96u64 << 20;
-                    for i in 1..=3 {
+                    for i in 1..=HISTORY {
                         let prev = root.join(format!("{digest}.{i}.zip"));
                         let Ok(meta) = prev.metadata() else { break };
                         let Some(left) = remaining.checked_sub(meta.len()) else {

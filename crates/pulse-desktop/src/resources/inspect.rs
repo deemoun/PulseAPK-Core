@@ -101,6 +101,7 @@ pub struct Report {
     pub records: BTreeMap<usize, pulse_inspect::desktop::Key>,
     pub kind: usize,
     pub smali: Option<String>,
+    pub hits: BTreeMap<usize, (usize, usize)>,
     pub partial: bool,
 }
 impl Report {
@@ -547,6 +548,43 @@ pub fn run(
                 }
             }
         }
+    }
+    if report.kind == 2
+        && files.contains_key("classes.dex")
+        && let Some(needle) = report.smali.clone().filter(|q| !q.is_empty())
+    {
+        let token = pulse_dex::CancellationToken::default();
+        let mut job = pulse_dex::Job::new(token.clone(), |_| {
+            if !stop.running() {
+                token.cancel()
+            }
+        });
+        if job
+            .search(path, pulse_dex::Scope::Line, &needle, |hit| {
+                if report.rows.len() >= 20000 {
+                    report.partial = true;
+                    token.cancel();
+                    return Ok(());
+                }
+                report.hits.insert(report.rows.len(), (hit.index, hit.line));
+                report.add(
+                    "",
+                    format!(
+                        "Smali · {} · {} · L{}   {}",
+                        hit.dex,
+                        short(&hit.class, 92),
+                        hit.line,
+                        short(hit.text.trim(), 72)
+                    ),
+                    0,
+                );
+                Ok(())
+            })
+            .is_err()
+        {
+            report.partial = true
+        }
+        cancel()?;
     }
     Ok(Detail {
         report: Some(Box::new(report)),

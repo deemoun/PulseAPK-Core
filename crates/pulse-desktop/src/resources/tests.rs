@@ -811,7 +811,22 @@ async fn resource_upgrade_emulator() {
             "-n",
             "dev.pulse.explorerfixture/.MainActivity",
         ]);
-        let pid = shell(&["pidof", pkg]);
+        // am start can return before the replacement process is visible to pidof.
+        let mut pid = String::new();
+        for _ in 0..25 {
+            let out = Command::new(&adb)
+                .args(["-s", &serial, "shell", "pidof", pkg])
+                .output()
+                .unwrap();
+            if out.status.success() {
+                pid = String::from_utf8(out.stdout).unwrap();
+                if pid.trim().parse::<u32>().is_ok() {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        assert!(pid.trim().parse::<u32>().is_ok(), "{tag} did not start");
         let mut found = false;
         for _ in 0..25 {
             let seen = shell(&[
@@ -850,6 +865,8 @@ async fn resource_upgrade_emulator() {
         "persisted"
     );
     assert!(shell(&["dumpsys", "package", pkg]).contains("versionCode=2 "));
+    // The initial absence check guarantees this installation belongs to this test.
+    assert_eq!(shell(&["pm", "uninstall", pkg]).trim(), "Success");
 }
 
 #[test]
