@@ -44,7 +44,7 @@ pub(super) struct Studio {
     value: Option<Cell>,
     term: String,
     page: usize,
-    pub context: Option<String>,
+
     pub thumbnails: BTreeMap<String, Handle>,
     pub grid: bool,
     pub root: Option<PathBuf>,
@@ -83,7 +83,7 @@ pub(crate) enum Action {
     Clear,
     Confirmed(u64),
     Changes,
-    Context(String),
+
     Close(String),
 
     Grid,
@@ -103,7 +103,7 @@ impl Studio {
         self.panel = Panel::Preview;
         self.editor = None;
         self.value = None;
-        self.context = None;
+
         self.audio = None;
         self.term.clear();
         self.page = 0;
@@ -417,14 +417,9 @@ impl App {
                 s.studio.changed_only = !s.studio.changed_only;
                 s.filter.clear();
                 s.folder.clear();
-                s.list()
-            }
-            Context(k) => {
-                s.studio.context = if s.studio.context.as_ref() == Some(&k) {
-                    None
-                } else {
-                    Some(k)
-                }
+                s.lab.hidden = false;
+                s.list();
+                return s.tree_start(&self.apk);
             }
             Close(k) => {
                 s.lab.pins.remove(&k);
@@ -513,163 +508,18 @@ pub(super) fn chip(label: impl Into<String>, a: Action, on: bool) -> Element<'st
         .on_press_maybe(on.then(|| act(a)))
         .into()
 }
-pub fn glyph(p: &str) -> &'static str {
-    if group(2, p) {
-        "▧"
-    } else if group(3, p) {
-        "♫"
-    } else if group(4, p) {
-        "Aa"
-    } else if group(5, p) {
-        "<>"
-    } else if group(6, p) {
-        "{}"
-    } else if group(7, p) {
-        "ELF"
-    } else if p.ends_with(".dex") {
-        "DEX"
-    } else if p == assets::TABLE {
-        "▦"
-    } else {
-        "≡"
+impl Studio {
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub(super) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub(super) fn plain(&self) -> bool {
+        self.panel == Panel::Preview
     }
 }
 impl App {
-    pub(super) fn asset_bar(&self) -> Element<'_, Msg> {
-        use Action::*;
-        let s = &self.resources;
-        let t = &s.studio;
-        let idle = self.running.is_none() && !s.locked() && s.pending.is_none();
-        let build = idle && (s.changed() || self.explorer.has_changes());
-        let mut bar = row![
-            chip(
-                format!("{}  {}", self.tr("LocalDiff"), t.changes.len()),
-                Changes,
-                idle
-            ),
-            chip(
-                format!("↶ {}", self.tr("UndoEdit")),
-                Undo,
-                idle && !t.undo.is_empty()
-            ),
-            chip(
-                format!("↷ {}", self.tr("RedoEdit")),
-                Redo,
-                idle && !t.redo.is_empty()
-            ),
-            chip(self.tr("ResImport"), Pick(2), idle),
-            chip(self.tr("ResExport"), Pick(3), idle && s.changed()),
-            chip(self.tr("MenuBuild"), Build(false, false), build),
-            chip(self.tr("RebuildSign"), Build(true, false), build)
-        ]
-        .spacing(4);
-        if self.settings.is_device_tools_enabled {
-            bar = bar.push(chip(
-                format!("{} {}", self.tr("ResInstall"), self.serial),
-                Build(true, true),
-                build && self.devices.contains(&self.serial),
-            ))
-        }
-        if t.changed_only {
-            bar = bar.push(chip(self.tr("ResourceClear"), Clear, idle && s.changed()))
-        }
-        let mut area = column![bar.wrap()].spacing(4);
-        if !t.tabs.is_empty() {
-            let mut tabs = row![].spacing(5);
-            for path in &t.tabs {
-                let active = path == &s.selected;
-                let name = short(path.rsplit('/').next().unwrap_or(path), 19);
-                let name = if t.changes.contains_key(path) {
-                    format!("● {name}")
-                } else {
-                    name
-                };
-                tabs = tabs.push(
-                    iced::widget::mouse_area(
-                        row![
-                            iced::widget::mouse_area(text("⠿").size(17))
-                                .interaction(iced::mouse::Interaction::Grab)
-                                .on_press(lab::send(lab::Action::Drag(path.clone()))),
-                            lab::tool(
-                                if s.lab.pins.contains(path) {
-                                    "◆"
-                                } else {
-                                    "◇"
-                                },
-                                lab::Action::Pin(path.clone())
-                            ),
-                            button(text(name).size(13))
-                                .padding([5, 7])
-                                .style(move |theme, status| design::nav(theme, status, active))
-                                .on_press(msg(Event::Open(path.clone(), None))),
-                            button(text("×").size(15))
-                                .padding([3, 5])
-                                .style(button::text)
-                                .on_press(act(Close(path.clone())))
-                        ]
-                        .align_y(iced::Center),
-                    )
-                    .on_release(lab::send(lab::Action::Drop(path.clone()))),
-                )
-            }
-            area = area.push(
-                scrollable(container(tabs).padding(iced::Padding::default().bottom(14)))
-                    .direction(iced::widget::scrollable::Direction::Horizontal(
-                        Default::default(),
-                    ))
-                    .height(44),
-            );
-        }
-        area.into()
-    }
-    pub(super) fn asset_actions(&self, d: &Detail) -> Element<'_, Msg> {
-        use Action::*;
-        let s = &self.resources;
-        let p = &s.selected;
-        let idle = s.pending.is_none();
-        let mut bar = row![].spacing(4);
-        if d.source && assets::editable(p) {
-            bar = bar.push(chip(self.tr("EditSmali"), Edit, idle))
-        }
-        if !d.cells.is_empty() {
-            bar = bar.push(chip(
-                if p == "AndroidManifest.xml" {
-                    "Manifest"
-                } else if p.ends_with(".arb") {
-                    "ARB"
-                } else {
-                    self.tr("ResValues")
-                },
-                Table,
-                idle,
-            ))
-        }
-        if assets::replaceable(p) {
-            bar = bar.push(chip(self.tr("ReplaceText"), Pick(0), idle));
-            if p.starts_with("res/") && group(2, p) && !d.ids.is_empty() {
-                bar = bar.push(chip(self.tr("ResDensities"), Pick(1), idle))
-            }
-        }
-        if d.original.is_some() {
-            bar = bar.push(chip(self.tr("LocalDiff"), Diff, idle))
-        }
-        if s.studio.changes.contains_key(p) {
-            bar = bar.push(chip(self.tr("ResRevert"), Revert(p.clone()), idle))
-        }
-        if d.audio.is_some() {
-            bar = bar.push(chip("▶ / Ⅱ", Play, idle))
-        }
-        if !p.is_empty() {
-            let q = d
-                .ids
-                .first()
-                .map(|n| format!("0x{n:08x}"))
-                .unwrap_or_else(|| p.trim_start_matches("assets/").into());
-            bar = bar.push(lab::tool(self.tr("ResRefs"), lab::Action::Query(q.clone())));
-            bar = bar.push(chip(format!("Smali › {}", short(&q, 20)), Lookup(q), idle))
-        }
-        bar.wrap().into()
-    }
     pub(super) fn asset_panel<'a>(&'a self, d: &'a Detail) -> Option<Element<'a, Msg>> {
         use Action::*;
         let s = &self.resources;
@@ -760,16 +610,17 @@ impl App {
                                 ]
                                 .spacing(7)
                             )
-                            .style(design::secondary)
+                            .style(|t, s| chrome::flat(t, s, false))
                             .width(Fill)
                             .on_press(act(Select(i))),
-                            lab::tool(
-                                "↗",
-                                lab::Action::Query(if c.id == 0 {
+                            design::tool(
+                                design::SEARCH,
+                                self.tr("ResRefs"),
+                                Some(lab::send(lab::Action::Query(if c.id == 0 {
                                     c.text.clone()
                                 } else {
                                     id.clone()
-                                })
+                                })))
                             ),
                             chip(
                                 "Smali",
@@ -792,14 +643,22 @@ impl App {
                     .push(scrollable(results).height(Fill))
                     .push(
                         row![
-                            chip("‹", Page(t.page.saturating_sub(PAGE)), t.page > 0),
+                            design::tool(
+                                chrome::PREV,
+                                self.tr("ResPrevPage"),
+                                (t.page > 0).then(|| act(Page(t.page.saturating_sub(PAGE))))
+                            ),
                             text(format!(
                                 "{}–{} / {count}",
                                 (t.page + 1).min(count),
                                 (t.page + PAGE).min(count)
                             ))
                             .size(13),
-                            chip("›", Page(t.page + PAGE), t.page + PAGE < count)
+                            design::tool(
+                                chrome::NEXT,
+                                self.tr("ResNextPage"),
+                                (t.page + PAGE < count).then(|| act(Page(t.page + PAGE)))
+                            )
                         ]
                         .spacing(8),
                     )
@@ -844,9 +703,17 @@ impl App {
                     .push(scrollable(rows).height(Fill))
                     .push(
                         row![
-                            chip("‹", Page(t.page.saturating_sub(PAGE)), t.page > 0),
+                            design::tool(
+                                chrome::PREV,
+                                self.tr("ResPrevPage"),
+                                (t.page > 0).then(|| act(Page(t.page.saturating_sub(PAGE))))
+                            ),
                             text(count.to_string()),
-                            chip("›", Page(t.page + PAGE), t.page + PAGE < count),
+                            design::tool(
+                                chrome::NEXT,
+                                self.tr("ResNextPage"),
+                                (t.page + PAGE < count).then(|| act(Page(t.page + PAGE)))
+                            ),
                             chip(self.tr("ResourcePreview"), Preview, true)
                         ]
                         .spacing(6),
@@ -854,76 +721,6 @@ impl App {
             }
         }
         Some(body.into())
-    }
-    pub(super) fn resource_tree_controls(&self) -> Element<'_, Msg> {
-        use Action::*;
-        let s = &self.resources;
-        let mut controls = column![
-            row![
-                chip(if s.studio.grid { "☰" } else { "▦" }, Grid, true),
-                lab::tool(self.tr("ResDetails"), lab::Action::Details)
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-        ]
-        .spacing(4);
-        if let Some(p) = &s.studio.context {
-            let mut menu = row![
-                button(text(self.tr("ResourcePreview")).size(13))
-                    .style(design::secondary)
-                    .on_press(msg(if p.ends_with('/') {
-                        Event::Folder(p.clone())
-                    } else {
-                        Event::Open(p.clone(), None)
-                    }))
-            ]
-            .spacing(4);
-            if !p.ends_with('/') && &s.selected == p {
-                menu = menu.push(
-                    button(text(self.tr("ResourceSave")).size(13))
-                        .style(design::secondary)
-                        .on_press(msg(Event::Save(false))),
-                );
-                if assets::replaceable(p) {
-                    menu = menu.push(chip(self.tr("ReplaceText"), Pick(0), true))
-                }
-            }
-            if s.studio.changes.contains_key(p) {
-                menu = menu.push(chip(self.tr("ResRevert"), Revert(p.clone()), true))
-            }
-            menu = menu.push(
-                button(text(self.tr("Copy")).size(13))
-                    .style(button::text)
-                    .on_press(Msg::CopyInfo(p.clone())),
-            );
-            controls = controls.push(text(short(p, 30)).size(12)).push(menu.wrap());
-        }
-        let mut crumbs = row![
-            button(text("APK").size(12))
-                .style(button::text)
-                .padding(3)
-                .on_press(msg(Event::Folder(String::new())))
-        ]
-        .spacing(3);
-        let mut path = String::new();
-        for part in s
-            .selected
-            .rsplit_once('/')
-            .map_or(s.folder.trim_end_matches('/'), |v| v.0)
-            .split('/')
-            .filter(|x| !x.is_empty())
-            .take(8)
-        {
-            path.push_str(part);
-            path.push('/');
-            crumbs = crumbs.push(
-                button(text(format!("› {}", short(part, 16))).size(12))
-                    .style(button::text)
-                    .padding(3)
-                    .on_press(msg(Event::Folder(path.clone()))),
-            )
-        }
-        controls.push(crumbs.wrap()).into()
     }
 }
 pub fn picture(handle: Handle, zoom: u16, dimensions: Option<(u32, u32)>) -> Element<'static, Msg> {

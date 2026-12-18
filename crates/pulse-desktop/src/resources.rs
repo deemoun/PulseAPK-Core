@@ -6,6 +6,7 @@ use std::{
     collections::BTreeSet,
     sync::atomic::{AtomicU64, Ordering},
 };
+mod chrome;
 mod reader;
 mod studio;
 pub(crate) use studio::{Action, saved_changes};
@@ -18,7 +19,8 @@ mod render;
 mod syntax;
 use reader::{Detail, Job, Output};
 static NEXT: AtomicU64 = AtomicU64::new(1);
-const PAGE: usize = 48;
+const PAGE: usize = 64;
+const ROW_HEIGHT: f32 = 36.;
 type Hit = (String, String, Option<Key>);
 const GROUPS: [&str; 12] = [
     "ArchiveFiles",
@@ -364,6 +366,7 @@ impl State {
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
     Studio(Action),
+    Screen,
     Lab(lab::Action),
     Reload,
     Ready(u64, Result<Arc<Output>, String>),
@@ -392,6 +395,17 @@ fn msg(e: Event) -> Msg {
     Msg::Resource(e)
 }
 impl App {
+    pub(super) fn resource_key(&mut self, full: bool) {
+        let l = &mut self.resources.lab;
+        if full {
+            l.full = !l.full;
+            l.popup = None
+        } else if l.popup.take().is_none() {
+            l.full = false
+        }
+        l.drag = None;
+        l.resizing = false;
+    }
     pub(super) fn ensure_resources(&mut self) -> Task<Msg> {
         if !self.apk.is_empty() && self.resources.lib.is_none() && self.resources.pending.is_none()
         {
@@ -406,7 +420,17 @@ impl App {
     }
     pub(super) fn resource_event(&mut self, event: Event) -> Task<Msg> {
         use Event::*;
+        if matches!(event, Screen) {
+            self.resource_key(true);
+            return Task::none();
+        }
         let s = &mut self.resources;
+        if !matches!(
+            event,
+            Ready(..) | Studio(Action::Thumbs(..)) | Lab(lab::Action::Scroll(_))
+        ) {
+            s.lab.popup = None
+        }
         if s.studio.writing && !matches!(event, Ready(..)) {
             return Task::none();
         }
@@ -414,6 +438,7 @@ impl App {
             return Task::none();
         }
         match event {
+            Screen => {}
             Lab(a) => return self.lab_event(a),
             Studio(a) => return self.resource_action(a),
             Reload => {
@@ -477,6 +502,15 @@ impl App {
                             return s.thumbs(&self.apk);
                         }
                         Output::Detail(d) => {
+                            if let Some(report) = &d.report {
+                                s.lab.reports.insert(report.kind, (r.clone(), 0));
+                            }
+                            if s.lab.matrix {
+                                s.lab.translations = true
+                            }
+                            s.lab.preview = (d.drawing.is_some() || d.source && d.png.is_some())
+                                && s.lab.line.is_none()
+                                && !s.lab.source_requested;
                             s.lab.store(&r);
                             s.record = d.selected;
                             s.studio.mesh = d.mesh.as_ref().map(|g| studio::wireframe(g, 0));
@@ -517,7 +551,7 @@ impl App {
                 return s.thumbs(&self.apk);
             }
             Folder(p) => {
-                s.studio.context = None;
+                s.lab.hidden = false;
                 s.studio.changed_only = false;
                 s.studio.grid = false;
                 s.folder = p;
@@ -527,6 +561,8 @@ impl App {
                 return s.tree_start(&self.apk);
             }
             Filter(q) => {
+                s.lab.hidden = false;
+                s.lab.narrow_tree = true;
                 s.filter = q;
                 s.list();
                 return s.tree_start(&self.apk);
@@ -580,6 +616,7 @@ impl App {
             }
             Hex => {
                 s.reset_detail();
+                s.lab.hex = true;
                 return s.start(&self.apk, Job::Hex(s.selected.clone()));
             }
             CopyText => {
@@ -662,7 +699,7 @@ impl App {
         Task::none()
     }
 }
-fn pager(start: usize, total: usize, detail: bool) -> Element<'static, Msg> {
+fn pager(app: &App, start: usize, total: usize, detail: bool) -> Element<'static, Msg> {
     let jump = |i| {
         msg(if detail {
             Event::DetailPage(i)
@@ -671,9 +708,11 @@ fn pager(start: usize, total: usize, detail: bool) -> Element<'static, Msg> {
         })
     };
     row![
-        button("‹")
-            .style(design::secondary)
-            .on_press_maybe((start > 0).then(|| jump(start.saturating_sub(PAGE)))),
+        design::tool(
+            chrome::PREV,
+            app.tr("ResPrevPage"),
+            (start > 0).then(|| jump(start.saturating_sub(PAGE)))
+        ),
         text(format!(
             "{}–{} / {}",
             (start + 1).min(total),
@@ -683,9 +722,11 @@ fn pager(start: usize, total: usize, detail: bool) -> Element<'static, Msg> {
         .size(12)
         .width(Fill)
         .center(),
-        button("›")
-            .style(design::secondary)
-            .on_press_maybe((start + PAGE < total).then(|| jump(start + PAGE)))
+        design::tool(
+            chrome::NEXT,
+            app.tr("ResNextPage"),
+            (start + PAGE < total).then(|| jump(start + PAGE))
+        )
     ]
     .align_y(iced::Center)
     .spacing(4)
@@ -700,7 +741,11 @@ fn code(s: String) -> Element<'static, Msg> {
 }
 impl App {
     pub(super) fn resource_view(&self) -> Element<'_, Msg> {
-        iced::widget::responsive(move |size| self.resource_area(size.width)).into()
+        iced::widget::responsive(move |size| {
+            let base = self.resource_area(size.width);
+            self.resource_popup(base, size)
+        })
+        .into()
     }
     fn resource_area(&self, width: f32) -> Element<'_, Msg> {
         let light = !design::selected(&self.settings.theme_mode)
@@ -709,37 +754,7 @@ impl App {
         use Event::*;
         let s = &self.resources;
         let busy = s.pending.is_some();
-        let mut top = row![
-            self.clearable(self.tr("ResourceFilter"), &s.filter)
-                .id("resource-filter")
-                .on_input(|q| msg(Filter(q)))
-                .on_submit(msg(Search))
-                .width(Fill),
-            design::tool(
-                design::SEARCH,
-                self.tr("ResourceDeep"),
-                (!busy && !s.filter.trim().is_empty()).then(|| msg(Search))
-            ),
-            design::tool(design::SUMMARY, self.tr("ResourceInfo"), Some(msg(Info))),
-            design::tool(
-                "M20 12a8 8 0 1 1-2-5M18 2v6h-6",
-                self.tr("Rescan"),
-                Some(msg(Reload))
-            )
-        ]
-        .spacing(6)
-        .align_y(iced::Center);
-        if s.library().is_some() {
-            top = top.push(self.lab_menu())
-        }
-        if busy && !s.studio.writing {
-            top = top.push(
-                button(self.tr("Cancel"))
-                    .style(design::secondary)
-                    .on_press(msg(Cancel)),
-            )
-        }
-        let mut body = column![top].spacing(7);
+        let mut body = column![self.resource_toolbar(width)].spacing(5);
         if busy {
             body = body.push(text(self.tr("ResourceBusy")).size(13).style(design::muted))
         }
@@ -749,8 +764,12 @@ impl App {
         let Some(lib) = s.library() else {
             return body.into();
         };
-        body = body.push(self.asset_bar());
-        if let Some(panel) = self.lab_panel() {
+        if let Some(tabs) = self.resource_tabs() {
+            body = body.push(tabs)
+        }
+        if !(width < 440. && s.lab.narrow_tree)
+            && let Some(panel) = self.lab_panel()
+        {
             return body.push(panel).height(Fill).into();
         }
         let label = |key: &'static str| match key {
@@ -758,16 +777,32 @@ impl App {
             _ => self.tr(key),
         };
         let choices: Vec<_> = GROUPS.iter().copied().map(label).collect();
+        let drawer = width < 440. && s.lab.narrow_tree;
+        let hidden = s.lab.hidden || width < 440.;
+        let tree_width =
+            (width * s.studio.ratio.max(20) as f32 / 100.).clamp(164., (width - 285.).max(164.));
+        let pane_width = if hidden {
+            width
+        } else {
+            width - tree_width - 10.
+        };
         let mut left = column![
-            self.resource_tree_controls(),
-            pick_list(choices.clone(), Some(choices[s.group]), move |v| {
-                msg(Group(
-                    GROUPS.iter().position(|k| label(k) == v).unwrap_or(0),
+            row![
+                pick_list(choices.clone(), Some(choices[s.group]), move |v| msg(
+                    Group(GROUPS.iter().position(|k| label(k) == v).unwrap_or(0))
                 ))
-            })
-            .width(Fill)
+                .width(Fill)
+                .text_size(13)
+                .padding(5),
+                design::tool(
+                    design::OPTIONS,
+                    self.tr("BarView"),
+                    Some(chrome::open(chrome::Popup::View))
+                )
+            ]
+            .align_y(iced::Center)
         ]
-        .spacing(6);
+        .spacing(4);
         if !s.folder.is_empty() && s.filter.is_empty() {
             let parent = s
                 .folder
@@ -804,19 +839,37 @@ impl App {
                 .min(s.rows.len().saturating_sub(PAGE))
         };
         if !s.studio.grid && start > 0 {
-            list = list.push(space().height(42. * start as f32))
+            list = list.push(space().height(ROW_HEIGHT * start as f32))
         }
         for (p, name, key) in s.rows.iter().skip(start).take(PAGE) {
             let dir = p.ends_with('/');
             let active = s.selected == *p;
-            let mut title =
-                column![
-                    text(short(name, 30))
-                        .size(13)
-                        .font(if dir { BOLD } else { MEDIUM })
-                ]
-                .spacing(2)
-                .width(Fill);
+            let indent = if s.group == 0 && s.filter.is_empty() {
+                p.trim_end_matches('/')
+                    .matches('/')
+                    .count()
+                    .saturating_sub(s.folder.matches('/').count())
+                    .min(6)
+                    * 10
+            } else {
+                0
+            };
+            let room = ((tree_width - 55. - indent as f32) / 8.).max(5.) as usize;
+            let mut title = column![
+                text(format!(
+                    "{}{}",
+                    if s.studio.changes.contains_key(p) {
+                        "● "
+                    } else {
+                        ""
+                    },
+                    short(name, room)
+                ))
+                .size(13)
+                .font(if dir { MEDIUM } else { design::UI })
+            ]
+            .spacing(2)
+            .width(Fill);
             if !dir
                 && s.lab.details
                 && let Ok(i) = lib.files.binary_search_by(|f| f.path.cmp(p))
@@ -828,7 +881,7 @@ impl App {
                         .style(design::muted),
                 )
             } else if !dir && (s.group != 0 || !s.filter.is_empty() || s.deep) {
-                title = title.push(text(short(p, 36)).size(11).style(design::muted))
+                title = title.push(text(short(p, room + 3)).size(11).style(design::muted))
             }
             let action = if dir {
                 Toggle(p.clone())
@@ -837,60 +890,34 @@ impl App {
             };
             let marked = s.studio.changes.contains_key(p)
                 || dir && s.studio.changes.keys().any(|k| k.starts_with(p));
-            let glyph = if dir {
-                if s.studio.expanded.contains(p) {
-                    "▾"
-                } else {
-                    "▸"
-                }
-            } else if s.marks.contains(p) {
-                "★"
-            } else {
-                studio::glyph(p)
-            };
-            let indent = if s.group == 0 && s.filter.is_empty() {
-                p.trim_end_matches('/')
-                    .matches('/')
-                    .count()
-                    .saturating_sub(s.folder.matches('/').count())
-                    .min(6)
-                    * 10
-            } else {
-                0
-            };
+            let glyph = chrome::glyph(p, s.studio.expanded.contains(p), s.marks.contains(p));
             let item = button(
                 row![
-                    text(if marked {
-                        format!("● {glyph}")
-                    } else {
-                        glyph.to_string()
-                    })
-                    .size(13)
-                    .color(syntax::color(
-                        if dir {
-                            3
-                        } else if group(2, p) {
-                            2
-                        } else {
-                            4
-                        },
-                        light
-                    )),
+                    design::icon(glyph)
+                        .width(16)
+                        .height(16)
+                        .style(move |t: &Theme, _| iced::widget::svg::Style {
+                            color: Some(if marked || active {
+                                design::highlight(t)
+                            } else {
+                                t.extended_palette().background.weak.text.scale_alpha(0.72)
+                            })
+                        }),
                     title
                 ]
                 .spacing(6)
                 .align_y(iced::Center),
             )
             .width(Fill)
-            .height(42)
+            .height(ROW_HEIGHT)
             .clip(true)
             .padding(iced::Padding::from(3).left((6 + indent) as f32))
             .on_press(msg(action.clone()))
             .style(move |t, status| {
                 if active {
-                    design::nav(t, status, true)
+                    chrome::flat(t, status, true)
                 } else {
-                    button::text(t, status)
+                    chrome::flat(t, status, false)
                 }
             });
             if s.studio.grid {
@@ -900,15 +927,18 @@ impl App {
                 }
                 tile = tile.push(text(short(name, 13)).size(11));
                 grid = grid.push(
-                    button(tile)
-                        .width(Fill)
-                        .height(Fill)
-                        .style(design::secondary)
-                        .on_press(msg(action)),
+                    iced::widget::mouse_area(
+                        button(tile)
+                            .width(Fill)
+                            .height(Fill)
+                            .style(design::secondary)
+                            .on_press(msg(action)),
+                    )
+                    .on_right_press(lab::send(lab::Action::OpenMenu(p.clone()))),
                 );
             } else {
                 let item = iced::widget::mouse_area(item)
-                    .on_right_press(studio::act(Action::Context(p.clone())));
+                    .on_right_press(lab::send(lab::Action::OpenMenu(p.clone())));
                 list = if let Some(h) = s.studio.thumbnails.get(p) {
                     list.push(iced::widget::tooltip(
                         item,
@@ -923,7 +953,7 @@ impl App {
         if s.studio.grid && !s.rows.is_empty() {
             list = list.push(grid)
         } else if s.rows.len() > start + PAGE {
-            list = list.push(space().height((s.rows.len() - start - PAGE) as f32 * 42.))
+            list = list.push(space().height((s.rows.len() - start - PAGE) as f32 * ROW_HEIGHT))
         }
         left = left.push(
             scrollable(
@@ -936,45 +966,14 @@ impl App {
             .height(Fill),
         );
         if s.studio.grid {
-            left = left.push(pager(s.offset, s.rows.len(), false))
+            left = left.push(pager(self, s.offset, s.rows.len(), false))
+        }
+        if drawer {
+            return body.push(left).height(Fill).into();
         }
         let mut right = Column::new().spacing(8).width(Fill);
         if !s.selected.is_empty() {
-            let p = &s.selected;
-            let marked = s.marks.contains(p);
-            let mut bar = row![
-                design::tool(
-                    "M20 12H4M11 5l-7 7 7 7",
-                    self.tr("BackCode"),
-                    Some(msg(Back))
-                ),
-                text(short(p, 100))
-                    .width(Fill)
-                    .size(13)
-                    .font(MEDIUM)
-                    .wrapping(iced::widget::text::Wrapping::Glyph),
-                design::tool(
-                    if marked { design::UNPIN } else { design::PIN },
-                    self.tr(if marked { "UnmarkCode" } else { "MarkCode" }),
-                    Some(msg(Mark))
-                ),
-                design::tool(design::DUP, self.tr("Copy"), Some(Msg::CopyInfo(p.clone()))),
-                design::tool(
-                    design::DECODE,
-                    self.tr("ResourceSave"),
-                    (!busy).then(|| msg(Save(false)))
-                )
-            ]
-            .spacing(4)
-            .align_y(iced::Center);
-            if let Ok(i) = lib.files.binary_search_by(|e| e.path.cmp(p)) {
-                bar = bar.push(
-                    text(size(lib.files[i].unpacked))
-                        .size(12)
-                        .style(design::muted),
-                );
-            }
-            right = right.push(bar);
+            right = right.push(self.file_header(pane_width))
         }
         if let Some(d) = s.detail()
             && d.report.is_some()
@@ -985,59 +984,6 @@ impl App {
         {
             right = right.push(panel)
         } else if let Some(d) = s.detail() {
-            let mut actions = row![].spacing(5).align_y(iced::Center);
-            if !s.selected.is_empty() {
-                actions = actions
-                    .push(
-                        button(text("Hex").size(13))
-                            .on_press(msg(Hex))
-                            .style(design::secondary),
-                    )
-                    .push(
-                        button(text(self.tr("ResourcePreview")).size(13))
-                            .on_press(msg(Open(s.selected.clone(), None)))
-                            .style(design::secondary),
-                    );
-            }
-            if let Some(ext) = d.decoded.or_else(|| d.export.as_ref().map(|e| e.0)) {
-                actions = actions.push(
-                    button(text(format!("↓ .{ext}")).size(13))
-                        .on_press_maybe((!busy).then(|| msg(Save(true)))),
-                );
-            }
-            if !d.text.is_empty() {
-                actions = actions.push(design::tool(
-                    design::DUP,
-                    self.tr("Copy"),
-                    Some(msg(CopyText)),
-                ))
-            }
-            if d.drawing.is_some() {
-                actions = actions.push(lab::tool(
-                    if s.lab.preview {
-                        "XML"
-                    } else {
-                        self.tr("ResDraw")
-                    },
-                    lab::Action::Draw,
-                ))
-            }
-            if let Some((w, h)) = d.dimensions {
-                let z = if s.lab.zoom == 0 { 100 } else { s.lab.zoom };
-                actions = actions
-                    .push(text(format!("{w}×{h}")).size(12))
-                    .push(lab::tool(self.tr("ResFit"), lab::Action::Zoom(0)))
-                    .push(lab::tool(
-                        "−",
-                        lab::Action::Zoom(z.saturating_sub(25).max(25)),
-                    ))
-                    .push(lab::tool("1:1", lab::Action::Zoom(100)))
-                    .push(lab::tool("+", lab::Action::Zoom(z + 25)));
-                if s.lab.zoom > 0 {
-                    actions = actions.push(text(format!("{z}%")).size(12))
-                }
-            }
-            right = right.push(self.asset_actions(d)).push(actions.wrap());
             if s.lab.preview
                 && let Some(svg) = &d.drawing
             {
@@ -1046,24 +992,26 @@ impl App {
             if let Some(mesh) = &s.studio.mesh {
                 right = right.push(studio::mesh_view(mesh.clone(), s.studio.angle))
             }
-            if let Some(png) = &d.png {
-                if let Some(before) = &d.before {
-                    right = right
-                        .push(row![
-                            text(self.tr("ResBefore")).width(Fill),
-                            text(self.tr("ResAfter")).width(Fill)
-                        ])
-                        .push(
-                            row![
-                                studio::picture(before.clone(), s.lab.zoom, d.dimensions),
-                                studio::picture(png.clone(), s.lab.zoom, d.dimensions)
-                            ]
-                            .spacing(6)
-                            .height(Fill),
+            if s.selected.is_empty()
+                && let Some((ext, _)) = &d.export
+            {
+                right = right.push(
+                    row![
+                        design::tool(chrome::BACK, self.tr("ResourceInfo"), Some(msg(Info))),
+                        space().width(Fill),
+                        design::tool(design::DUP, self.tr("Copy"), Some(msg(CopyText))),
+                        chrome::label(
+                            format!("{} · .{ext}", self.tr("ResourceSave")),
+                            msg(Save(true)),
+                            false
                         )
-                } else {
-                    right = right.push(studio::picture(png.clone(), s.lab.zoom, d.dimensions))
-                }
+                    ]
+                    .align_y(iced::Center),
+                )
+            }
+            let image_visible = d.png.is_some() && (!d.source || s.lab.preview);
+            if image_visible && let Some(png) = &d.png {
+                right = right.push(self.resource_picture(d, png.clone()))
             }
             if let Some(doc) = &d.doc {
                 right = right.push(
@@ -1083,9 +1031,9 @@ impl App {
                         .width(Fill)
                         .style(move |t, status| {
                             if active {
-                                design::nav(t, status, true)
+                                chrome::flat(t, status, true)
                             } else {
-                                button::text(t, status)
+                                chrome::flat(t, status, false)
                             }
                         }),
                     );
@@ -1102,7 +1050,7 @@ impl App {
                         )
                         .height(Fill),
                     )
-                    .push(pager(s.detail_page, count, true));
+                    .push(pager(self, s.detail_page, count, true));
                 if let Some(item) = s.record.and_then(|i| doc.items.get(i)) {
                     let mut details =
                         column![text(short(&item.name, 90)).font(BOLD).size(14)].spacing(5);
@@ -1155,7 +1103,7 @@ impl App {
                         )
                     }
                 }
-                if d.png.is_none() {
+                if !image_visible {
                     right = right.push(
                         self.clearable(self.tr("Filter"), &s.within)
                             .on_input(|v| msg(Within(v))),
@@ -1179,7 +1127,7 @@ impl App {
                     })
                     .collect::<Vec<_>>();
                 view = view.push(syntax::view(lines.join("\n"), light));
-                if d.png.is_some() {
+                if image_visible {
                     right = right.push(text(short(&d.text, 80)).size(12))
                 } else {
                     right = right.push(
@@ -1191,65 +1139,102 @@ impl App {
                         .height(Fill),
                     );
                     if count > PAGE {
-                        right = right.push(pager(s.detail_page, count, true))
+                        right = right.push(pager(self, s.detail_page, count, true))
                     }
                 }
             }
         } else if !busy && s.selected.is_empty() {
-            let mut actions = row![].spacing(6);
+            let mut actions = row![].spacing(4);
             for k in &lib.frameworks {
-                actions = actions.push(
-                    button(match *k {
+                actions = actions.push(chrome::label(
+                    match *k {
                         "flutter" => "Flutter",
                         "unity" => "Unity",
                         _ => "Dart Kernel",
-                    })
-                    .on_press(msg(Framework(k))),
-                )
+                    },
+                    msg(Framework(k)),
+                    false,
+                ));
             }
             for (p, label) in [
                 ("AndroidManifest.xml", "Manifest"),
                 (assets::TABLE, self.tr("ResValues")),
             ] {
                 if lib.files.iter().any(|f| f.path == p) {
-                    actions = actions.push(
-                        button(label)
-                            .style(design::secondary)
-                            .on_press(msg(Open(p.into(), None))),
-                    )
+                    actions = actions.push(chrome::label(label, msg(Open(p.into(), None)), false))
                 }
             }
             if let Some(path) = lib.icons.iter().find(|p| group(2, p)) {
-                actions = actions.push(
-                    button(self.tr("ResourceIcon"))
-                        .style(design::secondary)
-                        .on_press(msg(Open(path.clone(), None))),
-                );
+                actions = actions.push(chrome::label(
+                    self.tr("ResourceIcon"),
+                    msg(Open(path.clone(), None)),
+                    false,
+                ));
             }
+            let apk = std::path::Path::new(&self.apk)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
             let mut summary = column![
-                text(self.tr("ResourceInfo")).font(BOLD).size(20),
+                text(short(&apk, 56)).size(20).font(BOLD),
                 text(format!(
-                    "{}  ·  {}",
+                    "{}   ·   {}{}",
                     lib.files.len(),
-                    size(lib.files.iter().map(|e| e.unpacked).sum())
+                    size(lib.files.iter().map(|e| e.unpacked).sum()),
+                    if lib.tech.is_empty() {
+                        String::new()
+                    } else {
+                        format!("   ·   {}", lib.tech.join(" · "))
+                    }
                 ))
-                .size(16),
-                text(lib.tech.join("   ·   ")).style(design::muted),
-                actions.wrap(),
-                code(lib.summary.clone())
+                .size(13)
+                .style(design::muted),
+                actions.wrap()
             ]
-            .spacing(14);
+            .spacing(8);
+            let mut groups = lib.summary.iter().collect::<Vec<_>>();
+            groups.sort_by_key(|r| std::cmp::Reverse(r.2));
+            let max = groups.first().map_or(1, |r| r.2.max(1)) as f32;
+            for (name, n, bytes) in groups.into_iter().take(5) {
+                summary = summary.push(
+                    row![
+                        text(short(name, 15)).width(112).size(13),
+                        text(n.to_string()).size(12).width(48).style(design::muted),
+                        iced::widget::progress_bar(0.0..=max, *bytes as f32)
+                            .girth(4)
+                            .style(|t: &Theme| iced::widget::progress_bar::Style {
+                                background: t.palette().text.scale_alpha(0.08).into(),
+                                bar: t.palette().text.scale_alpha(0.4).into(),
+                                border: iced::Border::default().rounded(2)
+                            }),
+                        text(size(*bytes)).size(12).width(82).align_x(iced::Right)
+                    ]
+                    .align_y(iced::Center)
+                    .spacing(6),
+                )
+            }
+            summary = summary.push(
+                row![
+                    text(self.tr("ResLarge")).font(BOLD).size(15).width(Fill),
+                    chrome::label(self.tr("ResSizes"), lab::send(lab::Action::Menu(4)), false)
+                ]
+                .align_y(iced::Center),
+            );
             for &i in &lib.largest {
                 let f = &lib.files[i];
                 summary = summary.push(
                     button(
                         row![
+                            design::icon(chrome::glyph(&f.path, false, false))
+                                .width(15)
+                                .height(15),
                             text(short(&f.path, 52)).size(13).width(Fill),
-                            text(size(f.unpacked)).size(12)
+                            text(size(f.unpacked)).size(12).style(design::muted)
                         ]
-                        .spacing(6),
+                        .align_y(iced::Center)
+                        .spacing(8),
                     )
-                    .style(design::secondary)
+                    .style(|t, s| chrome::flat(t, s, false))
                     .width(Fill)
                     .on_press(msg(Open(f.path.clone(), None))),
                 )
@@ -1265,43 +1250,20 @@ impl App {
         } else if !busy {
             right = right.push(button(self.tr("ResourceRaw")).on_press(msg(Hex)))
         }
-        let area = body
-            .push(
-                row![
+        let mut workspace = row![].height(Fill);
+        if !hidden {
+            workspace = workspace
+                .push(
                     container(left)
-                        .padding(8)
-                        .width(iced::Length::FillPortion(s.studio.ratio.max(20)))
-                        .height(Fill)
-                        .style(design::panel),
-                    s.divider(),
-                    container(right)
-                        .padding(12)
-                        .width(iced::Length::FillPortion(100 - s.studio.ratio.max(20)))
-                        .height(Fill)
-                        .style(design::panel)
-                ]
-                .spacing(3)
-                .height(Fill),
-            )
-            .push({
-                let mut status = format!(
-                    "{} / {}   ·   Δ {}",
-                    s.rows.len(),
-                    lib.files.len(),
-                    s.studio.changes.len()
-                );
-                if let Ok(i) = lib.files.binary_search_by(|e| e.path.cmp(&s.selected)) {
-                    let f = &lib.files[i];
-                    status.push_str(&format!(
-                        "   ·   {}   ·   {} → {} ZIP ({}%)",
-                        short(&s.selected, 48),
-                        size(f.unpacked),
-                        size(f.packed),
-                        f.packed.saturating_mul(100) / f.unpacked.max(1)
-                    ))
-                }
-                text(status).size(12).font(design::CODE)
-            })
+                        .padding([4, 5])
+                        .width(tree_width)
+                        .height(Fill),
+                )
+                .push(s.divider())
+        }
+        let area = body
+            .push(workspace.push(container(right).padding([4, 8]).width(Fill).height(Fill)))
+            .push(self.resource_status(width))
             .height(Fill);
         let area = iced::widget::mouse_area(area);
         if s.lab.resizing {

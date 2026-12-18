@@ -16,11 +16,18 @@ pub(super) struct Lab {
     pub line: Option<usize>,
     pub zoom: u16,
     pub preview: bool,
-    matrix: bool,
+    pub matrix: bool,
+    pub hidden: bool,
+    pub narrow_tree: bool,
+    pub popup: Option<super::chrome::Popup>,
+    pub hex: bool,
+    pub source_requested: bool,
+    pub reports: BTreeMap<usize, (Arc<Output>, usize)>,
+    pub translations: bool,
     term: String,
     replacement: String,
     locales: BTreeSet<String>,
-    page: usize,
+    pub(super) page: usize,
     pub offset: usize,
     pub thumbs: VecDeque<(String, Handle)>,
     pub ticket: u64,
@@ -71,6 +78,8 @@ impl Lab {
         }
     }
     pub fn invalidate(&mut self) {
+        self.reports.clear();
+        self.translations = false;
         self.previews.clear();
         self.loading = None;
         self.cache = Default::default();
@@ -78,6 +87,9 @@ impl Lab {
         self.ticket += 1
     }
     pub fn reset_view(&mut self) {
+        self.narrow_tree = false;
+        self.hex = false;
+        self.source_requested = false;
         self.line = None;
         self.matrix = false;
         self.page = 0;
@@ -96,11 +108,19 @@ impl Lab {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
+    Popup(Option<super::chrome::Popup>),
+    Hide,
+    Drawer,
+    ToolTab(usize, bool),
+    CopyPath(String),
+    OpenMenu(String),
+    TabRelease(String),
     Jump(String, usize),
     Query(String),
     Menu(usize),
     Compare(u64, Option<PathBuf>),
     Draw,
+    Source,
     Zoom(u16),
     Full,
     Drag(String),
@@ -122,13 +142,9 @@ pub fn send(a: Action) -> Msg {
     msg(Event::Lab(a))
 }
 pub(super) fn tool(label: impl Into<String>, a: Action) -> Element<'static, Msg> {
-    button(text(label.into()).size(13))
-        .padding([5, 8])
-        .style(design::secondary)
-        .on_press(send(a))
-        .into()
+    chrome::label(label, send(a), false)
 }
-const MENU: [&str; 8] = [
+pub(super) const MENU: [&str; 8] = [
     "ResourceExplorer",
     "ResResolve",
     "ResRefs",
@@ -139,27 +155,6 @@ const MENU: [&str; 8] = [
     "ResValidate",
 ];
 impl App {
-    pub(super) fn lab_menu(&self) -> Element<'_, Msg> {
-        let items = MENU.map(|k| self.tr(k));
-        row![
-            iced::widget::pick_list(items.to_vec(), None::<&str>, move |v| send(Action::Menu(
-                items.iter().position(|l| *l == v).unwrap_or_default()
-            )))
-            .placeholder(self.tr("ResTools"))
-            .text_size(13),
-            tool(
-                if self.resources.lab.full {
-                    "↙"
-                } else {
-                    "⛶"
-                },
-                Action::Full
-            )
-        ]
-        .align_y(iced::Center)
-        .spacing(4)
-        .into()
-    }
     pub(super) fn lab_event(&mut self, a: Action) -> Task<Msg> {
         use self::Action::*;
         if self.running.is_some() || self.resources.locked() {
@@ -173,7 +168,68 @@ impl App {
         let l = &mut s.lab;
         match a {
             Full => l.full = !l.full,
+            Popup(menu) => l.popup = menu,
+            Hide => l.hidden = !l.hidden,
+            Drawer => l.narrow_tree = !l.narrow_tree,
+            CopyPath(p) => return iced::clipboard::write(p),
+            OpenMenu(p) => {
+                let folder = p.ends_with('/');
+                let task = if folder || s.selected == p && !s.lab.matrix {
+                    Task::none()
+                } else {
+                    self.resource_event(Event::Open(p.clone(), None))
+                };
+                self.resources.lab.popup = Some(super::chrome::Popup::Context(p));
+                return task;
+            }
+            TabRelease(p) => {
+                if let Some(from) = l.drag.take() {
+                    if from != p {
+                        l.drag = Some(from);
+                        return self.lab_event(Drop(p));
+                    }
+                    return self.resource_event(Event::Open(p, None));
+                }
+            }
+            ToolTab(k, close) => {
+                if close {
+                    if k == 3 {
+                        l.translations = false;
+                    }
+                    l.reports.remove(&k);
+                    if k == 3 && l.matrix
+                        || s.detail()
+                            .and_then(|d| d.report.as_ref())
+                            .is_some_and(|r| r.kind == k)
+                    {
+                        let event = s
+                            .studio
+                            .tabs
+                            .last()
+                            .cloned()
+                            .map_or(Event::Info, |p| Event::Open(p, None));
+                        return self.resource_event(event);
+                    }
+                } else if k == 3 {
+                    return self.lab_event(Menu(3));
+                } else if let Some((r, page)) = l.reports.get(&k).cloned() {
+                    s.cancel();
+                    s.reset_detail();
+                    s.selected.clear();
+                    s.content = Some(r);
+                    s.lab.page = page;
+                }
+            }
             Draw => l.preview = !l.preview,
+            Source => {
+                if l.hex {
+                    let file = s.selected.clone();
+                    let task = self.resource_event(Event::Open(file, None));
+                    self.resources.lab.source_requested = true;
+                    return task;
+                }
+                l.preview = false
+            }
             Zoom(n) => l.zoom = n.min(800),
             Resize(on) => l.resizing = on,
             Move(n) if l.resizing => s.studio.ratio = n.clamp(20, 56),
@@ -207,7 +263,7 @@ impl App {
             Scroll(y) => {
                 if !s.studio.grid {
                     let old = l.offset;
-                    l.offset = (y / 42.) as usize;
+                    l.offset = (y / ROW_HEIGHT) as usize;
                     if old / 12 != l.offset / 12 {
                         return s.thumbs(&self.apk);
                     }
@@ -226,6 +282,7 @@ impl App {
                     self.resources.lab.matrix = true;
                     return task;
                 }
+                s.lab.translations = true;
                 s.lab.matrix = true;
                 s.lab.page = 0;
             }
@@ -276,8 +333,18 @@ impl App {
                 }
                 l.page = 0
             }
-            Page(n) => l.page = n,
-            Close => l.matrix = false,
+            Page(n) => {
+                l.page = n;
+                if let Some(k) = s.detail().and_then(|d| d.report.as_ref()).map(|r| r.kind)
+                    && let Some(saved) = s.lab.reports.get_mut(&k)
+                {
+                    saved.1 = n
+                }
+            }
+            Close => {
+                l.matrix = false;
+                l.translations = false
+            }
             Cell(i) => {
                 l.matrix = false;
                 return self.resource_action(super::Action::Select(i));
@@ -314,7 +381,7 @@ impl App {
         .spacing(6);
         if let Some(q) = &r.smali {
             head = head.push(studio::chip(
-                "Smali ›",
+                "Smali",
                 super::Action::Lookup(q.clone()),
                 true,
             ));
@@ -323,10 +390,18 @@ impl App {
             }
         }
         if page > 0 {
-            head = head.push(tool("‹", Action::Page(page.saturating_sub(PAGE))))
+            head = head.push(design::tool(
+                chrome::PREV,
+                self.tr("ResPrevPage"),
+                Some(send(Action::Page(page.saturating_sub(PAGE)))),
+            ))
         }
         if page + PAGE < r.rows.len() {
-            head = head.push(tool("›", Action::Page(page + PAGE)))
+            head = head.push(design::tool(
+                chrome::NEXT,
+                self.tr("ResNextPage"),
+                Some(send(Action::Page(page + PAGE))),
+            ))
         }
         let max = r.rows.iter().map(|v| v.2).max().unwrap_or(0);
         let mut rows = column![].spacing(4);
@@ -433,7 +508,11 @@ impl App {
             button(text(format!("{} ({n})", self.tr("ReplaceText"))).size(13)).on_press_maybe(
                 (n > 0 && n <= 256 && !l.locales.is_empty()).then(|| send(Action::Apply))
             ),
-            tool("×", Action::Close)
+            design::tool(
+                design::CLOSE,
+                self.tr("CloseTab"),
+                Some(send(Action::Close))
+            )
         ]
         .spacing(5);
         let mut foot = row![
@@ -442,10 +521,18 @@ impl App {
         ]
         .spacing(8);
         if l.page > 0 {
-            foot = foot.push(tool("‹", Action::Page(l.page.saturating_sub(PAGE))))
+            foot = foot.push(design::tool(
+                chrome::PREV,
+                self.tr("ResPrevPage"),
+                Some(send(Action::Page(l.page.saturating_sub(PAGE)))),
+            ))
         }
         if l.page + PAGE < count {
-            foot = foot.push(tool("›", Action::Page(l.page + PAGE)))
+            foot = foot.push(design::tool(
+                chrome::NEXT,
+                self.tr("ResNextPage"),
+                Some(send(Action::Page(l.page + PAGE))),
+            ))
         }
         Some(
             column![
@@ -511,6 +598,8 @@ impl State {
         self.lab.full && self.lib.is_some()
     }
     pub(crate) fn exit_full(&mut self) {
+        self.lab.popup = None;
+        self.lab.drag = None;
         self.lab.full = false
     }
     fn analyse(&mut self, apk: &str, mode: Mode) -> Task<Msg> {
@@ -519,9 +608,12 @@ impl State {
         self.start(apk, Job::Inspect(mode, self.studio.changes.clone()))
     }
     pub(super) fn divider(&self) -> Element<'static, Msg> {
-        mouse_area(container(space().width(6).height(Fill)).style(|t: &Theme| {
-            container::Style::default().background(t.extended_palette().background.strong.color)
-        }))
+        mouse_area(
+            container(container(space().width(1).height(Fill)).style(|t: &Theme| {
+                container::Style::default().background(t.palette().text.scale_alpha(0.14))
+            }))
+            .center_x(7),
+        )
         .interaction(iced::mouse::Interaction::ResizingHorizontally)
         .on_press(send(Action::Resize(true)))
         .into()

@@ -20,7 +20,7 @@ pub(crate) struct Library {
     pub largest: Vec<usize>,
     pub files: Vec<pulse_inspect::Entry>,
     pub tech: Vec<String>,
-    pub summary: String,
+    pub summary: Vec<(String, usize, u64)>,
     pub frameworks: Vec<&'static str>,
 }
 #[derive(Debug, Default)]
@@ -348,9 +348,8 @@ pub(super) fn cached(
                 .summary()
                 .data
                 .iter()
-                .map(|(k, v)| format!("{k:<14} {:>6}   {:>12}", v.files, size(v.unpacked)))
-                .collect::<Vec<_>>()
-                .join("\n");
+                .map(|(k, v)| (k.to_string(), v.files, v.unpacked))
+                .collect();
             let entries = apk.entries();
             let mut largest: Vec<_> = (0..entries.len()).collect();
             largest.sort_unstable_by_key(|&i| std::cmp::Reverse(entries[i].unpacked));

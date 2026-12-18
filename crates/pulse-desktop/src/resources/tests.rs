@@ -1005,7 +1005,7 @@ fn all_resource_tools_have_labels_and_scroll_tracks_rows() {
             assert!(!app.tr(k).is_empty())
         }
     }
-    let _ = app.lab_event(lab::Action::Scroll(4200.));
+    let _ = app.lab_event(lab::Action::Scroll(100. * ROW_HEIGHT));
     assert_eq!(app.resources.lab.offset, 100);
     let _ = app.lab_event(lab::Action::Resize(true));
     let _ = app.lab_event(lab::Action::Move(99));
@@ -1013,4 +1013,193 @@ fn all_resource_tools_have_labels_and_scroll_tracks_rows() {
     assert_eq!(app.resources.studio.ratio, 56);
     let _ = app.lab_event(lab::Action::Move(25));
     assert_eq!(app.resources.studio.ratio, 56);
+}
+
+#[test]
+fn responsive_resource_workspace() {
+    use iced::{Pixels, Renderer, Size};
+    use iced_runtime::{
+        UserInterface,
+        core::{
+            mouse::Cursor,
+            renderer::{Headless, Style},
+        },
+    };
+    let mut renderer = Renderer::new(design::UI, Pixels(16.));
+    let mut app = App::new();
+    app.session = None;
+    app.page = Page::Resources;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Example.apk");
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for (p, b) in [
+        ("AndroidManifest.xml", manifest()),
+        ("assets/config.json", b"{}".to_vec()),
+        (
+            "res/layout/main.xml",
+            br#"<LinearLayout><TextView text="Hello"/><Button text="OK"/></LinearLayout>"#.to_vec(),
+        ),
+    ] {
+        z.start_file(p, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(&b).unwrap();
+    }
+    z.finish().unwrap();
+    app.apk = path.display().to_string();
+    app.resources.lib = Some(Arc::new(
+        reader::run(path.clone(), Job::Load, Control::default()).unwrap(),
+    ));
+    app.resources.studio.ratio = 28;
+    app.resources.list();
+    let p = "res/layout/main.xml";
+    for screen in 0..5 {
+        if screen == 1 {
+            app.resources.studio.tabs = vec![
+                "AndroidManifest.xml".into(),
+                "assets/config.json".into(),
+                p.into(),
+            ];
+            app.resources.selected = p.into();
+            app.resources.pending = Some((11, Control::default()));
+            let _ = app.resource_event(Event::Ready(
+                11,
+                Ok(Arc::new(
+                    reader::run(path.clone(), Job::File(p.into(), None), Control::default())
+                        .unwrap(),
+                )),
+            ));
+            assert!(app.resources.lab.preview)
+        }
+        if screen == 2 {
+            app.resources.lab.popup = Some(chrome::Popup::File)
+        }
+        if screen == 3 {
+            app.resources.lab.popup = Some(chrome::Popup::Tools)
+        }
+        if screen == 4 {
+            app.resources.lab.popup = None;
+            app.resources.reset_detail();
+            app.resources.selected = "assets/logo.png".into();
+            app.resources.content = Some(Arc::new(Output::Detail(Detail {
+                dimensions: Some((64, 64)),
+                png: Some(iced::widget::image::Handle::from_rgba(
+                    64,
+                    64,
+                    [0, 210, 255, 255].repeat(4096),
+                )),
+                ..Default::default()
+            })))
+        }
+        for (width, height, lang) in [
+            (560, 420, "de-DE"),
+            (730, 512, "ru-RU"),
+            (1140, 740, "en-US"),
+        ] {
+            app.settings.selected_language = lang.into();
+            let theme = design::theme(width == 560);
+            let mut ui = UserInterface::build(
+                app.resource_view(),
+                Size::new(width as f32, height as f32),
+                Default::default(),
+                &mut renderer,
+            );
+            let cursor = if screen == 4 {
+                Cursor::Available(iced::Point::new(width as f32 * 0.7, height as f32 / 2.))
+            } else {
+                Cursor::Unavailable
+            };
+            let mut messages = vec![];
+            let mut clipboard = iced_runtime::core::clipboard::Null;
+            let _ = ui.update(
+                &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                    std::time::Instant::now(),
+                ))],
+                cursor,
+                &mut renderer,
+                &mut clipboard,
+                &mut messages,
+            );
+            ui.draw(
+                &mut renderer,
+                &theme,
+                &Style {
+                    text_color: theme.palette().text,
+                },
+                cursor,
+            );
+            if width == 730 && (1..=3).contains(&screen) {
+                use iced::mouse::{Button, Event as Mouse};
+                let point = if screen == 1 {
+                    iced::Point::new(85., 52.)
+                } else if screen == 2 {
+                    iced::Point::new(540., 131.)
+                } else {
+                    iced::Point::new(440., 61.)
+                };
+                let _ = ui.update(
+                    &[
+                        iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+                        iced::Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+                    ],
+                    Cursor::Available(point),
+                    &mut renderer,
+                    &mut clipboard,
+                    &mut messages,
+                );
+                assert!(
+                    messages.iter().any(|m| matches!(
+                        (screen, m),
+                        (1, Msg::Resource(Event::Lab(lab::Action::TabRelease(_))))
+                            | (2, Msg::Resource(Event::CopyText))
+                            | (3, Msg::Resource(Event::Lab(lab::Action::Menu(1))))
+                    )),
+                    "{screen} {messages:?}"
+                );
+            }
+            let pixels =
+                renderer.screenshot(Size::new(width, height), 1., theme.palette().background);
+            assert_eq!(pixels.len(), (width * height * 4) as usize);
+            if let Some(root) = std::env::var_os("PULSE_UI_PREVIEW") {
+                ::image::save_buffer(
+                    PathBuf::from(root).join(format!("ui{screen}-{width}.png")),
+                    &pixels,
+                    width,
+                    height,
+                    ::image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn tool_tabs_keep_results_and_cancel_stale_requests() {
+    let mut app = App::new();
+    app.session = None;
+    app.page = Page::Resources;
+    let saved = Arc::new(Output::Detail(Detail {
+        report: Some(Box::new(inspect::Report {
+            kind: 4,
+            ..Default::default()
+        })),
+        ..Default::default()
+    }));
+    let s = &mut app.resources;
+    s.lab.reports.insert(4, (saved.clone(), PAGE));
+    let stop = Control::default();
+    s.pending = Some((20, stop.clone()));
+    let _ = app.resource_event(Event::Lab(lab::Action::ToolTab(4, false)));
+    assert!(!stop.running());
+    assert!(Arc::ptr_eq(&saved, app.resources.content.as_ref().unwrap()));
+    assert_eq!(app.resources.lab.page, PAGE);
+    let _ = app.resource_event(Event::Lab(lab::Action::Popup(Some(chrome::Popup::Tools))));
+    app.resources.lab.full = true;
+    app.resource_key(false);
+    assert!(app.resources.lab.full && app.resources.lab.popup.is_none());
+    app.resource_key(false);
+    assert!(!app.resources.lab.full);
+    app.resources.lab.invalidate();
+    assert!(app.resources.lab.reports.is_empty())
 }

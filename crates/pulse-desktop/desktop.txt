@@ -453,3 +453,15 @@ ResDraw|Schematic preview|Схема|Схема|Vista esquemática|示意图|Sch
 ResDetails|Details|Подробности|Подробиці|Detalles|详情|Details|Détails|Detalhes|التفاصيل
 ResFit|Fit|Вписать|Вмістити|Ajustar|适应窗口|Einpassen|Ajuster|Ajustar|احتواء
 ResQuery|Enter a name, path or ID in the filter|Введи имя, путь или ID в фильтр|Введи назву, шлях або ID у фільтр|Introduce nombre, ruta o ID en el filtro|在筛选框输入名称、路径或 ID|Name, Pfad oder ID im Filter eingeben|Saisir un nom, chemin ou ID dans le filtre|Digite nome, caminho ou ID no filtro|أدخل الاسم أو المسار أو المعرّف في عامل التصفية
+
+ResMore|More actions|Другие действия|Інші дії|Más acciones|更多操作|Weitere Aktionen|Autres actions|Mais ações|إجراءات أخرى
+ResChanges|Changes|Изменения|Зміни|Cambios|更改|Änderungen|Modifications|Alterações|التغييرات
+ResSource|Source|Исходник|Джерело|Código|源码|Quelltext|Source|Código|المصدر
+ResScreen|Full screen|Во весь экран|На весь екран|Pantalla completa|全屏|Vollbild|Plein écran|Tela cheia|ملء الشاشة
+ResGrid|Image grid|Сетка изображений|Сітка зображень|Cuadrícula de imágenes|图片网格|Bildraster|Grille d’images|Grade de imagens|شبكة الصور
+ResList|List|Список|Список|Lista|列表|Liste|Liste|Lista|قائمة
+ResLarge|Largest files|Самые большие файлы|Найбільші файли|Archivos más grandes|最大文件|Größte Dateien|Fichiers volumineux|Maiores arquivos|أكبر الملفات
+ResPlay|Play or pause|Пуск или пауза|Пуск або пауза|Reproducir o pausar|播放或暂停|Wiedergabe oder Pause|Lecture ou pause|Reproduzir ou pausar|تشغيل أو إيقاف مؤقت
+ResZoom|Image zoom|Масштаб изображения|Масштаб зображення|Zoom de imagen|图片缩放|Bildzoom|Zoom de l’image|Zoom da imagem|تكبير الصورة
+ResPrevPage|Previous page|Предыдущая страница|Попередня сторінка|Página anterior|上一页|Vorherige Seite|Page précédente|Página anterior|الصفحة السابقة
+ResNextPage|Next page|Следующая страница|Наступна сторінка|Página siguiente|下一页|Nächste Seite|Page suivante|Próxima página|الصفحة التالية

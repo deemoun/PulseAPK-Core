@@ -438,6 +438,23 @@ impl App {
                 Subscription::none()
             },
             events,
+            if self.page == Page::Resources
+                && self.menu.is_none()
+                && !self.show_prompt()
+                && self.palette.is_none()
+                && self.running.is_none()
+            {
+                iced::event::listen_with(|ev, _, _| match ev {
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::F11),
+                        repeat: false,
+                        ..
+                    }) => Some(Msg::Resource(resources::Event::Screen)),
+                    _ => None,
+                })
+            } else {
+                Subscription::none()
+            },
             iced::event::listen_with(|ev, _, _| match ev {
                 iced::Event::Window(iced::window::Event::Resized(size)) => {
                     Some(Msg::WindowWidth(size.width))
@@ -773,6 +790,9 @@ impl App {
             }
             Msg::MenuKey(key) => return self.menu_key(key),
             Msg::Menu(menu) => {
+                if self.page == Page::Resources && self.menu.is_none() && menu.is_none() {
+                    self.resource_key(false)
+                }
                 self.menu_cursor = None;
                 self.menu = menu;
                 if menu.is_some() {
