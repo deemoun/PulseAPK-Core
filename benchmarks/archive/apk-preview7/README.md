@@ -44,7 +44,7 @@ order alternated, app order rotated, and each build consumed a fresh decode.
 The timer includes invoked tool startup and output writes. It excludes
 desktop startup, downloading, signing, verification and installation.
 
-The [checker](../../scripts/verify-real-apks.py) verifies pinned input hashes
+The [checker](../../../scripts/verify-real-apks.py) verifies pinned input hashes
 and SDK signatures. The SDK reported 87 warnings for Markor about META-INF
 entries outside legacy JAR signature coverage. All three input signatures
 verified. The checker compares ZIP integrity, package metadata with icon paths

@@ -21,14 +21,12 @@ Thumbs.db
 Desktop.ini
 .idea/
 .vscode/
-.vs/
 *~
 __pycache__/
 *.py[cod]
 
-# Build outputs left by earlier checkouts
-/src/**/bin/
-/src/**/obj/
-/tests/**/bin/
-/tests/**/obj/
-TestResults/
+# Generated folders in older checkouts
+/src/*/bin/
+/src/*/obj/
+/tests/*/*/bin/
+/tests/*/*/obj/

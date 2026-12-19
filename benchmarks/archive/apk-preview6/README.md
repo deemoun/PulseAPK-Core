@@ -31,7 +31,7 @@ names and text.
 
 The larger two inputs are asset-heavy. All three have simple string tables.
 The speedups include JVM startup and will vary with real app complexity.
-The [separate SDK test](../../scripts/test-rust-resources.py) exercised
+The [separate SDK test](../../../scripts/test-rust-resources.py) exercised
 standard, sparse and compact input encodings, localized and qualified values,
 arrays, plurals, styled text, style inheritance, attributes, XML layouts,
 references, changes to shared text and new IDs. It compares unedited SDK

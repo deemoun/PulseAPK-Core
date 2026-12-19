@@ -86,7 +86,7 @@ sudo apt install libxkbcommon-dev libwayland-dev libx11-dev pkg-config
 
 </details>
 
-Начиная с 3.1.0, PulseAPK использует [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) напрямую. Отдельно устанавливать движок не требуется.
+Начиная с 3.1.0, PulseAPK использует [PulseDEX 1.1.0](https://docs.rs/pulse-dex/1.1.0/pulse_dex/) напрямую. Отдельно устанавливать движок не требуется.
 
 ## Explore Code
 

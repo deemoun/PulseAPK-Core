@@ -1,0 +1,7 @@
+app,mode,classes,upstream_ms,pulse_ms,speedup,upstream_wall_ms,pulse_wall_ms,wall_speedup,upstream_MiB,pulse_MiB,rss_change_pct
+Markor,decode,8986,667.06,218.53,3.05,1094.24,637.56,1.72,902.18,909.62,0.83
+Markor,build,8986,1353.39,778.52,1.74,1648.70,1073.50,1.54,1183.87,1173.23,-0.90
+Calculator,decode,5280,321.02,93.31,3.44,519.65,289.78,1.79,214.31,219.66,2.49
+Calculator,build,5280,523.62,310.34,1.69,635.13,418.63,1.52,279.91,283.45,1.26
+Keyboard,decode,122,16.94,7.42,2.28,31.14,20.78,1.50,60.21,62.33,3.52
+Keyboard,build,122,17.58,11.87,1.48,31.21,24.86,1.26,67.58,68.56,1.46

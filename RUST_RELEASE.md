@@ -20,7 +20,7 @@ integration checks on Linux x64, Windows and macOS.
 
 Select the branch to build. Leave the version blank to use
 the root Cargo workspace version, or enter a numeric version such as
-`3.0.1` without the `v` prefix. The override updates the app and packages
+`3.3.1` without the `v` prefix. The override updates the app and packages
 only in the runner checkout. It does not commit a version bump.
 
 By default the workflow uploads verified packages and checksums to the run.
@@ -34,6 +34,8 @@ For GPL-3.0-only desktop releases, distribute the matching source archive
 alongside the binaries. The draft job runs `python3 scripts/package-rust-source.py`
 after applying the same version override as the binaries. It collects the
 workspace, resources, build scripts, license notices and locked Cargo sources.
+It also includes the tracked release notes, screenshots and benchmark archive linked from the guides.
+Check the [3.3.1 release notes](RELEASE_NOTES_3.3.1.md) against the intended tag before copying them into the draft.
 Unpack the source archive and run `cargo build --release --offline --locked -p pulse-desktop`
 with the platform build prerequisites installed. Keep LICENSE-APACHE and NOTICE
 for the original Apache-licensed work.
@@ -46,6 +48,12 @@ on the desired base branch. It opens a pull request with changes to the workspac
 version in `Cargo.toml` and the workspace entries in `Cargo.lock`. It does not
 publish a release.
 
+## 3.3.1 regression checks
+
+Run `cargo test --workspace --locked` to exercise profile and session recovery from the 3.3.0 fixtures. On a fresh profile, check that the engine labels follow the decoded folder and signing preference independently. Check elapsed time after completion and cancellation.
+
+For the full F-Droid round trip, set `PULSE_FDROID_APK` to the local F-Droid 2.0.3 APK and run `cargo test --workspace --locked fdroid -- --ignored`. On Windows also open the APK in Resource Explorer and verify the rebuilt ZIP preserves the original Kotlin module names.
+
 ## Java dependency plan
 
 Rust is the default for decode, rebuild, alignment and debug signing. A
@@ -53,7 +61,7 @@ fresh install requires no JVM, SDK, ADB or JAR for those operations. Existing
 profiles keep their paths and key files. Only explicit UseApktool, UseUberSigner
 and UseAdb preferences turn on external tools. PulseDEX is linked into the desktop.
 
-The [upgrade test](benchmarks/apk-2.0.6/upgrades/README.md) showed why the
+The [upgrade test](benchmarks/archive/apk-2.0.6/upgrades/README.md) showed why the
 legacy signer remains available. The local SDK debug certificate differed
 from the embedded Uber certificate. All three apps could upgrade between
 engines when both used the same key. Selecting the wrong key failed safely.
@@ -92,7 +100,7 @@ the packaged UI on each supported OS.
 
 ## Evidence and outstanding release work
 
-- [Local performance and Android emulator results](benchmarks/apk-2.0.6/README.md)
+- [Local performance and Android emulator results](benchmarks/archive/apk-2.0.6/README.md)
   cover three apps on one ARM64 emulator. SDK signing isolated rebuild behavior.
   Separate tests exercised the packaged helper and a native signed fixture
   with Java off PATH. These do not establish upgrade compatibility.
