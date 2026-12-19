@@ -76,7 +76,7 @@ impl Request {
         let mut budget = free(root)?.saturating_sub(1 << 20);
         for p in &files {
             checked(&self.stop)?;
-            safe_path(p)?;
+            safe_path(&pulse_platform::project::portable_member(p))?;
             let n = if let Some(b) = self.edits.get(p) {
                 b.len() as u64
             } else {
@@ -91,7 +91,9 @@ impl Request {
         let mut buf = vec![0; 65536];
         for p in &files {
             checked(&self.stop)?;
-            let dest = tmp.path().join(p);
+            let dest = tmp
+                .path()
+                .join(pulse_platform::project::portable_member(p).as_ref());
             std::fs::create_dir_all(dest.parent().ok_or("Folder")?).map_err(err)?;
             let mut f = File::create_new(dest).map_err(err)?;
             let mut reader: Box<dyn Read + '_> = if let Some(data) = self.edits.get(p) {

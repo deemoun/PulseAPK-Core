@@ -1278,3 +1278,44 @@ fn rc_icu_each_branch_needs_its_own_other_and_xml_color_roundtrip() {
             .contains(">#FF001122</color>")
     );
 }
+
+#[test]
+fn fdroid_exports_keep_zip_names_and_escape_disk_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let apk = dir.path().join("sample.apk");
+    let key = "META-INF/org.fdroid.fdroid.libs:index.kotlin_module";
+    let mut zip = zip::ZipWriter::new(File::create(&apk).unwrap());
+    for (p, b) in [
+        ("AndroidManifest.xml", super::super::tests::manifest()),
+        (key, b"module".to_vec()),
+    ] {
+        zip.start_file(p, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&b).unwrap();
+    }
+    zip.finish().unwrap();
+    let mut q = request(&apk, SaveTree);
+    q.selected.insert(key.to_string());
+    let out = dir.path().join("export.zip");
+    export(
+        &apk,
+        &q.edits,
+        &q.selected,
+        &out,
+        &q.stop,
+        &AtomicU64::default(),
+    )
+    .unwrap();
+    assert_eq!(assets::read(&out, key).unwrap(), b"module");
+    q.run(Some(dir.path().into())).unwrap();
+    let root = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .find(|v| v.path().is_dir())
+        .unwrap()
+        .path();
+    assert_eq!(
+        std::fs::read(root.join(key.replace(':', "%3A"))).unwrap(),
+        b"module"
+    );
+}
