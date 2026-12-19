@@ -8,7 +8,7 @@ build the release desktop with PulseDEX, then launch the GUI.
 On macOS, the script uses Python 3 to launch a local signed app bundle with the PulseAPK Dock icon.
 Optionally pass an APK path, for example `./run.sh "/path/to/my app.apk"`.
 
-The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
+The Iced desktop uses Tokio to run external tools.
 Java is required for JARs. ADB is optional. Linux build dependencies are
 listed in [.github/workflows/rust-desktop.yml](.github/workflows/rust-desktop.yml).
 
@@ -53,7 +53,12 @@ PulseAPK uses its built-in decoder by default. Leave both decode options enabled
 to edit sources and resources. Keep the hidden `.pulseapk/` directory
 when moving native output. It contains compression details, resource IDs
 and the entry list. Older folders with `pulse-project.json` and `files/`
-still work. Folders with `apktool.yml` use Apktool when enabled in Settings.
+still work. The badge beside Run shows which decoder will run. To use Apktool, enable
+it in Settings, download or select its JAR and save settings. Java is required.
+Build APK chooses the engine from the folder. A folder with `apktool.yml`
+requires Apktool. An In-App folder continues to use In-App. To change engines,
+decode the original APK again and transfer your edits. Explore Code, Resource
+Explorer and Patch APK use In-App. Signing has its own setting.
 
 Plain extracted folders with `AndroidManifest.xml` can also build without
 PulseAPK metadata. Supported inputs include `classes*.dex` or Smali directories,
@@ -605,8 +610,9 @@ Arabic uses a right-hand sidebar. TXT reports follow the selected language.
 JSON retains the existing schema and machine-readable identifiers. External
 tool output, technical diagnostics, imported free text, names and license
 text retain their original language. Native dialogs follow the host system.
-The build checks `crates/pulse-desktop/desktop.txt` for duplicate keys and
-missing language values.
+The desktop embeds one UTF-8 JSON catalog per locale from `crates/pulse-desktop/locales/`.
+Use the same keys as `en-US.json` and keep all numbered placeholders. The build
+rejects duplicate, missing, extra or empty entries and mismatched placeholders.
 
 ## APK Analyser
 
@@ -694,7 +700,7 @@ PULSE_TEST_APK=/absolute/path/to/fixture.apk cargo test -p pulse-workflows --tes
 
 ## Remaining work
 
-See [the migration plan](RUST_MIGRATION.md). The current dependency direction
+The current dependency direction
 is desktop → workflows → platform → core. Workflows call the platform runner
 directly. The console is bounded and may skip output under
 load. Cancellation requests termination of the launched tool group on Unix

@@ -384,12 +384,52 @@ impl App {
         }
     }
 
+    fn engine(&self, job: Job) -> Option<&'static str> {
+        Some(match job {
+            Job::Decode if self.settings.use_apktool => "Apktool",
+            Job::Build => {
+                let path = std::path::Path::new(&self.project);
+                if self.project.is_empty() {
+                    return None;
+                }
+                if pulse_platform::project::native(path) {
+                    "In-App"
+                } else if path.join("apktool.yml").is_file() {
+                    "Apktool"
+                } else {
+                    return None;
+                }
+            }
+            Job::Sign
+                if self.settings.use_uber_signer && self.settings.custom_keystore.is_none() =>
+            {
+                "Uber APK Signer"
+            }
+            Job::Patch | Job::Sign | Job::Decode => "In-App",
+            _ => return None,
+        })
+    }
+
+    fn engine_badge(name: &'static str) -> Element<'static, Msg> {
+        container(text(name).font(MEDIUM).size(12))
+            .padding([4, 9])
+            .style(|t: &Theme| {
+                let palette = &t.extended_palette().primary.weak;
+                container::Style::default()
+                    .background(palette.color)
+                    .color(palette.text)
+                    .border(iced::Border::default().rounded(12))
+            })
+            .into()
+    }
+
     fn build_controls(&self, ready: bool, build: Msg) -> Element<'_, Msg> {
         iced::widget::row![
             checkbox(self.settings.sign_apk)
                 .style(design::checkbox)
                 .label(self.tr("SignApk"))
                 .on_toggle_maybe(ready.then_some(Msg::SignBuild)),
+            Self::engine_badge("In-App"),
             button(self.tr("MenuBuild")).on_press_maybe(ready.then_some(build))
         ]
         .align_y(iced::Center)
@@ -1547,9 +1587,14 @@ impl App {
             column![self.field("DecodedFolder", Field::Project, &self.project)].spacing(8);
         if !self.apk.is_empty() && self.project.is_empty() {
             fields = fields.push(
-                button(self.tr("DecodeHere"))
-                    .style(button::text)
-                    .on_press_maybe(self.running.is_none().then_some(Msg::PrepareProject)),
+                row![
+                    Self::engine_badge(self.engine(Job::Decode).unwrap()),
+                    button(self.tr("DecodeHere"))
+                        .style(button::text)
+                        .on_press_maybe(self.running.is_none().then_some(Msg::PrepareProject))
+                ]
+                .align_y(iced::Center)
+                .spacing(8),
             );
         }
         fields
@@ -2108,6 +2153,9 @@ impl App {
                                 ),
                         );
                     }
+                    if let Some(engine) = self.engine(job) {
+                        source = source.push(Self::engine_badge(engine));
+                    }
                     source = source.push(
                         button(text(self.tr("Run")).size(15).font(MEDIUM))
                             .padding([11, 24])
@@ -2165,14 +2213,25 @@ impl App {
                             body = body.push(self.sign_controls())
                         }
                         if job == Job::Build {
+                            let engine = self.engine(Job::Build);
+                            let disabled = engine == Some("Apktool") && !s.use_apktool;
+                            let mut actions = row![].align_y(iced::Center).spacing(10);
+                            if let Some(name) = engine {
+                                actions = actions.push(Self::engine_badge(name));
+                            }
                             body = body.push(
-                                button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
-                                    .padding([11, 24])
-                                    .on_press_maybe(
-                                        (idle && !self.project.is_empty())
-                                            .then_some(Msg::Start(Job::Build)),
-                                    ),
+                                actions.push(
+                                    button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
+                                        .padding([11, 24])
+                                        .on_press_maybe(
+                                            (idle && !disabled && !self.project.is_empty())
+                                                .then_some(Msg::Start(Job::Build)),
+                                        ),
+                                ),
                             );
+                            if disabled {
+                                body = body.push(text(self.tr("ApktoolDisabled")).size(14));
+                            }
                         }
                     }
                     Job::Decode => {
@@ -2189,13 +2248,6 @@ impl App {
                                 .style(design::checkbox)
                                 .label(self.tr("ExtractToApkFolder"))
                                 .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
-                            text(if s.use_apktool {
-                                "Apktool"
-                            } else {
-                                self.tr("NativeApk")
-                            })
-                            .size(14)
-                            .style(design::muted)
                         ]
                         .spacing(16)
                         .width(Fill);
@@ -2568,6 +2620,28 @@ mod tests {
         assert!(!app.settings.use_uber_signer && !app.settings.use_uber_debug_key);
     }
 
+    #[test]
+    fn engine_labels_follow_decompiler_folder_and_signer_independently() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        app.project.clear();
+        assert_eq!(app.engine(Job::Build), None);
+        assert_eq!(app.engine(Job::Decode), Some("In-App"));
+        let _ = app.update(Msg::Apktool(true));
+        assert_eq!(app.engine(Job::Decode), Some("Apktool"));
+        assert_eq!(app.engine(Job::Patch), Some("In-App"));
+        assert_eq!(app.engine(Job::Sign), Some("In-App"));
+        let dir = tempfile::tempdir().unwrap();
+        app.project = dir.path().display().to_string();
+        std::fs::write(dir.path().join("AndroidManifest.xml"), "").unwrap();
+        assert_eq!(app.engine(Job::Build), Some("In-App"));
+        std::fs::write(dir.path().join("apktool.yml"), "").unwrap();
+        assert_eq!(app.engine(Job::Build), Some("Apktool"));
+        let _ = app.update(Msg::Apktool(false));
+        assert_eq!(app.engine(Job::Build), Some("Apktool"));
+        let _ = app.update(Msg::Signing(Signing::Java));
+        assert_eq!(app.engine(Job::Sign), Some("Uber APK Signer"));
+    }
     #[test]
     fn download_requires_an_explicit_opt_in() {
         let mut app = App::new();

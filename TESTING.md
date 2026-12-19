@@ -24,79 +24,31 @@ The package check uses the embedded PulseDEX engine and a generated two-DEX APK.
 
 Other ignored tests have individual prerequisites such as a running emulator, a particular fixture or network access. Check their ignore annotations before running them individually.
 
-## Legacy .NET checklist
+## Engine selection
 
-Use this quick checklist to confirm PulseAPK is functional after setup or a code change.
+1. With Apktool off, decompile a test APK. Confirm the In-App badge beside Run
+   and Build APK. Enable Apktool and check that this folder still builds in-app.
+2. In Settings, select or download the Apktool JAR, save and restart. With Java
+   installed, decompile the original again. Confirm the Apktool badge and the
+   presence of `apktool.yml` in the new folder.
+3. Build that folder and verify the Apktool output. Disable Apktool. The folder
+   should now show a disabled build action with instructions to enable Apktool.
+4. Verify that Explore Code, Resource Explorer and Patch APK still use In-App.
+   Changing the signing provider should affect only the signer.
 
-## 1) Environment & Launch
+To run the external tool integration test with a trusted APK, set
+`PULSE_TEST_APK` to its absolute path and `PULSE_TEST_FRESH_TOOLS=1`.
+The test downloads both pinned JARs to a temporary directory and checks their
+hashes. Java must be on PATH.
 
-- [ ] `dotnet build` completes without errors.
-- [ ] `dotnet run` starts the application successfully.
-- [ ] The app opens with top navigation visible: **Decompile**, **Build**, **Analyser**, **Settings**, **About**.
-
-## 2) Settings Validation
-
-- [ ] In **Settings**, Java is detected (or a clear warning is shown if missing).
-- [ ] `apktool.jar` path can be set manually.
-- [ ] `uber-apk-signer.jar` path can be set manually.
-- [ ] Saving settings persists after restarting the app.
-
-## 3) Decompile Flow
-
-- [ ] Select a test APK in **Decompile**.
-- [ ] Choose an output folder.
-- [ ] Run decompilation and verify it completes without crash.
-- [ ] Confirm expected output files/folders are created (e.g., `AndroidManifest.xml`, `smali/`).
-
-## 4) Analysis Flow
-
-- [ ] Open **Analyser** and select the decompiled project folder.
-- [ ] Run Smali analysis.
-- [ ] Verify findings/results render in the UI.
-- [ ] Export/save the analysis report successfully.
-
-## 5) Build & Sign Flow
-
-- [ ] In **Build**, select a valid decompiled project folder.
-- [ ] Build APK and confirm output APK is generated.
-- [ ] Enable signing and run build/sign again.
-- [ ] Verify signed APK output is created without errors.
-
-## 6) Basic Stability Checks
-
-- [ ] Repeat one full cycle (**Decompile → Analyse → Build**) without restarting.
-- [ ] Trigger at least one expected validation error (e.g., missing path) and confirm message is clear.
-- [ ] Close and reopen app; confirm it starts cleanly and keeps prior settings.
-
-## 7) Unit Tests (Optional but recommended)
-
-- [ ] Run unit tests:
-
-```bash
-dotnet test
+```sh
+cargo test --locked -p pulse-workflows --test roundtrip -- --ignored --exact roundtrip
 ```
 
-- [ ] Confirm all tests pass.
+## Release checks
 
-## 8) Packaging Scripts (Optional)
-
-Use the repository scripts to validate distributable builds:
-
-- [ ] Build Linux AppImage using `scripts/build-appimage.sh`.
-- [ ] Build Windows binary using `scripts/build-windows-exe.sh` (bash) or `scripts/build-windows-exe.ps1` (PowerShell).
-
-
-## Real APK acceptance and performance
-
-The Release matrix configures the Android toolchain and exercises a resource-bearing APK through decode, literal search, rebuild, signing, signature verification and package identity verification. The fixture runs locally when all four environment variables below are set.
-
-| Variable | Local path |
-| --- | --- |
-| `PULSE_ANDROID_BUILD_TOOLS` | Android SDK Build Tools directory containing aapt2, dexdump and lib/apksigner.jar |
-| `PULSE_ANDROID_JAR` | Platform android.jar |
-| `PULSE_APKTOOL` | Apktool 3.0.2 JAR |
-| `PULSE_SIGNER` | Uber APK Signer 1.3.0 JAR |
-
-Use a JDK on PATH. Run `dotnet test PulseAPK.sln -c Release --filter FullyQualifiedName~AndroidWorkflowTests` for the real-tool checks. Missing toolchain configuration appears as a skip.
-
-For isolated search measurements run `dotnet test PulseAPK.sln -c Release --filter Category=Performance --logger "console;verbosity=detailed"`. This uses generated files, records process working set and service timings, and checks result counts and cancellation. Compare timings on the same machine and filesystem.
+Follow [the packaging guide](RUST_RELEASE.md) and the [Resource Explorer
+checks](RUST_DESKTOP.md#resource-explorer-release-checks). The two D8 inputs
+under `crates/pulse-platform/tests/fixtures/` exercise class lookup in
+separate DEX files. The process runner tests use the test executable itself
+to exercise cancellation and output from both pipes.

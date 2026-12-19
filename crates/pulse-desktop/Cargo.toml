@@ -34,7 +34,8 @@ similar = "2.7"
 [build-dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 winresource = { version = "0.1", default-features = false }
-roxmltree = "0.20"
+serde.workspace = true
+serde_json.workspace = true
 
 [features]
 frida-diagnostics = ["frida-local-sdk", "frida/auto-download"]

@@ -364,25 +364,21 @@ pub fn finding(i: usize, f: &pulse_workflows::reports::Finding) -> String {
 }
 
 #[test]
-fn catalog_columns_match_the_runtime_and_no_engine_branding_leaks() {
-    let mut rows = include_str!("../desktop.txt").lines();
-    let header = rows.next().unwrap().split('|').skip(1).collect::<Vec<_>>();
-    assert_eq!(header, LANGUAGES.map(|(locale, _)| locale));
-    for row in rows.filter(|row| !row.is_empty() && !row.starts_with('#')) {
-        let mut fields = row.split('|');
-        let key = fields.next().unwrap();
-        for (i, (locale, _)) in LANGUAGES.iter().enumerate() {
-            let expected = fields.next().unwrap();
-            assert!(!expected.trim().is_empty());
-            assert_eq!(label(i, key), expected, "{locale} {key}");
+fn locale_files_match_the_embedded_catalog() {
+    for (locale, _) in LANGUAGES {
+        let file =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("locales/{locale}.json"));
+        let entries: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        for (key, value) in entries {
+            assert_eq!(lookup(locale, &key), Some(value.as_str()), "{locale} {key}");
             assert!(
-                !expected
+                !value
                     .split(|c: char| !c.is_alphabetic())
                     .any(|word| word.eq_ignore_ascii_case("rust")),
                 "{locale} {key}"
             );
         }
-        assert!(fields.next().is_none());
     }
 }
 

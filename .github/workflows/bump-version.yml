@@ -8,6 +8,10 @@ on:
         required: false
         default: "main"
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   bump-version:
     runs-on: ubuntu-latest
@@ -17,28 +21,24 @@ jobs:
         with:
           ref: ${{ github.event.inputs.base-branch || github.ref }}
 
-      - name: Calculate next patch version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Update Cargo workspace and lockfile
         id: version
-        shell: bash
-        run: |
-          current=$(grep -Po '<Version[^>]*>\K[^<]+' Directory.Build.props)
-          IFS='.' read -r major minor patch <<< "$current"
-          next_patch=$((patch + 1))
-          next_version="${major}.${minor}.${next_patch}"
+        working-directory: scripts
+        run: python stamp-rust-version.py --bump-patch
 
-          echo "current=${current}" >> "$GITHUB_OUTPUT"
-          echo "next=${next_version}" >> "$GITHUB_OUTPUT"
-
-      - name: Update centralized version
-        shell: bash
-        run: |
-          next="${{ steps.version.outputs.next }}"
-          current="${{ steps.version.outputs.current }}"
-          sed -i -E "s#(<Version[^>]*>)${current}(</Version>)#\1${next}\2#" Directory.Build.props
+      - name: Verify dependency pins
+        run: cargo metadata --locked --no-deps --format-version=1 > /dev/null
 
       - name: Create version bump pull request
         uses: peter-evans/create-pull-request@v6
         with:
+          add-paths: |
+            Cargo.toml
+            Cargo.lock
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: "chore: bump version to ${{ steps.version.outputs.next }}"
           title: "chore: bump version to ${{ steps.version.outputs.next }}"

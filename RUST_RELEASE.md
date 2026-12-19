@@ -39,8 +39,12 @@ with the platform build prerequisites installed. Keep LICENSE-APACHE and NOTICE
 for the original Apache-licensed work.
 
 Review the generated notes and assets under **Releases** before publishing
-manually. The separate **Build draft release** workflow builds the legacy
-C# app.
+manually.
+
+To increment the patch version in the repository, run **Bump patch version**
+on the desired base branch. It opens a pull request with changes to the workspace
+version in `Cargo.toml` and the workspace entries in `Cargo.lock`. It does not
+publish a release.
 
 ## Java dependency plan
 
@@ -57,7 +61,7 @@ engines when both used the same key. Selecting the wrong key failed safely.
 | Dependency | Current use | Proposed removal gate |
 |---|---|---|
 | Uber APK Signer | Optional compatibility path. Native debug signing and alignment are already the defaults. | Verify certificate continuity for existing installs, including upgrades signed with previously used keys. Validate supported signing schemes and alignment independently on the Android versions we support. Provide a migration path for users whose signer identity cannot yet be loaded. |
-| Apktool | Optional decode and required for existing apktool.yml projects. Native projects use pulse-project.json even after switching the decode preference. | Test the embedded engine on every platform. Verify edited manifests, resources, complex XML, framework references, multi-DEX, exceptions, annotations and debug metadata on a broader corpus. Exercise original and edited builds on multiple API levels, page sizes and hardware. Provide a supported workflow for old projects before removing compatibility. |
+| Apktool | Optional decode and required for existing apktool.yml projects. In-App folders keep their engine even after switching the decode preference. | Test the embedded engine on every platform. Verify edited manifests, resources, complex XML, framework references, multi-DEX, exceptions, annotations and debug metadata on a broader corpus. Exercise original and edited builds on multiple API levels, page sizes and hardware. Provide a supported workflow for old projects before removing compatibility. |
 | Java launcher and JAR downloads | Only used by compatible external engines. | Remove from runtime settings, downloads, checks and command construction after both compatibility paths retire. Keep independent reference tools in development and CI. |
 | SDK android.jar resource archive | Optional source for resolving Android framework attributes. | Use the existing framework-res.apk option and validate framework coverage on supported API levels. Removing the JVM does not require removing this data archive. |
 
