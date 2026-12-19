@@ -29,6 +29,12 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ## Changes
 
+### 3.3.1
+
+Fixed opening and rebuilding F-Droid APKs. Check the active engine before running a task and see elapsed time and clearer archive errors in the console.
+
+[PulseAPK 3.3.1 · Release notes](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Browse Flutter assets, package files and fonts in Resource Explorer. Search inside files, preview regex replacements and compare two Flutter APKs. Review your edits, choose whether to sign and build a copy.
@@ -63,7 +69,7 @@ Follow the selected class in the package tree and scroll through classes without
 
 ## Get started
 
-PulseAPK 3.3 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://crates.io/crates/pulse-dex/1.1.0) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
+PulseAPK 3.3 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://docs.rs/pulse-dex/1.1.0/pulse_dex/) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
 
 ### Download a build
 
@@ -216,7 +222,7 @@ On macOS, replace **Ctrl** with **⌘**.
 
 ## Development
 
-The desktop app uses Iced and Tokio. The [desktop guide](RUST_DESKTOP.md) covers supported formats, package builds and verification. See the [benchmarks](benchmarks/apk-2.0.6/README.md), the [release checklist](RUST_RELEASE.md) for outstanding platform work and the [desktop CI workflow](.github/workflows/rust-desktop.yml) for the exact commands used on each runner.
+The desktop app uses Iced and Tokio. The [desktop guide](RUST_DESKTOP.md) covers supported formats, package builds and verification. See the [historical benchmarks](benchmarks/archive/README.md), the [release checklist](RUST_RELEASE.md) for outstanding platform work and the [desktop CI workflow](.github/workflows/rust-desktop.yml) for the exact commands used on each runner.
 
 ```sh
 cargo fmt --all -- --check

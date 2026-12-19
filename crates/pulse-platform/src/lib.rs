@@ -173,6 +173,49 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_secs(15));
     }
 
+    #[test]
+    #[ignore = "child process for the output drain test"]
+    fn pipe_writer() {
+        use std::io::Write;
+        let content = "界".repeat(32768);
+        for (mut pipe, end) in [
+            (Box::new(std::io::stdout()) as Box<dyn Write>, "last output"),
+            (
+                Box::new(std::io::stderr()) as Box<dyn Write>,
+                "last diagnostic",
+            ),
+        ] {
+            write!(pipe, "{content}{end}").unwrap();
+            pipe.flush().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn drains_both_child_pipes_before_returning() {
+        let spec = CommandSpec {
+            program: std::env::current_exe().unwrap(),
+            args: ["--ignored", "--exact", "tests::pipe_writer", "--nocapture"]
+                .map(Into::into)
+                .into(),
+        };
+        let (tx, mut rx) = mpsc::channel(1024);
+        let (_stop, mut cancel) = oneshot::channel();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            execute(&spec, &tx, &mut cancel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        drop(tx);
+        let mut output = String::new();
+        while let Some(chunk) = rx.recv().await {
+            output.push_str(&chunk);
+        }
+        assert_eq!(output.matches('界').count(), 65536);
+        assert!(output.contains("last output") && output.contains("last diagnostic"));
+    }
+
     #[tokio::test]
     async fn utf8_split_by_pipe_boundary() {
         let input = format!("{}界 ✓", "a".repeat(4095));

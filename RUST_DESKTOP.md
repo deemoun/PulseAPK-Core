@@ -8,13 +8,19 @@ build the release desktop with PulseDEX, then launch the GUI.
 On macOS, the script uses Python 3 to launch a local signed app bundle with the PulseAPK Dock icon.
 Optionally pass an APK path, for example `./run.sh "/path/to/my app.apk"`.
 
-The Iced desktop uses Tokio to run external tools. It has no .NET dependency.
+The Iced desktop uses Tokio to run external tools.
 Java is required for JARs. ADB is optional. Linux build dependencies are
 listed in [.github/workflows/rust-desktop.yml](.github/workflows/rust-desktop.yml).
 
 See [release checks and Java dependency plan](RUST_RELEASE.md).
 
-## Browse an APK in 3.2
+## Browse an APK
+
+Open one APK in the sidebar. **Resource Explorer** uses PulseInspect to identify frameworks and browse Android resources, Flutter assets, fonts and native libraries. Filter by path or resource ID. Review pending changes before using **Build APK** and choose **Sign APK** if you need a signed copy.
+
+PulseAPK 3.3.1 supports F-Droid Kotlin module names containing a colon. The decoded folder uses a portable filename. Keep the hidden `.pulseapk/` directory so the builder can restore the APK entry names and reuse unchanged binary XML. Unsafe paths and conflicting entries still stop extraction.
+
+### Inspect files in Explore Code
 
 Open an APK, select **Explore Code**, then **APK files**. Select
 `AndroidManifest.xml` to see its summary. Switch to XML to inspect the
@@ -35,7 +41,7 @@ use F3 for the next match and Shift+F3 for the previous one.
 on startup in `rust/previous.json` beside `session.json`. Recovery restores
 navigation state. Save pending edits separately before upgrading.
 
-## In-app decoding and rebuilding (experimental)
+## In-app decoding and rebuilding
 
 Decompile creates one folder named after the APK inside your chosen
 destination. For example, `Demo.apk` becomes `Demo/`. Repeating the operation
@@ -53,7 +59,12 @@ PulseAPK uses its built-in decoder by default. Leave both decode options enabled
 to edit sources and resources. Keep the hidden `.pulseapk/` directory
 when moving native output. It contains compression details, resource IDs
 and the entry list. Older folders with `pulse-project.json` and `files/`
-still work. Folders with `apktool.yml` use Apktool when enabled in Settings.
+still work. The badge beside Run shows which decoder will run. To use Apktool, enable
+it in Settings, download or select its JAR and save settings. Java is required.
+Build APK chooses the engine from the folder. A folder with `apktool.yml`
+requires Apktool. An In-App folder continues to use In-App. To change engines,
+decode the original APK again and transfer your edits. Explore Code, Resource
+Explorer and Patch APK use In-App. Signing has its own setting.
 
 Plain extracted folders with `AndroidManifest.xml` can also build without
 PulseAPK metadata. Supported inputs include `classes*.dex` or Smali directories,
@@ -78,7 +89,7 @@ or use the original Apktool folder with Apktool enabled.
 - Previous signatures are removed. Enable signing on Build for a debug APK.
   Cancelling discards staged results after the worker finishes.
 
-PulseAPK links [PulseDEX](https://crates.io/crates/pulse-dex/1.1.0) directly
+PulseAPK links [PulseDEX](https://docs.rs/pulse-dex/1.1.0/pulse_dex/) directly
 with default features disabled. Indexing reads class descriptors from each DEX.
 Explore Code caches the last parsed DEX in the open APK snapshot. The About
 page displays the linked version. No separate DEX executable is required.
@@ -128,7 +139,7 @@ package metadata and qualifiers intact unless you understand the binary format.
 
 ### Custom XML attributes and framework references
 
-Preview 7 resolves application attributes by namespace URI and by the
+The decoder resolves application attributes by namespace URI and by the
 attribute definitions in the rebuilt table. Both `res-auto` and the app's
 package namespace work. Use existing attributes or add declarations in
 `res/values/attrs.xml` before referencing them from a layout under `res/`.
@@ -162,11 +173,11 @@ directories for the additional entries. Keep the entry list in order.
 Native mode remains experimental. Use Apktool for vendor framework stacks,
 complex split projects, or Android values syntax outside these supported
 formats. Decode the original APK again after switching backend.
-See [2.0.6 disassembly results](benchmarks/apk-2.0.6/README.md),
-[Preview 9 DEX assembly and emulator tests](benchmarks/apk-preview9/README.md),
-[Preview 8 timings and emulator checks](benchmarks/apk-preview8/README.md),
-[Preview 7 results](benchmarks/apk-preview7/README.md) and
-[resource compiler tests](benchmarks/apk-preview6/README.md).
+See [2.0.6 disassembly results](benchmarks/archive/apk-2.0.6/README.md),
+[Preview 9 DEX assembly and emulator tests](benchmarks/archive/apk-preview9/README.md),
+[Preview 8 timings and emulator checks](benchmarks/archive/apk-preview8/README.md),
+[Preview 7 results](benchmarks/archive/apk-preview7/README.md) and
+[resource compiler tests](benchmarks/archive/apk-preview6/README.md).
 
 ## Desktop
 
@@ -176,7 +187,7 @@ Drop an APK or decoded directory onto the window to fill the input.
 The sidebar and **About** display the Cargo workspace version. **Open license**
 opens a local text copy of the GPL, NOTICE and preserved Apache license in the system viewer.
 Choose language and theme in **Settings → Appearance**. The console retains filtering
-and copying. New file hints and console text use the nine desktop locales.
+and copying. It shows elapsed time in milliseconds for short jobs and seconds for longer ones, including cancelled jobs. Archive errors distinguish unsafe paths, conflicting entries and damaged files.
 
 ## In-app signing
 
@@ -237,7 +248,7 @@ only that cache file aside and repeat the import. Existing SDK and local
 debug identities remain untouched.
 
 This option cannot replace a custom signing key or the original publisher's
-key. See [emulator evidence](benchmarks/apk-2.0.6/upgrades/README.md).
+key. See [emulator evidence](benchmarks/archive/apk-2.0.6/upgrades/README.md).
 
 ## Patch APK
 
@@ -260,7 +271,7 @@ signing identity.
   another APK clears its predecessor’s manifest edits and decode options.
 
 On Android 17 ARM64 with 16 KiB pages, the [fixture runner](crates/pulse-workflows/examples/patch_fixture.rs)
-processed the [three benchmark inputs](benchmarks/apk-2.0.6/full-verification.txt)
+processed the [three benchmark inputs](benchmarks/archive/apk-2.0.6/full-verification.txt)
 in an isolated profile with no Java, SDK or DEX helper on the build path.
 Markor 165, Fossify Calculator 11 and Simple Keyboard 151 passed SDK signature
 and alignment checks and reached the foreground after fresh installs.
@@ -375,7 +386,7 @@ to stop there. Both modes are limited to the Pulse debug fixture.
 ## Shared APK and Smali explorer
 
 Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
-Decompile, Explore Code, Patch APK, Sign APK, APK Analyser and Device Tools share that
+Decompile, Explore Code, Resource Explorer, Patch APK, Sign APK, APK Analyser and Device Tools share that
 file. To sign a new build, choose **Use last build**. Build APK and APK
 Analyser share a decoded folder. Open an existing folder or choose
 **Decompile selected APK** and pick a destination.
@@ -385,7 +396,7 @@ DEX files and displays one class at a time without decompiling the entire APK.
 Filter by class name, package path or descriptor, then click a result or
 press Enter for the first match. Find text in the code or copy the class.
 
-### Explore Code workspace in 3.2
+### Explore Code workspace
 
 - Press Ctrl+Shift+P (⌘⇧P) for commands or Ctrl+P (⌘P) for **Quick open**.
   Search by class name, partial name or DEX descriptor. Enter opens the
@@ -605,8 +616,9 @@ Arabic uses a right-hand sidebar. TXT reports follow the selected language.
 JSON retains the existing schema and machine-readable identifiers. External
 tool output, technical diagnostics, imported free text, names and license
 text retain their original language. Native dialogs follow the host system.
-The build checks `crates/pulse-desktop/desktop.txt` for duplicate keys and
-missing language values.
+The desktop embeds one UTF-8 JSON catalog per locale from `crates/pulse-desktop/locales/`.
+Use the same keys as `en-US.json` and keep all numbered placeholders. The build
+rejects duplicate, missing, extra or empty entries and mismatched placeholders.
 
 ## APK Analyser
 
@@ -666,13 +678,11 @@ Review free-form descriptions and project paths before sharing.
 ## Desktop packages
 
 Run `python3 scripts/package-rust.py` on the target host with stable
-Rust and Python 3. Linux requires appimagetool. The script writes a Windows
+Rust and Python 3.11 or newer. Linux requires appimagetool. The script writes a Windows
 x64 ZIP, Linux x64 or ARM64 AppImage or Apple Silicon app ZIP plus a SHA-256 checksum
 under `target/packages/`. The macOS build uses ad-hoc signing for local tests.
 The desktop includes the PulseDEX engine, GPL text, Apache license and notices.
-The Rust desktop workflow runs only on manual dispatch. After packaging, it verifies
-the checksum and tests the extracted app against a generated APK using
-the native folder workflow. Each runner uploads its verified package and checksum
+Both desktop workflows run manually and verify the checksum and embedded DEX engine. The full workflow also tests generated APKs with the Android SDK on Windows, macOS and Linux x64. Each runner uploads its verified package and checksum
 to the run. Select the [draft release option](RUST_RELEASE.md#build-packages-or-prepare-a-draft)
 to attach all four packages, corresponding source and checksums to an unpublished GitHub release.
 
@@ -694,7 +704,7 @@ PULSE_TEST_APK=/absolute/path/to/fixture.apk cargo test -p pulse-workflows --tes
 
 ## Remaining work
 
-See [the migration plan](RUST_MIGRATION.md). The current dependency direction
+The current dependency direction
 is desktop → workflows → platform → core. Workflows call the platform runner
 directly. The console is bounded and may skip output under
 load. Cancellation requests termination of the launched tool group on Unix
@@ -709,7 +719,7 @@ termination and cleanup on all target platforms still need testing.
 | Analyser and patching | APK and folder scans, text search, reports and version-code edits. Frida scripts are limited to PulseDebugFixture. |
 | Device Tools | Live device behavior still needs hardware testing. No arbitrary shell, ADB root, remount, APK extraction, live logs or foreground activity inspection. |
 | Desktop | Technical diagnostics can be in English. Accessibility, translation quality and full right-to-left behavior need further verification. |
-| Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Production signing and notarization remain with the stable app. |
+| Distribution | Local macOS ad-hoc signing only. Verify Linux and Windows packages on native runners before release. Distribution signing and notarization require separate verification. |
 
 Desktop workflow artifacts and published releases are distributed separately.
 

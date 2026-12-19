@@ -318,6 +318,38 @@ mod tests {
     use super::*;
     use std::io::Write;
     #[test]
+    fn original_d8_fixtures_are_read_from_the_correct_dex() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let apk = dir.path().join("classes.apk");
+        let mut zip = zip::ZipWriter::new(File::create_new(&apk)?);
+        for (key, bytes) in [
+            (
+                "classes.dex",
+                include_bytes!("../../tests/fixtures/Ordinary.dex").as_slice(),
+            ),
+            (
+                "classes2.dex",
+                include_bytes!("../../tests/fixtures/Meadow.dex").as_slice(),
+            ),
+        ] {
+            zip.start_file(key, zip::write::SimpleFileOptions::default())?;
+            zip.write_all(bytes)?;
+        }
+        drop(zip.finish()?);
+        let index = Index::open(&apk)?;
+        for (name, dex, marker) in [
+            ("Ordinary", 0, "orange orchard"),
+            ("Meadow", 1, "green meadow"),
+        ] {
+            let i = index.classes.iter().position(|c| c.name == name).unwrap();
+            assert_eq!(index.classes[i].dex, dex);
+            assert!(index.source(i)?.contains(marker));
+        }
+        assert!(index.matches_apk(&apk)?);
+        Ok(())
+    }
+
+    #[test]
     fn embedded_multidex_roundtrip_and_cache() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let apk = tmp.path().join("input.apk");

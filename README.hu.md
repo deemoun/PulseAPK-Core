@@ -25,6 +25,12 @@
 
 ## Változások
 
+### 3.3.1
+
+Javítottuk az F-Droid APK-k megnyitását és újraépítését. Az indítógomb mellett látható a használt eszköz. A konzol mutatja a futási időt és érthetőbben magyarázza az archívum hibáit.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 A Resource Explorer segítségével böngészheted a Flutter erőforrásait, csomagjait és betűtípusait. Hasonlítsd össze a fordításokat és a képeket, majd válaszd ki az aláírt másolatba kerülő módosításokat.

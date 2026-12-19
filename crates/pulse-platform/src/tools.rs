@@ -1,4 +1,4 @@
-// Release assets and digests match the Android fixtures in .github/workflows/test.yml.
+// Pinned release assets used by Settings and the Android integration checks.
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},

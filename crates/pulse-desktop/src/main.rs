@@ -252,8 +252,18 @@ enum Msg {
     Copy,
 }
 struct Running {
+    started: std::time::Instant,
     log: mpsc::Receiver<String>,
     stop: Option<oneshot::Sender<()>>,
+}
+impl Running {
+    fn new(log: mpsc::Receiver<String>, stop: Option<oneshot::Sender<()>>) -> Self {
+        Self {
+            log,
+            stop,
+            started: std::time::Instant::now(),
+        }
+    }
 }
 struct App {
     toast: Option<feedback::Toast>,
@@ -384,12 +394,52 @@ impl App {
         }
     }
 
+    fn engine(&self, job: Job) -> Option<&'static str> {
+        Some(match job {
+            Job::Decode if self.settings.use_apktool => "Apktool",
+            Job::Build => {
+                let path = std::path::Path::new(&self.project);
+                if self.project.is_empty() {
+                    return None;
+                }
+                if pulse_platform::project::native(path) {
+                    "In-App"
+                } else if path.join("apktool.yml").is_file() {
+                    "Apktool"
+                } else {
+                    return None;
+                }
+            }
+            Job::Sign
+                if self.settings.use_uber_signer && self.settings.custom_keystore.is_none() =>
+            {
+                "Uber APK Signer"
+            }
+            Job::Patch | Job::Sign | Job::Decode => "In-App",
+            _ => return None,
+        })
+    }
+
+    fn engine_badge(name: &'static str) -> Element<'static, Msg> {
+        container(text(name).font(MEDIUM).size(12))
+            .padding([4, 9])
+            .style(|t: &Theme| {
+                let palette = &t.extended_palette().primary.weak;
+                container::Style::default()
+                    .background(palette.color)
+                    .color(palette.text)
+                    .border(iced::Border::default().rounded(12))
+            })
+            .into()
+    }
+
     fn build_controls(&self, ready: bool, build: Msg) -> Element<'_, Msg> {
         iced::widget::row![
             checkbox(self.settings.sign_apk)
                 .style(design::checkbox)
                 .label(self.tr("SignApk"))
                 .on_toggle_maybe(ready.then_some(Msg::SignBuild)),
+            Self::engine_badge("In-App"),
             button(self.tr("MenuBuild")).on_press_maybe(ready.then_some(build))
         ]
         .align_y(iced::Center)
@@ -618,6 +668,20 @@ impl App {
                 .console
                 .floor_char_boundary(self.console.len().saturating_sub(32000));
             self.console.drain(..cut);
+        }
+    }
+
+    fn finish_running(&mut self) {
+        self.drain();
+        if let Some(job) = self.running.take() {
+            let elapsed = job.started.elapsed();
+            let time = if elapsed.as_secs() == 0 {
+                format!("{} ms", elapsed.as_millis())
+            } else {
+                format!("{:.2} s", elapsed.as_secs_f64())
+            };
+            self.console
+                .push_str(&format!("\n{} · {time}\n", self.tr("Elapsed")));
         }
     }
 
@@ -875,8 +939,7 @@ impl App {
                 }
             }
             Msg::Installed(tool, result) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 self.status = match result {
                     Ok(path) => {
                         let target = match tool {
@@ -891,15 +954,13 @@ impl App {
                 }
             }
             Msg::BuildIssues(issues) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 self.status = format!("{} · {}", self.tr("ProblemsPanel"), issues.len());
                 self.resources.show_issues(&issues);
                 self.page = Page::Resources;
             }
             Msg::Built(result) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 self.status = match result {
                     Ok(result) => {
                         if self.page == Page::Resources {
@@ -960,7 +1021,7 @@ impl App {
                         self.serial = self.devices[0].clone()
                     }
                 }
-                self.running = None;
+                self.finish_running();
                 self.status = match result {
                     Ok(Some(path)) => {
                         self.reveal = if path.is_dir() {
@@ -984,7 +1045,7 @@ impl App {
                 self.console.push_str(&format!("\n{}\n", self.status));
             }
             Msg::Loaded(result) => {
-                self.running = None;
+                self.finish_running();
                 match result {
                     Ok(Some(report)) => {
                         self.table = table::Table::new(&report);
@@ -1136,10 +1197,7 @@ impl App {
                 let prefs = self.settings.clone();
                 let (_tx, log) = mpsc::channel(1);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.reveal = None;
                 self.status = format!("{} • {}", self.tr("DeviceToolsScreenshot"), serial);
                 return Task::perform(
@@ -1217,10 +1275,7 @@ impl App {
                 let project = PathBuf::from(&self.project);
                 let (scan_log, log) = mpsc::channel(1);
                 let (stop, mut cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.status = if scan || apk.is_some() {
                     format!("{}…", self.tr("ScanTitle"))
                 } else {
@@ -1279,7 +1334,7 @@ impl App {
                     return Task::none();
                 };
                 let (_tx, log) = mpsc::channel(1);
-                self.running = Some(Running { log, stop: None });
+                self.running = Some(Running::new(log, None));
                 self.status = self.tr("Saving").into();
                 return Task::perform(
                     async move {
@@ -1384,10 +1439,7 @@ impl App {
                 }
                 let (tx, log) = mpsc::channel(8);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.console.clear();
                 self.console_filter.clear();
                 self.status = format!(
@@ -1418,10 +1470,7 @@ impl App {
                 let apk = PathBuf::from(&self.apk);
                 let (tx, log) = mpsc::channel(128);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 let prompt = self.tr("OutputFolder");
                 return Task::perform(
                     async move {
@@ -1439,10 +1488,7 @@ impl App {
             Msg::Start(job) => {
                 let (tx, log) = mpsc::channel(128);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.console.clear();
                 self.console_filter.clear();
                 self.status = self.tr("Running").into();
@@ -1547,9 +1593,14 @@ impl App {
             column![self.field("DecodedFolder", Field::Project, &self.project)].spacing(8);
         if !self.apk.is_empty() && self.project.is_empty() {
             fields = fields.push(
-                button(self.tr("DecodeHere"))
-                    .style(button::text)
-                    .on_press_maybe(self.running.is_none().then_some(Msg::PrepareProject)),
+                row![
+                    Self::engine_badge(self.engine(Job::Decode).unwrap()),
+                    button(self.tr("DecodeHere"))
+                        .style(button::text)
+                        .on_press_maybe(self.running.is_none().then_some(Msg::PrepareProject))
+                ]
+                .align_y(iced::Center)
+                .spacing(8),
             );
         }
         fields
@@ -2108,6 +2159,9 @@ impl App {
                                 ),
                         );
                     }
+                    if let Some(engine) = self.engine(job) {
+                        source = source.push(Self::engine_badge(engine));
+                    }
                     source = source.push(
                         button(text(self.tr("Run")).size(15).font(MEDIUM))
                             .padding([11, 24])
@@ -2165,14 +2219,25 @@ impl App {
                             body = body.push(self.sign_controls())
                         }
                         if job == Job::Build {
+                            let engine = self.engine(Job::Build);
+                            let disabled = engine == Some("Apktool") && !s.use_apktool;
+                            let mut actions = row![].align_y(iced::Center).spacing(10);
+                            if let Some(name) = engine {
+                                actions = actions.push(Self::engine_badge(name));
+                            }
                             body = body.push(
-                                button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
-                                    .padding([11, 24])
-                                    .on_press_maybe(
-                                        (idle && !self.project.is_empty())
-                                            .then_some(Msg::Start(Job::Build)),
-                                    ),
+                                actions.push(
+                                    button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
+                                        .padding([11, 24])
+                                        .on_press_maybe(
+                                            (idle && !disabled && !self.project.is_empty())
+                                                .then_some(Msg::Start(Job::Build)),
+                                        ),
+                                ),
                             );
+                            if disabled {
+                                body = body.push(text(self.tr("ApktoolDisabled")).size(14));
+                            }
                         }
                     }
                     Job::Decode => {
@@ -2189,13 +2254,6 @@ impl App {
                                 .style(design::checkbox)
                                 .label(self.tr("ExtractToApkFolder"))
                                 .on_toggle_maybe(idle.then_some(Msg::ExtractBeside)),
-                            text(if s.use_apktool {
-                                "Apktool"
-                            } else {
-                                self.tr("NativeApk")
-                            })
-                            .size(14)
-                            .style(design::muted)
                         ]
                         .spacing(16)
                         .width(Fill);
@@ -2569,6 +2627,49 @@ mod tests {
     }
 
     #[test]
+    fn elapsed_is_recorded_once_even_on_cancellation() {
+        let mut app = App::new();
+        app.settings.selected_language = "en-US".into();
+        app.console.clear();
+        let (tx, log) = mpsc::channel(4);
+        tx.try_send("tool output".into()).unwrap();
+        let mut job = Running::new(log, None);
+        job.started -= Duration::from_secs(2);
+        app.running = Some(job);
+        let _ = app.update(Msg::Done(Some(Job::Decode), Err("Cancelled".into())));
+        app.finish_running();
+        assert!(app.console.contains("tool output"));
+        assert!(
+            app.console
+                .lines()
+                .any(|line| line.starts_with("Elapsed · ") && line.ends_with(" s"))
+        );
+        assert_eq!(app.console.matches("Elapsed").count(), 1);
+    }
+
+    #[test]
+    fn engine_labels_follow_decompiler_folder_and_signer_independently() {
+        let mut app = App::new();
+        app.settings = Settings::default();
+        app.project.clear();
+        assert_eq!(app.engine(Job::Build), None);
+        assert_eq!(app.engine(Job::Decode), Some("In-App"));
+        let _ = app.update(Msg::Apktool(true));
+        assert_eq!(app.engine(Job::Decode), Some("Apktool"));
+        assert_eq!(app.engine(Job::Patch), Some("In-App"));
+        assert_eq!(app.engine(Job::Sign), Some("In-App"));
+        let dir = tempfile::tempdir().unwrap();
+        app.project = dir.path().display().to_string();
+        std::fs::write(dir.path().join("AndroidManifest.xml"), "").unwrap();
+        assert_eq!(app.engine(Job::Build), Some("In-App"));
+        std::fs::write(dir.path().join("apktool.yml"), "").unwrap();
+        assert_eq!(app.engine(Job::Build), Some("Apktool"));
+        let _ = app.update(Msg::Apktool(false));
+        assert_eq!(app.engine(Job::Build), Some("Apktool"));
+        let _ = app.update(Msg::Signing(Signing::Java));
+        assert_eq!(app.engine(Job::Sign), Some("Uber APK Signer"));
+    }
+    #[test]
     fn download_requires_an_explicit_opt_in() {
         let mut app = App::new();
         app.page = Tool(Job::Check);
@@ -2592,10 +2693,7 @@ mod tests {
         let mut app = App::new();
         let (_tx, log) = mpsc::channel(1);
         let (stop, mut cancel) = oneshot::channel();
-        app.running = Some(Running {
-            log,
-            stop: Some(stop),
-        });
+        app.running = Some(Running::new(log, Some(stop)));
         let _ = app.update(Msg::Close);
         assert!(app.closing && app.running.is_some());
         assert_eq!(cancel.try_recv(), Ok(()));

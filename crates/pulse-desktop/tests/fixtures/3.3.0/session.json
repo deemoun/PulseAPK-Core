@@ -1,0 +1,117 @@
+{
+  "keys": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "page": 0,
+  "recent_apks": [
+    "F-Droid.apk"
+  ],
+  "apk": "F-Droid.apk",
+  "project": "project",
+  "unsigned": "",
+  "name": "Custom.apk",
+  "patch_name": "patched.apk",
+  "patch": {
+    "code": "",
+    "keep_code": false,
+    "version": "",
+    "label": "",
+    "resources": false,
+    "sources": false,
+    "preserve_secondary": false
+  },
+  "tabs": [
+    [
+      0,
+      "",
+      "test filter"
+    ]
+  ],
+  "bookmark": {
+    "archive": {
+      "open": false,
+      "unified": false,
+      "flat": false,
+      "classes_only": false,
+      "tree_filter": "",
+      "temporary": null,
+      "pinned": [],
+      "tabs": [],
+      "selected": "",
+      "expanded": [],
+      "page": 0,
+      "hex": false,
+      "summary": false,
+      "zoom": 0
+    },
+    "digest": "",
+    "selected": null,
+    "filter": "",
+    "find": "",
+    "hit": 0,
+    "list": 0.0,
+    "x": 0.0,
+    "y": 0.0,
+    "editing": null,
+    "column": 0,
+    "java": false,
+    "formatted": false,
+    "conservative": false,
+    "prefs": {
+      "spacing": 0,
+      "fade": 0,
+      "full": false,
+      "collapse": false,
+      "mono": false,
+      "hide_numbers": false,
+      "keep_map": false,
+      "instant_wheel": false,
+      "alternate": false
+    },
+    "dock": {
+      "right": false,
+      "auto_hide": false,
+      "hidden": false
+    },
+    "folded": [],
+    "hide": false,
+    "zoom": 3,
+    "split": false,
+    "tabs": [],
+    "panel": 0.0,
+    "ratio": 0.0,
+    "no_map": false
+  },
+  "resources": {
+    "view": {
+      "filter": "",
+      "offset": 0,
+      "zoom": 0,
+      "thumb": 0,
+      "pinned": false,
+      "inspector": 0,
+      "grid": false,
+      "detail": 0,
+      "text_y": 0.0,
+      "kind": 0,
+      "svg": 0
+    },
+    "draft": null,
+    "folder": "",
+    "group": 0,
+    "tabs": [],
+    "pins": [],
+    "expanded": [],
+    "ratio": 0,
+    "recent": [],
+    "marks": [],
+    "selected": ""
+  },
+  "rail": true
+}

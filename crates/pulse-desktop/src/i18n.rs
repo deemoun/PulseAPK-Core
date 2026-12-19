@@ -170,7 +170,58 @@ fn embedded_catalogs() {
     assert_eq!(language("ar"), 8);
 }
 
+pub fn archive_error(index: usize, e: &str) -> Option<String> {
+    let key = match e {
+        "ZipUnsafe" | "Archive links are unsupported" | "Reserved APK entry .pulseapk" => {
+            "ZipUnsafe"
+        }
+        _ if e.starts_with("Unsafe archive path ") => "ZipUnsafe",
+        _ if e.ends_with("ambiguous member")
+            || e.ends_with("duplicate or overlapping ZIP members")
+            || e.ends_with("invalid ZIP name")
+            || matches!(e, "Duplicate ZIP entry" | "Duplicate entry") =>
+        {
+            "ZipAmbiguous"
+        }
+        _ if e.contains("Could not find EOCD")
+            || e.contains("Invalid zip header")
+            || e.contains("central directory header")
+            || e.contains("central directory end")
+            || e.contains("invalid Zip archive") =>
+        {
+            "ZipDamaged"
+        }
+        _ => return None,
+    };
+    let message = label(index, key);
+    Some(if let Some(path) = e.strip_prefix("Unsafe archive path ") {
+        format!("{message} {path}")
+    } else {
+        message.into()
+    })
+}
+
+#[test]
+fn archive_messages_cover_every_locale() {
+    for (i, _) in LANGUAGES.iter().enumerate() {
+        assert_eq!(
+            error(i, "invalid data: ambiguous member"),
+            label(i, "ZipAmbiguous")
+        );
+        assert_eq!(error(i, "Duplicate ZIP entry"), label(i, "ZipAmbiguous"));
+        assert_eq!(
+            error(i, "invalid Zip archive: Invalid zip header"),
+            label(i, "ZipDamaged")
+        );
+        assert!(error(i, "Unsafe archive path \"../file\"").contains("../file"));
+        assert!(archive_error(i, "unrelated").is_none());
+    }
+}
+
 pub fn error(index: usize, e: &str) -> String {
+    if let Some(message) = archive_error(index, e) {
+        return message;
+    }
     let key = match e {
         "DebugLaunch" | "DebugProject" | "DebugAsset" | "DebugOnly" | "ScriptDisabled"
         | "ScriptFixtureOnly" | "ScriptInvalid" | "StorePathError" | "StoreOpenError"
@@ -364,25 +415,21 @@ pub fn finding(i: usize, f: &pulse_workflows::reports::Finding) -> String {
 }
 
 #[test]
-fn catalog_columns_match_the_runtime_and_no_engine_branding_leaks() {
-    let mut rows = include_str!("../desktop.txt").lines();
-    let header = rows.next().unwrap().split('|').skip(1).collect::<Vec<_>>();
-    assert_eq!(header, LANGUAGES.map(|(locale, _)| locale));
-    for row in rows.filter(|row| !row.is_empty() && !row.starts_with('#')) {
-        let mut fields = row.split('|');
-        let key = fields.next().unwrap();
-        for (i, (locale, _)) in LANGUAGES.iter().enumerate() {
-            let expected = fields.next().unwrap();
-            assert!(!expected.trim().is_empty());
-            assert_eq!(label(i, key), expected, "{locale} {key}");
+fn locale_files_match_the_embedded_catalog() {
+    for (locale, _) in LANGUAGES {
+        let file =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("locales/{locale}.json"));
+        let entries: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        for (key, value) in entries {
+            assert_eq!(lookup(locale, &key), Some(value.as_str()), "{locale} {key}");
             assert!(
-                !expected
+                !value
                     .split(|c: char| !c.is_alphabetic())
                     .any(|word| word.eq_ignore_ascii_case("rust")),
                 "{locale} {key}"
             );
         }
-        assert!(fields.next().is_none());
     }
 }
 

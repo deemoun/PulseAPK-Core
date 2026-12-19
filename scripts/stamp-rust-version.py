@@ -1,4 +1,5 @@
 """Set the release version in a disposable CI checkout, preserving dependency pins."""
+import argparse
 import os
 from pathlib import Path
 import re
@@ -36,6 +37,17 @@ def stamp(root, requested):
 
 
 if __name__ == "__main__":
-    result = stamp(Path(__file__).resolve().parents[1], os.environ.get("APP_VERSION"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bump-patch", action="store_true")
+    root = Path(__file__).resolve().parents[1]
+    if parser.parse_args().bump_patch:
+        current = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+        major, minor, patch = current.split(".")
+        result = stamp(root, f"{major}.{minor}.{int(patch) + 1}")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print(f"current={current}", file=output)
+            print(f"next={result}", file=output)
+    else:
+        result = stamp(root, os.environ.get("APP_VERSION"))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"version={result}", file=output)

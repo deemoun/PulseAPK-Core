@@ -41,10 +41,7 @@ impl App {
             {
                 let (tx, log) = mpsc::channel(128);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.console.clear();
                 self.console_filter.clear();
                 self.console_open = Some(true);
@@ -110,10 +107,7 @@ impl App {
                 };
                 let (tx, log) = mpsc::channel(128);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.console.clear();
                 self.console_filter.clear();
                 self.reveal = None;

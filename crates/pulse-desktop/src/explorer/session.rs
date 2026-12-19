@@ -316,6 +316,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upgrade_330_profile_and_session() {
+        use pulse_platform::profile;
+        // Saved by PulseAPK 3.3.0. Relocate the sample paths for each test run.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("rust");
+        fs::create_dir(&dir).unwrap();
+        let apk = root.join("F-Droid.apk");
+        fs::write(&apk, b"fixture").unwrap();
+        let project = root.join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            dir.join("settings.json"),
+            include_str!("../../tests/fixtures/3.3.0/settings.json"),
+        )
+        .unwrap();
+        let mut session: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/3.3.0/session.json")).unwrap();
+        session["apk"] = serde_json::json!(apk);
+        session["recent_apks"] = serde_json::json!([apk]);
+        session["project"] = serde_json::json!(project);
+        save(&dir.join("session.json"), &session).unwrap();
+        for _ in 0..2 {
+            let mut app = App::new();
+            app.settings = profile::load(root, None).unwrap().0;
+            let _ = app.restore(dir.clone());
+            let settings = &app.settings;
+            assert_eq!(settings.selected_language, "ru-RU");
+            assert!(settings.use_apktool && settings.sign_apk && !settings.use_uber_signer);
+            assert_eq!(settings.theme_mode, "nord");
+            let key = settings.custom_keystore.as_ref().unwrap();
+            assert_eq!(key.path, "keys/release.jks");
+            assert_eq!(key.alias, "publisher");
+            assert!(key.store_password.expose().is_empty() && key.key_password.expose().is_empty());
+            assert_eq!(app.name, "Custom.apk");
+            assert_eq!(app.apk, apk.to_string_lossy());
+            assert_eq!(app.project, project.to_string_lossy());
+            assert_eq!(app.recent_apks, vec![app.apk.clone()]);
+            assert!(app.rail);
+            assert_eq!(app.explorer.browser.zoom, 3);
+            assert_eq!(app.console_filter, "test filter");
+            profile::save(root, settings).unwrap();
+            app.checkpoint().unwrap();
+        }
+    }
+
+    #[test]
     fn upgrade_310_and_recover_last_good_session() {
         use pulse_platform::profile;
         let root = tempfile::tempdir().unwrap();

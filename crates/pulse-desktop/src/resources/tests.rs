@@ -1898,3 +1898,18 @@ fn fdroid_explorer_and_sign() {
         );
     }
 }
+
+#[test]
+fn broken_apk_has_readable_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken.apk");
+    std::fs::write(&path, b"not a zip").unwrap();
+    let Err(e) = reader::run(path, Job::Load, Control::default()) else {
+        panic!("accepted invalid APK")
+    };
+    assert_eq!(
+        crate::i18n::archive_error(0, &e).as_deref(),
+        Some(crate::i18n::label(0, "ZipDamaged")),
+        "{e}"
+    );
+}

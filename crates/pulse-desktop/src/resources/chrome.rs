@@ -766,7 +766,7 @@ impl App {
                 ));
                 entries.push((
                     design::BUILD,
-                    self.tr("MenuBuild").into(),
+                    format!("{} · In-App", self.tr("MenuBuild")),
                     ready.then(|| act(Action::Build(self.settings.sign_apk, false))),
                 ));
                 if self.settings.is_device_tools_enabled {

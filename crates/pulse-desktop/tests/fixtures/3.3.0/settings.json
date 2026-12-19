@@ -1,0 +1,24 @@
+{
+  "ApktoolPath": "",
+  "UbersignPath": "",
+  "AdbPath": "",
+  "JavaPath": "",
+  "UseAdb": false,
+  "SelectedLanguage": "ru-RU",
+  "DecodeSources": true,
+  "DecodeResources": true,
+  "ExtractToApkFolder": false,
+  "SignApk": true,
+  "UseUberSigner": false,
+  "UseUberDebugKey": false,
+  "CustomKeystore": {
+    "Path": "keys/release.jks",
+    "Alias": "publisher"
+  },
+  "UseApktool": true,
+  "FridaDiagnostics": false,
+  "FridaFixtureDebug": false,
+  "FixtureScripts": false,
+  "FridaSdkPath": "",
+  "ThemeMode": "nord"
+}

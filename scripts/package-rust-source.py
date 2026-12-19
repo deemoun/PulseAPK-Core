@@ -21,9 +21,11 @@ def main():
         paths = subprocess.check_output([
             "git", "ls-files", "-z", "--", "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
             "crates", "vendor/rust-apk", "vendor/pulse-inspect", "Resources", "scripts", "tests/tools/PulseDebugFixture",
-            "src/PulseAPK.Core/Properties/*.resx", ".github/workflows", "run.sh", "run.cmd",
+            ".github/workflows", "run.sh", "run.cmd",
             "smali_analysis_rules.json", "LICENSE.md", "LICENSE-APACHE", "NOTICE",
-            "CLA.md", "README*.md", "RUST*.md", "TESTING.md", ".gitattributes",
+            "CLA.md", "README*.md", "RUST*.md", "TESTING.md", "APK_ANALYSIS_RULES.md",
+            "RELEASE_NOTES_*.md", "images", "benchmarks/archive",
+            "examples/frida", "benchmarks/pulsedex-vs-smali",
         ], cwd=ROOT).decode().split("\0")
         for name in filter(None, paths):
             dest = folder / name

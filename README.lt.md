@@ -25,6 +25,12 @@
 
 ## Pakeitimai
 
+### 3.3.1
+
+Pataisytas „F-Droid“ APK failų atidarymas ir pakartotinis surinkimas. Šalia paleidimo mygtuko matomas naudojamas įrankis. Konsolė rodo vykdymo trukmę ir aiškiau paaiškina archyvo klaidas.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Naudodami Resource Explorer naršykite Flutter išteklius, paketus ir šriftus. Palyginkite vertimus ir vaizdus, pasirinkite pakeitimus, kuriuos norite įtraukti į pasirašytą kopiją.

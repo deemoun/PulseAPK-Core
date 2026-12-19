@@ -1,7 +1,7 @@
 pub mod project;
 pub mod scanner;
 pub mod search;
-// Compatibility with PulseAPK.Core/Services/ReportService.cs.
+// Preserve the camelCase fields used by saved reports.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -280,4 +280,35 @@ impl Report {
         report.sort();
         Ok(report)
     }
+}
+
+#[test]
+fn concurrent_exports_never_overwrite_the_winning_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("report.json");
+    let publish = |name: &str| {
+        Report {
+            project: name.into(),
+            details: None,
+            status: "complete".into(),
+            coverage: Coverage::default(),
+            excluded_library_paths: vec![],
+            findings: vec![],
+        }
+        .export(&dest, false)
+        .is_ok()
+    };
+    let first = std::thread::scope(|s| {
+        let a = s.spawn(|| publish("a"));
+        let b = publish("b");
+        let a = a.join().unwrap();
+        assert_ne!(a, b);
+        a
+    });
+    assert!(!publish("overwrite"));
+    assert_eq!(
+        Report::open(&dest).unwrap().project,
+        if first { "a" } else { "b" }
+    );
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }

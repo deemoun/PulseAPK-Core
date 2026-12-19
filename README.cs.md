@@ -25,6 +25,12 @@
 
 ## Změny
 
+### 3.3.1
+
+Opravili jsme otevírání a opětovné sestavení APK F-Droidu. Vedle tlačítka spuštění uvidíte použitý nástroj. Konzole zobrazuje dobu běhu a srozumitelněji vysvětluje chyby archivu.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 V Resource Explorer můžete procházet prostředky, balíčky a písma Flutteru. Porovnejte překlady a obrázky a vyberte změny pro podepsanou kopii.
