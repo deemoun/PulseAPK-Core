@@ -81,6 +81,82 @@ fn base(settings: &Settings, serial: &str) -> Result<CommandSpec, String> {
     })
 }
 
+async fn adb_output(
+    settings: &Settings,
+    serial: &str,
+    args: &[&str],
+    files: &[PathBuf],
+) -> Result<String, String> {
+    let spec = base(settings, serial)?;
+    let mut cmd = tokio::process::Command::new(spec.program);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let out = tokio::time::timeout(
+        Duration::from_secs(180),
+        cmd.args(spec.args)
+            .args(args)
+            .args(files)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "Timeout")?
+    .map_err(|_| "DeviceFailed")?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !out.status.success() || text.contains("Failure") {
+        return Err("DeviceFailed".into());
+    }
+    Ok(text)
+}
+
+pub async fn split_profile(
+    settings: &Settings,
+    serial: &str,
+) -> Result<(String, String, u32), String> {
+    let prop =
+        |key| async move { adb_output(settings, serial, &["shell", "getprop", key], &[]).await };
+    let abis = prop("ro.product.cpu.abilist").await?;
+    let mut locale = prop("persist.sys.locale").await?;
+    if locale.is_empty() {
+        locale = prop("ro.product.locale").await?;
+    }
+    let dpi = adb_output(settings, serial, &["shell", "wm", "density"], &[])
+        .await?
+        .split_whitespace()
+        .next_back()
+        .and_then(|s| s.parse().ok())
+        .ok_or("DeviceFailed")?;
+    Ok((abis, locale, dpi))
+}
+pub async fn install_set(
+    settings: &Settings,
+    serial: &str,
+    paths: Vec<PathBuf>,
+) -> Result<(), String> {
+    if paths.len() < 2
+        || paths.len() > 128
+        || paths.iter().any(|p| {
+            !p.is_absolute()
+                || !p.is_file()
+                || !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("apk"))
+        })
+    {
+        return Err("InvalidApk".into());
+    }
+    base(settings, serial)?;
+    let files = tokio::task::spawn_blocking(move || {
+        crate::project::splits::validated(&paths, false).map_err(|_| "SplitInvalid")
+    })
+    .await
+    .map_err(|_| "DeviceFailed")??;
+    check_installed(settings, serial, &files[0], true).await?;
+    let result = adb_output(settings, serial, &["install-multiple", "-r"], &files).await?;
+    if !result.lines().any(|line| line.trim() == "Success") {
+        return Err("DeviceFailed".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct Request {
     pub serial: String,
@@ -212,6 +288,14 @@ impl Request {
 
 /// Compare the actual installed base APK with the proposed update. Never uninstall.
 pub async fn check_update(settings: &Settings, serial: &str, path: &Path) -> Result<(), String> {
+    check_installed(settings, serial, path, false).await
+}
+async fn check_installed(
+    settings: &Settings,
+    serial: &str,
+    path: &Path,
+    split: bool,
+) -> Result<(), String> {
     let spec = base(settings, serial)?;
     let package = detect(path).await?;
     let adb = || {
@@ -259,7 +343,12 @@ pub async fn check_update(settings: &Settings, serial: &str, path: &Path) -> Res
     let target = path.to_owned();
     tokio::task::spawn_blocking(move || {
         let _keep = tmp;
-        match crate::project::repack::compatible(&installed, &target) {
+        let verify = if split {
+            crate::project::splits::same_signer
+        } else {
+            crate::project::repack::compatible
+        };
+        match verify(&installed, &target) {
             Ok(true) => Ok(()),
             Ok(false) => Err("UpdateKeyMismatch".into()),
             Err(e) => Err(e.to_string()),

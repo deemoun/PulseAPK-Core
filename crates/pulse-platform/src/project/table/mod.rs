@@ -191,3 +191,68 @@ pub(super) fn build(root: &Path, linker: &super::link::Linker) -> Result<Vec<u8>
 
 #[cfg(test)]
 mod tests;
+
+/// Merge configuration values by stable resource IDs. Pool indexes are local to
+/// each split, so decode and re-encode instead of appending binary chunks.
+pub(super) fn merge(inputs: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let mut merged = read::table(&inputs[0])?;
+    for bytes in &inputs[1..] {
+        for pkg in read::table(bytes)?.packages {
+            let dst = merged
+                .packages
+                .iter_mut()
+                .find(|p| {
+                    p.id == pkg.id && p.name == pkg.name && p.type_id_offset == pkg.type_id_offset
+                })
+                .ok_or("Split package mismatch")?;
+            if !pkg.metadata.iter().all(|m| dst.metadata.contains(m)) {
+                return Err("Unsupported split metadata".into());
+            }
+            for spec in pkg.types {
+                let id = usize::from(spec.id)
+                    .checked_sub(1)
+                    .ok_or("Invalid resource type")?;
+                if dst.type_names.get(id) != pkg.type_names.get(id) {
+                    return Err("Split type mismatch".into());
+                }
+                let Some(base) = dst.types.iter_mut().find(|s| s.id == spec.id) else {
+                    dst.types.push(spec);
+                    continue;
+                };
+                base.masks.resize(base.masks.len().max(spec.masks.len()), 0);
+                for (a, b) in base.masks.iter_mut().zip(spec.masks) {
+                    *a |= b
+                }
+                for config in spec.configurations {
+                    if let Some(old) = base
+                        .configurations
+                        .iter_mut()
+                        .find(|c| c.qualifiers == config.qualifiers)
+                    {
+                        let mut entries = std::mem::take(&mut old.entries)
+                            .into_iter()
+                            .map(|e| (e.slot, e))
+                            .collect::<BTreeMap<_, _>>();
+                        for e in config.entries {
+                            if let Some(other) = entries.get(&e.slot)
+                                && other != &e
+                            {
+                                return Err("Conflicting resource variants".into());
+                            }
+                            entries.insert(e.slot, e);
+                        }
+                        old.entries = entries.into_values().collect();
+                    } else {
+                        base.configurations.push(config)
+                    }
+                }
+            }
+            dst.types.sort_by_key(|s| s.id);
+        }
+    }
+    let bytes = write::table(&merged)?;
+    if read::table(&bytes)? != merged {
+        return Err("Resource table verification failed".into());
+    }
+    Ok(bytes)
+}

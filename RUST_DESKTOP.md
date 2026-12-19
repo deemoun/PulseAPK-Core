@@ -20,6 +20,25 @@ Open one APK in the sidebar. **Resource Explorer** uses PulseInspect to identify
 
 PulseAPK 3.3.1 supports F-Droid Kotlin module names containing a colon. The decoded folder uses a portable filename. Keep the hidden `.pulseapk/` directory so the builder can restore the APK entry names and reuse unchanged binary XML. Unsafe paths and conflicting entries still stop extraction.
 
+### Import packages and libraries in 3.4.0
+
+**Open APK**, drag and drop and the launch argument accept APK, APKX, XAPK, APKS, APKM, AAB, AAR, JAR, DEX and ZIP-based OBB files. Browse one archive at a time. Search by name, page through results or export an entry into an existing folder. Previews are bounded. Export the file to read the complete contents. Opening an APK saves a separate copy and makes it the current APK. Keep that copy for session restore.
+
+| Input | Operations |
+| --- | --- |
+| APKX, XAPK, APKS, APKM | Click one package to open it. Check multiple packages for merge or install. ZIP containers must be unencrypted. |
+| XAPK | Check one APK and choose **Repack XAPK**. Select a replacement APK and an output folder. The package, version code and split identity must match. For sets, sign with the same key. The new \`repacked.xapk\` preserves OBB data and adjusts numeric \`total_size\`. Vendor-specific manifests and checksums are not regenerated. |
+| AAB | Browse modules and open embedded DEX files. For a debug-signed universal APK, choose **Universal APK**, select the [official bundletool-all-1.18.3.jar](https://github.com/google/bundletool/releases/tag/1.18.3) and choose a folder. Only this conversion requires bundletool and Java. The JAR is checked against its pinned SHA-256. |
+| AAR, JAR | Browse resources and inspect JVM class fields, method names and descriptors. Click \`classes.jar\` inside an AAR to browse its contents. |
+| DEX | Search classes, view Smali or Java-like pseudocode and export either view. Standalone DEX browsing is read-only. |
+| OBB | Inspect a ZIP expansion file directly or open it inside XAPK. Other expansion formats and encrypted containers are unsupported. |
+
+**Merge unsigned** combines a signed base and its signed \`config.*\` splits, including resource variants and native libraries. It outputs \`merged-unsigned.apk\`. Sign it before installing. Dynamic features and conflicting entries require separate installation. An app may still depend on a missing feature.
+
+**Match device** suggests a base, ABI, density and language by filename using the device selected in Device Tools. This is a starting point. Review the selection and include required feature modules yourself. For **Install APK**, select at least two original signed parts and confirm the device and file list. PulseAPK uses ADB \`install-multiple -r\` and does not uninstall the existing app. Use the ordinary Device Tools screen for a single universal APK.
+
+Both operations check package identity, version and signing certificates. For signatures the Rust verifier cannot handle, PulseAPK tries the installed Android SDK Build Tools \`apksigner.jar\` with Java. A failed check stops the operation. Import limits include 2,048 APK or OBB entries, 4 GiB per selection, 128 parts per set and 1 GiB per part for signature verification.
+
 ### Inspect files in Explore Code
 
 Open an APK, select **Explore Code**, then **APK files**. Select

@@ -123,6 +123,9 @@ impl App {
             .as_deref()
             .and_then(|a| a.to_str())
         {
+            Some(arg) if crate::import::bundle(std::path::Path::new(arg)) => {
+                Task::batch([task, app.open_bundle(arg.into())])
+            }
             Some("--explore-code") => app.navigate(Explore),
             Some("--apk-analyser") => app.navigate(Reports),
             Some("--settings") => app.navigate(Tool(Job::Check)),

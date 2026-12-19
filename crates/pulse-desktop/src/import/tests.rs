@@ -1,0 +1,418 @@
+use super::*;
+use crate::resources::tests::{manifest, send};
+use std::{
+    fs,
+    io::{Cursor, Write},
+};
+fn pack(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in files {
+        zip.start_file(
+            *name,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated),
+        )
+        .unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+#[test]
+fn layouts_and_no_overwrite() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let apk = pack(&[("AndroidManifest.xml", &manifest())]);
+    let stop = AtomicBool::new(false);
+    for name in ["test.APKX", "test.xapk", "test.apks", "test.apkm"] {
+        let path = dir.join(name);
+        assert!(bundle(&path));
+        let bytes = pack(&[
+            ("Android/obb/test/main.obb", b"skip"),
+            ("config.en.apk", &apk),
+            ("splits/base-master.apk", &apk),
+            ("universal.APK", &apk),
+            ("manifest.json", b"{}"),
+        ]);
+        fs::write(&path, &bytes).unwrap();
+        let items = archive::scan(&path).unwrap();
+        assert_eq!(
+            items.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+            [
+                "universal.APK",
+                "splits/base-master.apk",
+                "config.en.apk",
+                "Android/obb/test/main.obb"
+            ]
+        );
+        let out = archive::extract(&path, &items[1], dir, &stop).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), apk);
+        fs::write(&out, b"keep").unwrap();
+        let next = archive::extract(&path, &items[1], dir, &stop).unwrap();
+        assert_ne!(next, out);
+        assert_eq!(fs::read(&out).unwrap(), b"keep");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(!dir.join("Android").exists());
+    }
+    assert!(!bundle(Path::new("main.apk")));
+    assert!(!bundle(Path::new("unrelated.zip")));
+    let path = dir.join("standalone.apKx");
+    fs::write(&path, &apk).unwrap();
+    let items = archive::scan(&path).unwrap();
+    let out = archive::extract(&path, &items[0], dir, &stop).unwrap();
+    assert_eq!(fs::read(out).unwrap(), apk);
+}
+#[test]
+fn rejects_bad_archives_without_leaving_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = dir.join("bundle.apks");
+    for bytes in [
+        vec![1],
+        pack(&[("toc.pb", b"x")]),
+        pack(&[("../test.apk", b"x")]),
+        pack(&[("base.apk", b"x"), ("BASE.apk", b"y")]),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        assert!(archive::scan(&path).is_err());
+    }
+    for bytes in [
+        vec![1],
+        pack(&[("classes.dex", b"invalid")]),
+        pack(&[("AndroidManifest.xml", b"invalid")]),
+    ] {
+        fs::write(&path, pack(&[("base.apk", &bytes)])).unwrap();
+        let item = archive::scan(&path).unwrap().remove(0);
+        assert_eq!(
+            archive::extract(&path, &item, dir, &AtomicBool::new(true)),
+            Err("Cancelled")
+        );
+        assert_eq!(
+            archive::extract(&path, &item, dir, &AtomicBool::new(false)),
+            Err("BundleInvalid")
+        );
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+}
+#[tokio::test]
+async fn cancel_keeps_shared_selection_and_ignores_stale_messages() {
+    let mut app = App::new();
+    app.apk = "previous.apk".into();
+    let task = app.update(Msg::Dropped("first.apkx".into()));
+    let _ = app.update(Msg::Import(Event::Cancel));
+    let newer = app.update(Msg::Edit(Field::Apk, "other.apkm".into()));
+    send(&mut app, task).await;
+    assert!(app.import.as_ref().unwrap().error.is_none());
+    send(&mut app, newer).await;
+    assert!(app.import.as_ref().unwrap().error.is_some());
+    let _ = app.update(Msg::Import(Event::Cancel));
+    assert_eq!(app.apk, "previous.apk");
+}
+#[tokio::test]
+#[ignore = "PULSE_FDROID_APK points to F-Droid 2.0.3"]
+async fn real_apkx_import_and_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let apk = fs::read(std::env::var_os("PULSE_FDROID_APK").unwrap()).unwrap();
+    let path = dir.path().join("F-Droid.apkx");
+    fs::write(
+        &path,
+        pack(&[("base.apk", &apk), ("config.fr.apk", b"not selected")]),
+    )
+    .unwrap();
+    let mut app = App::new();
+    app.session = Some(dir.path().to_owned());
+    let task = app.update(Msg::Dropped(path.clone()));
+    send(&mut app, task).await;
+    let _ = app.update(Msg::Import(Event::Filter("BASE".into())));
+    for (locale, _) in i18n::LANGUAGES {
+        app.settings.selected_language = locale.into();
+        let mut view = app.view();
+        let mut tree = iced::advanced::widget::Tree::new(view.as_widget());
+        let bounds = iced::Size::new(960., 600.);
+        let renderer = iced::Renderer::new(design::UI, iced::Pixels(16.));
+        let layout = view.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &iced::advanced::layout::Limits::new(iced::Size::ZERO, bounds),
+        );
+        assert_eq!(layout.size(), bounds);
+    }
+    let state = app.import.as_ref().unwrap();
+    let token = state.token.clone();
+    let entry = &state.parts.as_ref().unwrap()[0];
+    assert_eq!(entry.name, "base.apk");
+    let output = archive::extract(&path, entry, dir.path(), &token).unwrap();
+    assert_eq!(output.file_name().unwrap(), "APK-F-Droid-base.apk");
+    assert_eq!(fs::read(&output).unwrap(), apk);
+    let task = app.update(Msg::Import(Event::Done(token, Ok(Some(output.clone())))));
+    send(&mut app, task).await;
+    assert_eq!(
+        app.overview
+            .result
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .data
+            .package,
+        "org.fdroid.fdroid"
+    );
+    assert_eq!(app.apk, output.to_string_lossy());
+    let task = app.update(Msg::Page(Page::Resources));
+    send(&mut app, task).await;
+    assert!(app.resources.import_loaded());
+    app.checkpoint().unwrap();
+    let mut next = App::new();
+    let _ = next.restore(dir.path().to_owned());
+    assert_eq!(next.apk, app.apk);
+}
+
+#[test]
+fn jvm_and_dex_malformed_data() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("bad.jar");
+    fs::write(&p, pack(&[("a.class", b"bad")])).unwrap();
+    let entries = archive::scan(&p).unwrap();
+    assert_eq!(catalog::preview(&p, &entries[0], false), Err("BadArchive"));
+    let dex = tmp.path().join("bad.dex");
+    fs::write(&dex, b"dex").unwrap();
+    assert!(archive::scan(&dex).is_err());
+}
+
+#[test]
+fn profile_matches_one_abi_and_nearest_density() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("app.apks");
+    fs::write(
+        &p,
+        pack(&[
+            ("splits/base-master.apk", b"base"),
+            ("splits/base-xxhdpi.apk", b"a"),
+            ("splits/base-ar.apk", b"ar"),
+            ("splits/base-hdpi.apk", b"b"),
+            ("splits/base-arm64_v8a.apk", b"c"),
+            ("splits/base-en.apk", b"en"),
+            ("splits/base-x86.apk", b"d"),
+        ]),
+    )
+    .unwrap();
+    let parts = archive::scan(&p).unwrap();
+    let selected = operations::suggest(&parts, ("arm64-v8a,x86".into(), "en-US".into(), 492));
+    assert_eq!(
+        selected
+            .into_iter()
+            .map(|i| parts[i].name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "splits/base-master.apk",
+            "splits/base-arm64_v8a.apk",
+            "splits/base-en.apk",
+            "splits/base-xxhdpi.apk"
+        ]
+    );
+}
+
+#[tokio::test]
+#[ignore = "PULSE_SPLIT_DIR with bundletool 1.18.3, Google AAB and APKS, AndroidX monitor and DEX"]
+async fn real_formats() {
+    let dir = PathBuf::from(std::env::var_os("PULSE_SPLIT_DIR").unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let stop = AtomicBool::new(false);
+    for aab in [
+        "install-time-permanent-modules.aab",
+        "watch-face-from-tool.aab",
+    ] {
+        let src = dir.join(aab);
+        let entries = archive::scan(&src).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "base/manifest/AndroidManifest.xml")
+        );
+        let out = operations::universal(
+            &src,
+            &dir.join("bundletool.jar"),
+            dir_java().to_str().unwrap(),
+            tmp.path(),
+            &stop,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !pulse_platform::project::splits::identity(&out)
+                .unwrap()
+                .package
+                .is_empty()
+        );
+    }
+    let aar = dir.join("monitor.aar");
+    let rows = archive::scan(&aar).unwrap();
+    let jar = catalog::export(
+        &aar,
+        rows.iter().find(|r| r.name == "classes.jar").unwrap(),
+        tmp.path(),
+        &stop,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&jar).unwrap(),
+        fs::read(dir.join("monitor.jar")).unwrap()
+    );
+    let classes = archive::scan(&jar).unwrap();
+    assert!(
+        classes
+            .iter()
+            .filter(|e| e.name.ends_with(".class"))
+            .all(|e| catalog::preview(&jar, e, false)
+                .unwrap()
+                .contains("Methods"))
+    );
+    let dex = dir.join("classes.dex");
+    let classes = archive::scan(&dex).unwrap();
+    assert!(!classes.is_empty());
+    assert!(
+        catalog::preview(&dex, &classes[0], false)
+            .unwrap()
+            .contains(".class")
+    );
+    assert!(
+        !catalog::preview(&dex, &classes[0], true)
+            .unwrap()
+            .is_empty()
+    );
+    let src = dir.join("sample.apks");
+    let entries = archive::scan(&src).unwrap();
+    let selected = operations::suggest(&entries, ("arm64-v8a".into(), "en-US".into(), 480))
+        .into_iter()
+        .map(|i| entries[i].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), 3);
+    let out = operations::merge(&src, &selected, tmp.path(), &stop).unwrap();
+    assert!(pulse_platform::project::overview::read(&out).unwrap().dex > 0);
+    assert!(operations::merge(&src, &selected, tmp.path(), &stop).is_err());
+    if let Some(target) = std::env::var_os("PULSE_SIGNED_MERGE") {
+        let target = PathBuf::from(target);
+        assert!(!target.exists());
+        pulse_dex::ApkSigner::ephemeral()
+            .unwrap()
+            .sign(out, target)
+            .unwrap();
+    }
+}
+#[cfg(test)]
+fn dir_java() -> PathBuf {
+    PathBuf::from(std::env::var_os("JAVA_HOME").unwrap()).join(if cfg!(windows) {
+        "bin/java.exe"
+    } else {
+        "bin/java"
+    })
+}
+
+#[test]
+#[ignore = "PULSE_FDROID_APK points to F-Droid 2.0.3"]
+fn real_xapk_roundtrip() {
+    use std::io::Read;
+    let src = PathBuf::from(std::env::var_os("PULSE_FDROID_APK").unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let apk = fs::read(&src).unwrap();
+    let obb = pack(&[("data/strings.txt", b"expansion data")]);
+    let inner = "Android/obb/org.fdroid.fdroid/main.1.org.fdroid.fdroid.obb";
+    let path = dir.join("F-Droid.xapk");
+    let meta =
+        serde_json::json!({"package_name":"org.fdroid.fdroid","total_size":apk.len()+obb.len()})
+            .to_string();
+    fs::write(
+        &path,
+        pack(&[
+            ("org.fdroid.fdroid.apk", &apk),
+            (inner, &obb),
+            ("manifest.json", meta.as_bytes()),
+        ]),
+    )
+    .unwrap();
+    let stop = AtomicBool::new(false);
+    let e = &archive::scan(&path).unwrap()[0];
+    let mut changed = zip::ZipWriter::new(std::fs::File::create(dir.join("new.apk")).unwrap());
+    let mut original = zip::ZipArchive::new(Cursor::new(&apk)).unwrap();
+    for i in 0..original.len() {
+        changed
+            .raw_copy_file(original.by_index(i).unwrap())
+            .unwrap()
+    }
+    changed
+        .start_file(
+            "assets/sample.txt",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    changed.write_all(b"example").unwrap();
+    drop(changed.finish().unwrap());
+    let out = operations::repack(&path, e, &dir.join("new.apk"), dir, &stop).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+    let mut b = Vec::new();
+    z.by_name(inner).unwrap().read_to_end(&mut b).unwrap();
+    assert_eq!(b, obb);
+    assert_eq!(
+        serde_json::from_reader::<_, serde_json::Value>(z.by_name("manifest.json").unwrap())
+            .unwrap()["total_size"],
+        fs::metadata(dir.join("new.apk")).unwrap().len() + obb.len() as u64
+    );
+    let expansion = dir.join("main.obb");
+    fs::write(&expansion, b).unwrap();
+    let items = archive::scan(&expansion).unwrap();
+    assert_eq!(
+        catalog::preview(&expansion, &items[0], false).unwrap(),
+        "expansion data"
+    );
+    let saved = archive::extract(&out, &archive::scan(&out).unwrap()[0], dir, &stop).unwrap();
+    assert_eq!(
+        fs::read(saved).unwrap(),
+        fs::read(dir.join("new.apk")).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn nested_jar_and_obb_return_to_filtered_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    for (outer, inner) in [("demo.aar", "classes.jar"), ("demo.xapk", "main.obb")] {
+        let path = dir.path().join(outer);
+        let zipped = pack(&[("assets/demo.txt", b"archive data")]);
+        fs::write(
+            &path,
+            pack(&[(inner, &zipped), ("base.apk", b"unselected")]),
+        )
+        .unwrap();
+        let mut app = App::new();
+        let task = app.update(Msg::Dropped(path.clone()));
+        send(&mut app, task).await;
+        let _ = app.update(Msg::Import(Event::Filter(inner.into())));
+        let index = app
+            .import
+            .as_ref()
+            .unwrap()
+            .parts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .position(|e| e.name == inner)
+            .unwrap();
+        let task = app.update(Msg::Import(Event::Run(Op::Nested(index))));
+        send(&mut app, task).await;
+        let temp = app.import.as_ref().unwrap().path.clone();
+        assert_ne!(temp, path);
+        let task = app.update(Msg::Import(Event::Run(Op::Preview(0, false))));
+        send(&mut app, task).await;
+        assert_eq!(
+            app.import.as_ref().unwrap().preview.as_ref().unwrap().2,
+            "archive data"
+        );
+        for _ in 0..2 {
+            let _ = app.update(Msg::Import(Event::Back));
+        }
+        let state = app.import.as_ref().unwrap();
+        assert_eq!(state.path, path);
+        assert_eq!(state.filter, inner);
+        assert!(!temp.exists());
+    }
+}

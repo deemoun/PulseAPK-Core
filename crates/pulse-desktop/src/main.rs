@@ -23,6 +23,7 @@ mod welcome;
 use design::{BOLD, MEDIUM, icon};
 use settings_ui::Signing;
 mod i18n;
+mod import;
 mod startup_dialog;
 mod table;
 mod tree_ui;
@@ -151,6 +152,7 @@ enum Msg {
     ReleaseChecked(Option<pulse_platform::updates::Update>),
     PromptAnswer(bool),
     Blocked,
+    Import(import::Event),
 
     Menu(Option<usize>),
     Resource(resources::Event),
@@ -273,6 +275,7 @@ struct App {
     rail_width: f32,
     overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
+    import: Option<import::State>,
     palette: Option<palette::Panel>,
     recent_apks: Vec<String>,
     session: Option<PathBuf>,
@@ -345,6 +348,7 @@ impl App {
             rail_width: 306.,
             overview: Default::default(),
             prompt: None,
+            import: None,
             last_session: vec![],
             page: Tool(Job::Decode),
             closing: false,
@@ -448,7 +452,15 @@ impl App {
         .into()
     }
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.palette.is_some() {
+        let events = if self.import.is_some() {
+            iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Msg::Import(import::Event::Cancel)),
+                _ => None,
+            })
+        } else if self.palette.is_some() {
             iced::event::listen_with(palette::keys)
         } else if self.work_prompt() {
             iced::event::listen_with(|ev, _, _| match ev {
@@ -514,6 +526,7 @@ impl App {
             },
             if self.page == Page::Resources
                 && self.menu.is_none()
+                && self.import.is_none()
                 && !self.show_prompt()
                 && self.palette.is_none()
                 && self.running.is_none()
@@ -627,6 +640,7 @@ impl App {
             if self.page == Explore
                 && !self.overview.visible
                 && self.menu.is_none()
+                && self.import.is_none()
                 && !self.show_prompt()
                 && !self.work_prompt()
                 && self.palette.is_none()
@@ -783,6 +797,7 @@ impl App {
                 self.native.ready = *ok;
                 return Task::none();
             }
+            Msg::NativeCommand(_) if self.import.is_some() => return Task::none(),
             Msg::NativeCommand(k) => {
                 return self
                     .native_command(k)
@@ -838,6 +853,7 @@ impl App {
                 return Task::none();
             }
             Msg::Blocked => return Task::none(),
+            Msg::Import(e) => return self.import_event(e),
             Msg::ReleaseChecked(update) => {
                 self.choose_prompt(update);
                 return Task::none();
@@ -854,6 +870,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Msg::Close if self.import.is_some() => return self.import_event(import::Event::Cancel),
             Msg::Close if self.resources.saving() => {
                 self.status = self.tr("ResourceBusy").into();
                 return Task::none();
@@ -1180,9 +1197,10 @@ impl App {
                     if self.page != Reports {
                         return self.navigate(Tool(Job::Build));
                     }
-                } else if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+                } else if import::bundle(&path)
+                    || path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
                 {
                     return self.select_apk(path.display().to_string());
                 } else if self.page == Page::Resources {
@@ -1418,7 +1436,13 @@ impl App {
                             Field::OpenFolder | Field::Project | Field::Output => {
                                 picker.pick_folder().await
                             }
-                            Field::Apk => picker.add_filter("APK", &["apk"]).pick_file().await,
+                            Field::Apk => picker
+                                .add_filter(
+                                    "APK · APKX · XAPK · APKS · APKM · AAB · AAR · DEX · JAR · OBB",
+                                    import::EXTENSIONS,
+                                )
+                                .pick_file()
+                                .await,
                             _ => picker.pick_file().await,
                         };
                         handle.map(|h| h.path().display().to_string())

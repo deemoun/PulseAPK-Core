@@ -29,6 +29,10 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ## Changes
 
+### 3.4.0 (in development)
+
+[Browse archives and libraries](RUST_DESKTOP.md#import-packages-and-libraries-in-340), inspect standalone DEX, merge configuration splits, install selected APK sets and repack XAPK. Universal AAB conversion uses an optional local copy of bundletool.
+
 ### 3.3.1
 
 Fixed opening and rebuilding F-Droid APKs. Check the active engine before running a task and see elapsed time and clearer archive errors in the console.

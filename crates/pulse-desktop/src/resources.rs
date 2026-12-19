@@ -298,6 +298,10 @@ impl State {
             stop.cancel()
         }
     }
+    #[cfg(test)]
+    pub(crate) fn import_loaded(&self) -> bool {
+        self.library().is_some()
+    }
     fn library(&self) -> Option<&reader::Library> {
         match self.lib.as_deref() {
             Some(Output::Library(l)) => Some(l),
@@ -2291,4 +2295,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

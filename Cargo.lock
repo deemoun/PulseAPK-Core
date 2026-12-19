@@ -4601,7 +4601,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "pulse-core"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4610,7 +4610,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-desktop"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -4716,7 +4716,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-platform"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "cesu8",
  "dirs",
@@ -4744,7 +4744,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-workflows"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "pulse-core",
  "pulse-platform",

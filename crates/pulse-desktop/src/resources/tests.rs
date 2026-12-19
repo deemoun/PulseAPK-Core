@@ -221,7 +221,7 @@ fn resource_corpus() {
     }
 }
 // Binary XML fixture from PulseInspect 1.0.0 tests/inspection.rs (GPL-3.0-only).
-pub(super) fn manifest() -> Vec<u8> {
+pub(crate) fn manifest() -> Vec<u8> {
     fn words(v: &mut Vec<u8>, values: &[u32]) {
         for w in values {
             v.extend(w.to_le_bytes());
@@ -1727,7 +1727,7 @@ fn flutter_runtime_assets() {
     assert!(repack::compatible(&dir.join("original.apk"), &dir.join("rebuilt.apk")).unwrap());
 }
 
-async fn send(app: &mut App, task: Task<Msg>) {
+pub(crate) async fn send(app: &mut App, task: Task<Msg>) {
     use iced::futures::StreamExt;
     let mut queue = vec![task];
     while let Some(task) = queue.pop() {

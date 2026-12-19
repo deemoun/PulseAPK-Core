@@ -213,6 +213,9 @@ impl App {
     }
 
     pub(super) fn select_apk(&mut self, value: String) -> Task<Msg> {
+        if crate::import::bundle(std::path::Path::new(&value)) {
+            return self.open_bundle(value.into());
+        }
         if self.apk != value && (self.resources.changed() || self.resources.locked()) {
             return self.resource_action(resources::Action::Switch(value));
         }
@@ -276,7 +279,12 @@ impl App {
                 ]
                 .spacing(9)
                 .align_y(iced::Center),
-                text(explorer::short(hint, 34)).size(13)
+                text(if name.is_empty() {
+                    hint.to_owned()
+                } else {
+                    explorer::short(hint, 34)
+                })
+                .size(13)
             ]
             .spacing(7),
         )
