@@ -1,0 +1,108 @@
+[package]
+name = "pulse-inspect"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Offline APK inspection, ELF disassembly and Flutter, Unity and React Native asset exploration"
+readme = "README.md"
+keywords = ["android", "apk", "flutter", "unity", "elf"]
+categories = ["command-line-utilities", "development-tools", "parser-implementations"]
+include = ["src/**", "examples/**", "tests/**", "scripts/**", "*.md", "LICENSE", "Cargo.toml", "Cargo.lock"]
+license = "GPL-3.0-only"
+repository = "https://github.com/deemoun/pulse-inspect"
+publish = ["crates-io"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+mmap = ["native","dep:memmap2"]
+indexed = ["native","dep:indexed_deflate"]
+default = ["cli"]
+cli = ["dep:clap","full"]
+full = ["native","unity","media","react","flutter"]
+flutter = []
+async = ["dep:tokio"]
+lottie = ["flutter","dep:rasterlottie"]
+native = ["dep:capstone", "dep:iced-x86", "dep:yaxpeax-arm", "dep:yaxpeax-arch", "dep:cpp_demangle", "dep:rustc-demangle", "dep:gimli", "dep:object"]
+unity = ["dep:texture2ddecoder", "dep:fsbex", "dep:unity-bundle-assets", "dep:image"]
+media = ["dep:resvg", "dep:ab_glyph", "dep:roxmltree", "dep:symphonia", "dep:image"]
+react = ["dep:hermes_rs", "dep:oxc_allocator", "dep:oxc_parser", "dep:oxc_ast", "dep:oxc_ast_visit", "dep:oxc_span", "dep:oxc_codegen"]
+
+[[bin]]
+name = "pulse-inspect"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+memmap2 = { version="0.9.12",optional=true }
+indexed_deflate = { version="0.1.0",optional=true }
+crc32fast = "1"
+capstone = { version = "0.14", default-features = false, features = ["std","full","arch_arm","arch_arm64","arch_x86","arch_riscv"], optional = true }
+iced-x86 = { version="1.22",default-features=false,features=["std","decoder","intel"], optional = true }
+yaxpeax-arm = { version = "0.5", optional = true }
+yaxpeax-arch = { version = "0.3", optional = true }
+cpp_demangle = { version = "0.6", optional = true }
+rustc-demangle = { version = "0.1", optional = true }
+gimli = { version="0.34",default-features=false,features=["read","std"], optional = true }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+texture2ddecoder = { version = "0.1.2", optional = true }
+fsbex = { version = "0.3", optional = true }
+oxc_sourcemap = "3"
+goblin = { version = "0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
+sha2 = "0.11.3"
+memchr = "2"
+apkscope = "0.2.0"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+serde_json = "1"
+flate2 = "1"
+image = { optional = true, version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+unity-bundle-assets = { version = "0.1.1", optional = true }
+hermes_rs = { version = "0.1.14", default-features = false, features = ["v89","v90","v93","v94","v95","v96"], optional = true }
+oxc_allocator = { version = "0.75", optional = true }
+oxc_parser = { version = "0.75", optional = true }
+oxc_ast = { version = "0.75", optional = true }
+oxc_ast_visit = { version = "0.75", optional = true }
+oxc_span = { version = "0.75", optional = true }
+oxc_codegen = { version = "0.75", optional = true }
+
+clap = { version = "4.6", optional = true }
+
+tempfile = "3"
+object = { version = "0.41", default-features = false, features = ["read_core","std","elf","unaligned"], optional = true }
+resvg = { version="0.45",default-features=false, optional = true }
+ab_glyph = { version = "0.2", optional = true }
+roxmltree = { version = "0.21", optional = true }
+symphonia = { version="0.5",default-features=false,features=["mp3","vorbis","ogg","pcm","wav","flac"], optional = true }
+
+tokio = { version = "1", optional=true, features=["rt"] }
+rasterlottie = { version="0.3", optional=true, default-features=false }
+
+[[example]]
+name = "bench_native"
+required-features = ["native"]
+
+[[example]]
+name = "bench_paged"
+required-features = ["native"]
+
+[[example]]
+name = "deep"
+required-features = ["full"]
+
+[[example]]
+name = "studio"
+required-features = ["full"]
+
+[[example]]
+name="kernel"
+required-features=["flutter"]
+
+[[example]]
+name="frameworks"
+required-features=["flutter","unity","media"]
+
+[[example]]
+name="resume"
+required-features=["native"]

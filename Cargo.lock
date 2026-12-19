@@ -4676,8 +4676,6 @@ dependencies = [
 [[package]]
 name = "pulse-inspect"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "700705c90fb195051e587acdba09cbff2113f480a252115998776514f583835b"
 dependencies = [
  "ab_glyph",
  "apkscope",

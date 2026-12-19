@@ -318,7 +318,9 @@ fn export(
     }
     for p in selected {
         checked(stop)?;
-        if p.contains(['\\', ':', '\0']) || p.split('/').any(|s| matches!(s, "" | "." | "..")) {
+        if pulse_platform::project::portable_member(p).contains(['\\', ':', '\0'])
+            || p.split('/').any(|s| matches!(s, "" | "." | ".."))
+        {
             return Err(format!("Invalid ZIP path: {p}"));
         }
 

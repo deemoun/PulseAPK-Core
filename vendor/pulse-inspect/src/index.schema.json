@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PulseInspect Index v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "parser",
+    "members",
+    "reused"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "parser": {
+      "type": "string"
+    },
+    "reused": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "members": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "digest",
+          "bytes",
+          "kinds"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

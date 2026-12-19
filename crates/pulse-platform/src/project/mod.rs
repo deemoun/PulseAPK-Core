@@ -53,6 +53,21 @@ enum Kind {
     Dex,
 }
 
+/// Map a Kotlin module ZIP key to a portable filename. Never use the raw
+/// colon as a Windows stream separator. The project index retains the ZIP key.
+pub fn portable_member(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(':')
+        && name
+            .strip_prefix("META-INF/")
+            .and_then(|s| s.strip_suffix(".kotlin_module"))
+            .is_some_and(|s| !s.contains('/') && !s.starts_with(':') && !s.ends_with(':'))
+    {
+        name.replace(':', "%3A").into()
+    } else {
+        name.into()
+    }
+}
+
 fn safe(name: &str) -> Result<()> {
     if name.len() > 4096
         || name.contains(['\\', ':', '\0'])
@@ -85,7 +100,8 @@ impl Paths {
         if !self.exact.insert(name.to_owned()) {
             return Err("Duplicate ZIP entry".into());
         }
-        let n = self.counts.entry(name.to_lowercase()).or_default();
+        let disk = portable_member(name);
+        let n = self.counts.entry(disk.to_lowercase()).or_default();
         *n += 1;
         let dir = match (*n, old) {
             (1, true) => root.join("files"),
@@ -93,7 +109,7 @@ impl Paths {
             (_, true) => root.join("case-variants").join(n.to_string()),
             (_, false) => root.join(".pulseapk/case-variants").join(n.to_string()),
         };
-        Ok(dir.join(name))
+        Ok(dir.join(disk.as_ref()))
     }
 }
 fn signature(name: &str) -> bool {
@@ -153,7 +169,7 @@ fn decode_selected(
             continue;
         }
         let name = f.name()?.into_owned();
-        safe(&name)?;
+        safe(&portable_member(&name))?;
         if signature(&name) {
             continue;
         }
@@ -198,6 +214,11 @@ fn decode_selected(
             } else if data.starts_with(&[3, 0, 8, 0]) {
                 let xml = link::decode(&data).map_err(|e| format!("{name} decode: {e}"))?;
                 File::create_new(dest)?.write_all(xml.as_bytes())?;
+                // Optimized APKs can strip definitions required to recompile
+                // custom attributes. Retain the exact original binary XML.
+                let original = original_xml(root, &name);
+                fs::create_dir_all(original.parent().unwrap())?;
+                File::create_new(original)?.write_all(&data)?;
                 Kind::Xml
             } else if name == "AndroidManifest.xml" {
                 return Err("Expected binary Android manifest".into());
@@ -307,6 +328,12 @@ fn plain_folder(root: &Path) -> Result<Project> {
     })
 }
 
+fn original_xml(root: &Path, name: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    root.join(".pulseapk/axml")
+        .join(format!("{:x}", Sha256::digest(name.as_bytes())))
+}
+
 fn build(root: &Path, output: &Path) -> Result<()> {
     check_tree(root, 0)?;
     let old = legacy(root);
@@ -336,7 +363,7 @@ fn build(root: &Path, output: &Path) -> Result<()> {
     let mut zip = ZipWriter::new(io::BufWriter::new(File::create_new(output)?));
     let mut paths = Paths::default();
     for Entry { name, stored, kind } in p.entries {
-        safe(&name)?;
+        safe(&portable_member(&name))?;
         if signature(&name) {
             return Err("Unexpected signature entry".into());
         }
@@ -358,9 +385,20 @@ fn build(root: &Path, output: &Path) -> Result<()> {
                 io::copy(&mut File::open(path)?, &mut zip)?;
             }
             Kind::Xml => {
-                let binary = linker
-                    .compile(&fs::read_to_string(path)?)
-                    .map_err(|e| format!("{name}: {e}"))?;
+                let source = fs::read_to_string(path)?;
+                let original = original_xml(root, &name);
+                let binary = if original.is_file() {
+                    let bytes = fs::read(original)?;
+                    (link::decode(&bytes).as_deref().ok() == Some(source.as_str())).then_some(bytes)
+                } else {
+                    None
+                };
+                let binary = match binary {
+                    Some(bytes) => bytes,
+                    None => linker
+                        .compile(&source)
+                        .map_err(|e| format!("{name}: {e}"))?,
+                };
                 zip.write_all(&binary)?;
             }
             Kind::Table if name == "resources.arsc" => {
@@ -492,6 +530,97 @@ mod tests {
         let out = tmp.path().join("old.apk");
         build(&old, &out)?;
         assert_eq!(ZipArchive::new(File::open(out)?)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn fdroid_unchanged_xml_preserves_bytes_and_edits_override_cache() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("sample.apk");
+        let key = "AndroidManifest.xml";
+        let bytes = link::Linker::new()?.compile(r#"<manifest package="org.example.before" />"#)?;
+        let mut z = ZipWriter::new(File::create_new(&input)?);
+        z.start_file(key, SimpleFileOptions::default())?;
+        z.write_all(&bytes)?;
+        z.finish()?;
+        let root = dir.path().join("decoded");
+        decode(&input, &root, true, false)?;
+        for edited in [false, true] {
+            if edited {
+                let source = fs::read_to_string(root.join(key))?;
+                fs::write(
+                    root.join(key),
+                    source.replace("org.example.before", "org.example.after"),
+                )?;
+            }
+            let output = dir.path().join(format!("{edited}.apk"));
+            build(&root, &output)?;
+            let mut zip = ZipArchive::new(File::open(output)?)?;
+            let mut data = Vec::new();
+            zip.by_name(key)?.read_to_end(&mut data)?;
+            if edited {
+                assert!(link::decode(&data)?.contains("org.example.after"));
+            } else {
+                assert_eq!(data, bytes);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fdroid_portable_roundtrip() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let input = tmp.path().join("modules.apk");
+        let module = "META-INF/org.fdroid.fdroid.libs:download.kotlin_module";
+        let literal = "META-INF/org.fdroid.fdroid.libs%3Adownload.kotlin_module";
+        let mut z = ZipWriter::new(File::create_new(&input)?);
+        for key in ["AndroidManifest.xml", module, literal] {
+            z.start_file(key, SimpleFileOptions::default())?;
+            z.write_all(key.as_bytes())?;
+        }
+        z.finish()?;
+        let root = tmp.path().join("decoded");
+        decode(&input, &root, false, false)?;
+        assert_eq!(fs::read_to_string(root.join(literal))?, module);
+        fs::write(root.join(literal), b"changed")?;
+        let out = tmp.path().join("out.apk");
+        build(&root, &out)?;
+        let mut zip = ZipArchive::new(File::open(out)?)?;
+        assert_eq!(io::read_to_string(zip.by_name(module)?)?, "changed");
+        assert_eq!(io::read_to_string(zip.by_name(literal)?)?, literal);
+        for key in [
+            "C:/app",
+            "assets/file:stream",
+            "META-INF/../a:b.kotlin_module",
+            "META-INF/a:b/c.kotlin_module",
+        ] {
+            assert!(safe(&portable_member(key)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "PULSE_FDROID_APK points to F-Droid 2.0.3"]
+    fn fdroid_full_decode_build() -> Result<()> {
+        let input = PathBuf::from(std::env::var_os("PULSE_FDROID_APK").unwrap());
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("decoded");
+        decode(&input, &root, true, true)?;
+        let out = tmp.path().join("out.apk");
+        build(&root, &out)?;
+        let mut original = ZipArchive::new(File::open(input)?)?;
+        let mut rebuilt = ZipArchive::new(File::open(out)?)?;
+        for suffix in ["download", "index"] {
+            let name = format!("META-INF/org.fdroid.fdroid.libs:{suffix}.kotlin_module");
+            let bytes = fs::read(root.join(portable_member(&name).as_ref()))?;
+            let read = |zip: &mut ZipArchive<File>| -> Result<Vec<u8>> {
+                let mut data = Vec::new();
+                zip.by_name(&name)?.read_to_end(&mut data)?;
+                Ok(data)
+            };
+            assert_eq!(read(&mut original)?, bytes);
+            assert_eq!(read(&mut rebuilt)?, bytes);
+        }
         Ok(())
     }
 

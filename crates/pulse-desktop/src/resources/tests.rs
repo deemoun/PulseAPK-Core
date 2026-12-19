@@ -1831,3 +1831,70 @@ async fn release_explorer_frames() {
         }
     }
 }
+
+#[test]
+fn fdroid_metadata_is_a_zip_key() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    for (i, name) in [
+        "META-INF/org.fdroid.fdroid.libs:download.kotlin_module",
+        "META-INF/../a:b.kotlin_module",
+        "assets/a:stream",
+        "C:/test",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = dir.path().join(format!("test{i}.apk"));
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for (key, data) in [("AndroidManifest.xml", manifest()), (*name, vec![1, 2, 3])] {
+            z.start_file(key, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(&data).unwrap();
+        }
+        z.finish().unwrap();
+        let result = reader::run(path, Job::Load, Control::default());
+        if i == 0 {
+            result.unwrap();
+        } else {
+            assert!(result.is_err(), "{name}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "PULSE_FDROID_APK points to F-Droid 2.0.3"]
+fn fdroid_explorer_and_sign() {
+    use pulse_platform::project::repack;
+    let path = PathBuf::from(std::env::var_os("PULSE_FDROID_APK").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("copy.apk");
+    let signed = dir.path().join("signed.apk");
+    reader::run(path.clone(), Job::Load, Control::default()).unwrap();
+    repack::write(
+        &path,
+        &output,
+        &repack::fingerprint(&path).unwrap(),
+        Default::default(),
+        || true,
+    )
+    .unwrap();
+    pulse_dex::ApkSigner::ephemeral()
+        .unwrap()
+        .sign(&output, &signed)
+        .unwrap();
+    reader::run(signed.clone(), Job::Load, Control::default()).unwrap();
+    for suffix in ["download", "index"] {
+        let name = format!("META-INF/org.fdroid.fdroid.libs:{suffix}.kotlin_module");
+        reader::run(
+            path.clone(),
+            Job::File(name.clone(), None),
+            Control::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            assets::read(&path, &name).unwrap(),
+            assets::read(&signed, &name).unwrap()
+        );
+    }
+}

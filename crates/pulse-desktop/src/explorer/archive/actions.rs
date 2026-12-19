@@ -199,7 +199,8 @@ pub(super) fn resolve(zip: &mut Archive, key: &str) -> Result<Data> {
     Err("ResourceMissing".into())
 }
 
-fn relative(name: &str) -> Result<&Path> {
+fn relative(name: &str) -> Result<std::path::PathBuf> {
+    let name = pulse_platform::project::portable_member(name);
     if name.split('/').any(|c| {
         c.is_empty()
             || matches!(c, "." | "..")
@@ -208,7 +209,7 @@ fn relative(name: &str) -> Result<&Path> {
     }) {
         return Err("ZipUnsafe".into());
     }
-    Ok(Path::new(name))
+    Ok(Path::new(name.as_ref()).to_owned())
 }
 pub(super) fn extract(
     mut zip: Archive,
@@ -271,7 +272,8 @@ pub(super) fn extract(
     let out = if folder {
         temp.keep().join(relative(name.trim_end_matches('/'))?)
     } else {
-        let base = relative(name)?.file_name().unwrap();
+        let path = relative(name)?;
+        let base = path.file_name().unwrap();
         let target = dest.join(base);
         let mut input = File::open(temp.path().join(base)).map_err(err)?;
         let mut output = File::create_new(&target).map_err(|e| {
