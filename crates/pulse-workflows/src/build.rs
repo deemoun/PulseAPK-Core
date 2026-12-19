@@ -161,6 +161,7 @@ async fn build_inner(
         .map_err(|e| e.to_string())?;
     let dir = staging.path();
     let apk = if prepared {
+        let _ = log.try_send("• Build · In-App\n".into());
         let out = dir.join("repacked.apk");
         tokio::fs::copy(&project, &out)
             .await
@@ -169,13 +170,29 @@ async fn build_inner(
             return Err("Cancelled".into());
         }
         out
-    } else if pulse_platform::project::native(&project) {
+    } else if !s.use_apktool
+        && !pulse_platform::project::native(&project)
+        && project.join("apktool.yml").is_file()
+        && !project.join("AndroidManifest.xml").is_file()
+    {
+        return Err("ApktoolDisabled".into());
+    } else if pulse_platform::project::build_engine(&project, s.use_apktool)
+        .is_some_and(|e| e != pulse_platform::project::BuildEngine::Apktool)
+    {
         let out = dir.join("rebuilt.apk");
-        pulse_platform::project::run(project, out.clone(), None, &log, cancel).await?;
+        pulse_platform::project::run_with_mode(
+            project,
+            out.clone(),
+            None,
+            s.dex_mode,
+            &log,
+            cancel,
+        )
+        .await?;
         out
     } else {
         let build = plan(&s, Job::Build, &project, dir)?.remove(0);
-        let _ = log.try_send("• Build\n".into());
+        let _ = log.try_send("• Build · Apktool\n".into());
         pulse_platform::execute(&build.command, &log, cancel)
             .await
             .map_err(|e| format!("Build: {e}"))?;

@@ -51,6 +51,8 @@ fn embedded_catalogs() {
             "SettingsHelp",
             "DecodeHeading",
             "DecodeHelp",
+            "DexBuildMode",
+            "DexModeHelp",
             "SigningHeading",
             "SigningHelp",
             "LocalKey",
@@ -154,6 +156,7 @@ fn embedded_catalogs() {
             "SignerDisabled",
             "UpdateKeyMismatch",
             "ApktoolDisabled",
+            "ApktoolOff",
             "AppTitle",
             "SupportWork",
             "ThemeModeLight",
@@ -448,6 +451,8 @@ fn in_app_signing_and_localized_version() {
             "NativeApk",
             "LocalHelp",
             "DecodeHelp",
+            "DexBuildMode",
+            "DexModeHelp",
             "UberDebugKey",
         ] {
             if i != 0 {

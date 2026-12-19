@@ -459,7 +459,7 @@ fn real_resource_edit() {
     );
     let preview = inspect::run(
         &path,
-        inspect::Mode::Build(None, None),
+        inspect::Mode::Build(None, None, Default::default()),
         &bulk,
         &Default::default(),
         &Control::default(),

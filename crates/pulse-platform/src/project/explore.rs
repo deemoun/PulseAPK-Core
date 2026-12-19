@@ -273,6 +273,13 @@ impl Index {
 impl Index {
     /// Assemble only DEX members containing edited classes, keeping their original version.
     pub fn replacements(&self, edits: &Edits) -> Result<super::repack::Changes> {
+        self.replacements_with_mode(edits, Default::default())
+    }
+    pub fn replacements_with_mode(
+        &self,
+        edits: &Edits,
+        mode: pulse_core::DexMode,
+    ) -> Result<super::repack::Changes> {
         let mut changed = super::repack::Changes::new();
         let mut dexes = std::collections::BTreeSet::new();
         for (&id, text) in edits {
@@ -299,15 +306,49 @@ impl Index {
                 .filter(|(_, c)| c.dex == dex)
                 .collect::<Vec<_>>();
             classes.sort_by_key(|(_, c)| c.ordinal);
-            let sources = classes
-                .into_iter()
-                .map(|(i, _)| edits.get(&i).cloned().map_or_else(|| self.source(i), Ok))
-                .collect::<Result<Vec<_>>>()?;
-            let bytes = pulse_dex::BuildOptions {
+            let options = pulse_dex::BuildOptions {
                 version: Some(self.versions[dex]),
                 ..Default::default()
-            }
-            .assemble(&sources)?;
+            };
+            let source = |i: usize| edits.get(&i).cloned().map_or_else(|| self.source(i), Ok);
+            let bytes = if mode == pulse_core::DexMode::Fast {
+                let sources = classes
+                    .into_iter()
+                    .map(|(i, _)| source(i))
+                    .collect::<Result<Vec<_>>>()?;
+                options.assemble(&sources)?
+            } else {
+                // Keep small edits in memory. Spill one class at a time once
+                // Balanced reaches PulseDEX's 96 MiB directory threshold.
+                let mut pending = Vec::new();
+                let mut size = 0usize;
+                let mut dir = None;
+                let mut ordinal = 0;
+                for (i, _) in classes {
+                    let text = source(i)?;
+                    size = size.saturating_add(text.len());
+                    pending.push(text);
+                    if mode == pulse_core::DexMode::LowMemory || size >= 96 * 1024 * 1024 {
+                        if dir.is_none() {
+                            dir = Some(tempfile::tempdir()?);
+                        }
+                        if let Some(tmp) = &dir {
+                            for text in pending.drain(..) {
+                                fs::write(tmp.path().join(format!("{ordinal:010}.smali")), text)?;
+                                ordinal += 1;
+                            }
+                        }
+                    }
+                }
+                if let Some(tmp) = dir {
+                    let out = tmp.path().join("classes.dex");
+                    options.build_with_mode(tmp.path(), &out, super::policy(mode))?;
+                    fs::read(out)?
+                } else {
+                    options.assemble(&pending)?
+                }
+            };
+            pulse_dex::verify_dex(&bytes)?;
             changed.insert(self.dex_names[dex].clone(), std::sync::Arc::new(bytes));
         }
         Ok(changed)
@@ -399,6 +440,13 @@ mod tests {
         assert!(text.contains("Ldemo/A;"));
         let root = tmp.path().join("decoded");
         let edits = Edits::from([(0, text.replace(".class public ", ".class public final "))]);
+        let reference = index.replacements_with_mode(&edits, pulse_core::DexMode::Fast)?;
+        for mode in [
+            pulse_core::DexMode::Balanced,
+            pulse_core::DexMode::LowMemory,
+        ] {
+            assert_eq!(reference, index.replacements_with_mode(&edits, mode)?);
+        }
         index.prepare(&apk, &root, &edits)?;
         let out = tmp.path().join("out.apk");
         super::super::build(&root, &out)?;

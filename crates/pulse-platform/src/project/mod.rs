@@ -9,8 +9,33 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
+mod apktool;
 pub mod explore;
 mod link;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildEngine {
+    InApp,
+    Imported,
+    Apktool,
+}
+
+pub fn build_engine(root: &Path, enabled: bool) -> Option<BuildEngine> {
+    if native(root) {
+        Some(BuildEngine::InApp)
+    } else if root.join("apktool.yml").is_file() {
+        if enabled {
+            Some(BuildEngine::Apktool)
+        } else if root.join("AndroidManifest.xml").is_file() {
+            Some(BuildEngine::Imported)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 pub mod repack;
 pub mod splits;
 /// Decode one Android binary XML document with the same namespace handling as project export.
@@ -253,8 +278,8 @@ fn extract(f: impl Read, path: &Path, size: u64) -> Result<()> {
 }
 // A plain extracted APK has no entry index. Include APK payload paths only,
 // so unrelated files in the chosen folder never become part of the app.
-fn plain_folder(root: &Path) -> Result<Project> {
-    fn collect(root: &Path, dir: &Path, entries: &mut Vec<Entry>) -> Result<()> {
+fn plain_folder(root: &Path, linked: bool) -> Result<Project> {
+    fn collect(root: &Path, dir: &Path, entries: &mut Vec<Entry>, linked: bool) -> Result<()> {
         for entry in dir.read_dir()? {
             let path = entry?.path();
             let name = path
@@ -263,6 +288,14 @@ fn plain_folder(root: &Path) -> Result<Project> {
                 .ok_or("Invalid filename")?
                 .replace(std::path::MAIN_SEPARATOR, "/");
             let leaf = path.file_name().unwrap().to_string_lossy();
+            if linked
+                && matches!(
+                    name.as_str(),
+                    "res" | "AndroidManifest.xml" | "resources.arsc"
+                )
+            {
+                continue;
+            }
             if leaf.starts_with('.') || signature(&name) {
                 continue;
             }
@@ -293,7 +326,7 @@ fn plain_folder(root: &Path) -> Result<Project> {
                 if name == "res/values" || name.starts_with("res/values-") {
                     return Err("Missing .pulseapk resource table. Keep the hidden folder with decoded values.".into());
                 }
-                collect(root, &path, entries)?;
+                collect(root, &path, entries, linked)?;
                 continue;
             }
             if dir == root
@@ -321,7 +354,7 @@ fn plain_folder(root: &Path) -> Result<Project> {
         Ok(())
     }
     let mut entries = vec![];
-    collect(root, root, &mut entries)?;
+    collect(root, root, &mut entries, linked)?;
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Project {
         version: 2,
@@ -335,21 +368,91 @@ fn original_xml(root: &Path, name: &str) -> PathBuf {
         .join(format!("{:x}", Sha256::digest(name.as_bytes())))
 }
 
+fn policy(mode: pulse_core::DexMode) -> pulse_dex::BuildMode {
+    match mode {
+        pulse_core::DexMode::Fast => pulse_dex::BuildMode::Fast,
+        pulse_core::DexMode::Balanced => pulse_dex::BuildMode::Balanced,
+        pulse_core::DexMode::LowMemory => pulse_dex::BuildMode::LowMemory,
+    }
+}
+
+#[cfg(test)]
 fn build(root: &Path, output: &Path) -> Result<()> {
+    build_mode(root, output, Default::default(), None)
+}
+
+fn build_mode(
+    root: &Path,
+    output: &Path,
+    mode: pulse_core::DexMode,
+    log: Option<&mpsc::Sender<String>>,
+) -> Result<()> {
     check_tree(root, 0)?;
     let old = legacy(root);
     let index = root.join(if old { LEGACY } else { MARKER });
+    let imported = !index.is_file() && root.join("apktool.yml").is_file();
+    let scratch = tempfile::tempdir_in(output.parent().unwrap())?;
+    let meta = imported
+        .then(|| apktool::Metadata::read(root))
+        .transpose()?;
+    let linked = meta
+        .as_ref()
+        .map(|info| info.resources(root, scratch.path()))
+        .transpose()?
+        .flatten();
     let p: Project = if index.is_file() {
         serde_json::from_reader(File::open(index)?)?
     } else {
-        plain_folder(root)?
+        plain_folder(root, linked.is_some())?
     };
-    if !matches!(p.version, 1 | 2) || !p.entries.iter().any(|e| e.name == "AndroidManifest.xml") {
+    if !matches!(p.version, 1 | 2)
+        || (linked.is_none() && !p.entries.iter().any(|e| e.name == "AndroidManifest.xml"))
+    {
         return Err("Invalid PulseAPK project".into());
     }
-    let scratch = tempfile::tempdir_in(output.parent().unwrap())?;
+    let dex_options = pulse_dex::BuildOptions {
+        strict: std::env::var_os("PULSE_DEX_STRICT").is_some(),
+        ..Default::default()
+    };
+    let progress = |name: &str, phase: &str| {
+        if let Some(tx) = log {
+            let _ = tx.try_send(format!("• {name} · {phase}\n"));
+        }
+    };
+    let mut entries = p.entries;
+    // Stage generated shards separately. Additional shards can follow the
+    // numbered inputs, and must go through the usual ZIP collision checks.
+    let staged = scratch.path().join("dex");
+    if let Some(info) = &meta
+        && entries.iter().any(|e| dex(&e.name))
+    {
+        fs::create_dir(&staged)?;
+        // Do not silently discard noncanonical raw DEX names that the
+        // Apktool importer would ignore (e.g. classes01.dex).
+        for entry in entries.iter().filter(|e| dex(&e.name)) {
+            let n = &entry.name[7..entry.name.len() - 4];
+            if !n.is_empty() && (n.starts_with('0') || !n.parse::<u32>().is_ok_and(|i| i >= 2)) {
+                return Err(format!("Invalid Apktool DEX name: {}", entry.name).into());
+            }
+        }
+        entries.retain(|e| !dex(&e.name));
+        pulse_dex::ApktoolFolder::open(root)?.build_with_mode(
+            dex_options,
+            policy(mode),
+            |name, data| {
+                File::create_new(staged.join(name))?.write_all(data)?;
+                progress(name, "PulseDEX");
+                entries.push(Entry {
+                    name: name.to_owned(),
+                    stored: info.stored(name) || root.join(name).is_file(),
+                    kind: Kind::Dex,
+                });
+                Ok(())
+            },
+        )?;
+    }
     let mut linker = link::Linker::new()?;
-    let compiled = if p.entries.iter().any(|e| matches!(e.kind, Kind::Table)) {
+    let compiled = if entries.iter().any(|e| matches!(e.kind, Kind::Table)) {
         Some(table::build(root, &linker)?)
     } else {
         None
@@ -363,7 +466,11 @@ fn build(root: &Path, output: &Path) -> Result<()> {
     }
     let mut zip = ZipWriter::new(io::BufWriter::new(File::create_new(output)?));
     let mut paths = Paths::default();
-    for Entry { name, stored, kind } in p.entries {
+    if let Some(info) = &meta {
+        info.payload(root, linked, &mut zip, &mut paths.exact)?;
+    }
+    for Entry { name, stored, kind } in entries {
+        let stored = stored || meta.as_ref().is_some_and(|info| info.stored(&name));
         safe(&portable_member(&name))?;
         if signature(&name) {
             return Err("Unexpected signature entry".into());
@@ -409,12 +516,18 @@ fn build(root: &Path, output: &Path) -> Result<()> {
                 zip.write_all(&strings::build(fs::read(path)?, root)?)?
             }
             Kind::Dex if dex(&name) => {
-                let out = scratch.path().join(&name);
-                pulse_dex::BuildOptions {
-                    strict: std::env::var_os("PULSE_DEX_STRICT").is_some(),
-                    ..Default::default()
-                }
-                .build(smali(root, &name), &out)?;
+                let out = if imported {
+                    staged.join(&name)
+                } else {
+                    let out = scratch.path().join(&name);
+                    dex_options.build_with_mode_and_progress(
+                        smali(root, &name),
+                        &out,
+                        policy(mode),
+                        |phase| progress(&name, phase),
+                    )?;
+                    out
+                };
                 io::copy(&mut File::open(out)?, &mut zip)?;
             }
             _ => return Err("Invalid PulseAPK entry type".into()),
@@ -452,10 +565,34 @@ pub async fn run(
     log: &mpsc::Sender<String>,
     cancel: &mut oneshot::Receiver<()>,
 ) -> std::result::Result<(), String> {
+    run_with_mode(input, output, options, Default::default(), log, cancel).await
+}
+
+pub async fn run_with_mode(
+    input: PathBuf,
+    output: PathBuf,
+    options: Option<(bool, bool)>,
+    mode: pulse_core::DexMode,
+    log: &mpsc::Sender<String>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> std::result::Result<(), String> {
+    let progress = log.clone();
+    if options.is_none() {
+        let engine = if !native(&input) && input.join("apktool.yml").is_file() {
+            if input.join("resources.arsc").is_file() {
+                "In-App (apktool.yml)"
+            } else {
+                "In-App + AAPT2 (apktool.yml)"
+            }
+        } else {
+            "In-App"
+        };
+        let _ = log.try_send(format!("• Build · {engine} · PulseDEX {mode:?}\n"));
+    }
     run_native(
         move || match options {
             Some((res, src)) => decode(&input, &output, res, src),
-            None => build(&input, &output),
+            None => build_mode(&input, &output, mode, Some(&progress)),
         },
         log,
         cancel,
@@ -504,6 +641,33 @@ mod tests {
         assert!(signature("META-INF/CERT.rSa"));
         assert!(!signature("META-INF/services/example"));
     }
+    #[test]
+    fn modern_dex_headers_survive_native_rebuild() -> Result<()> {
+        for version in [40, 41] {
+            let dir = tempfile::tempdir()?;
+            let src = dir.path().join("original.apk");
+            let bytes = pulse_dex::BuildOptions {
+                version: Some(version),
+                strict: true,
+            }
+            .assemble(&[".class public LDemo;\n.super Ljava/lang/Object;\n"])?;
+            let mut zip = ZipWriter::new(File::create_new(&src)?);
+            zip.start_file("AndroidManifest.xml", SimpleFileOptions::default())?;
+            zip.write_all(&[3, 0, 8, 0])?;
+            zip.start_file("classes.dex", SimpleFileOptions::default())?;
+            zip.write_all(&bytes)?;
+            zip.finish()?;
+            let folder = dir.path().join("decoded");
+            decode_selected(&src, &folder, false, false, |_| true)?;
+            let out = dir.path().join("rebuilt.apk");
+            build_mode(&folder, &out, pulse_core::DexMode::LowMemory, None)?;
+            let index = explore::Index::open(&out)?;
+            assert_eq!(index.version(0), Some(version));
+            assert!(index.source(0)?.contains("LDemo;"));
+        }
+        Ok(())
+    }
+
     #[test]
     fn build_plain_and_legacy_folders() -> Result<()> {
         let tmp = tempfile::tempdir()?;

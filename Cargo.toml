@@ -10,7 +10,7 @@ publish = false
 
 [workspace.dependencies]
 pulse-inspect = { version = "=1.0.0", default-features = false, features = ["full"] }
-pulse-dex = { version = "=1.1.0", default-features = false }
+pulse-dex = { version = "=1.2.0", default-features = false }
 pulse-core = { path = "crates/pulse-core" }
 pulse-platform = { path = "crates/pulse-platform" }
 pulse-workflows = { path = "crates/pulse-workflows" }

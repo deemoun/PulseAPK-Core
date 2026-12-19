@@ -73,7 +73,7 @@ Follow the selected class in the package tree and scroll through classes without
 
 ## Get started
 
-PulseAPK 3.3 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://docs.rs/pulse-dex/1.1.0/pulse_dex/) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
+The 3.4 development build uses [PulseDEX 1.2.0](https://docs.rs/pulse-dex/1.2.0/pulse_dex/) directly. In Settings, choose **Balanced** (default), **Fast** or **LowMemory** for in-app DEX builds and Smali edits. Normal in-app decoding, rebuilding and signing work without Java, .NET or the Android SDK. Importing decoded Apktool resources requires Android SDK AAPT2.
 
 ### Download a build
 
@@ -178,7 +178,7 @@ Switch to **Smali** and click **Edit**. Preview replacements, review the **Local
 
 With these settings, the output is `Workspace/build/Calculator.apk` and `Workspace/build/Calculator_signed.apk`. The original stays intact. If signing fails, you can retry from **Sign APK** using the unsigned build.
 
-In-app decoding and rebuilding are still experimental. Test the result on a device or emulator. For an existing folder containing `apktool.yml`, enable **Apktool (Java)** in Settings. Both Apktool and the optional Uber APK Signer require Java.
+In-app decoding and rebuilding are still experimental. Test the result on a device or emulator. With **Apktool (Java)** disabled, Build APK can import standard `apktool.yml` folders. Decoded resources require Android SDK Build-Tools (AAPT2) and an installed SDK platform. See [compatibility notes](RUST_DESKTOP.md). Both Apktool and the optional Uber APK Signer require Java.
 
 ### Make a version or label change
 

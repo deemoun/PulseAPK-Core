@@ -176,7 +176,11 @@ impl App {
             }
             // Recompute instead of reopening a cached report after Smali edits.
             self.resources.close_tool();
-            let mode = Mode::Build(self.session.clone(), self.explorer.resource_inputs());
+            let mode = Mode::Build(
+                self.session.clone(),
+                self.explorer.resource_inputs(),
+                self.settings.dex_mode,
+            );
             return self.resources.analyse(&self.apk, mode);
         }
         let hint = self.tr("ResQuery").to_owned();

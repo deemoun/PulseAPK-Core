@@ -205,6 +205,7 @@ enum Msg {
     KeyPassword(pulse_core::Password),
 
     Apktool(bool),
+    DexMode(pulse_core::DexMode),
     Name(String),
     Reveal,
     BuildIssues(Arc<Vec<(String, String)>>),
@@ -406,12 +407,12 @@ impl App {
                 if self.project.is_empty() {
                     return None;
                 }
-                if pulse_platform::project::native(path) {
-                    "In-App"
-                } else if path.join("apktool.yml").is_file() {
-                    "Apktool"
-                } else {
-                    return None;
+                use pulse_platform::project::{BuildEngine, build_engine};
+                match build_engine(path, self.settings.use_apktool)? {
+                    BuildEngine::InApp => "In-App",
+                    BuildEngine::Apktool => "Apktool",
+                    BuildEngine::Imported if path.join("resources.arsc").is_file() => "In-App",
+                    BuildEngine::Imported => "In-App + AAPT2",
                 }
             }
             Job::Sign
@@ -1095,6 +1096,7 @@ impl App {
                     k.key_password = value
                 }
             }
+            Msg::DexMode(mode) => self.settings.dex_mode = mode,
             Msg::Apktool(value) => self.settings.use_apktool = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::FixtureEnabled(on) => self.settings.frida_fixture_debug = on,
@@ -2244,24 +2246,28 @@ impl App {
                         }
                         if job == Job::Build {
                             let engine = self.engine(Job::Build);
-                            let disabled = engine == Some("Apktool") && !s.use_apktool;
+                            let disabled = !s.use_apktool
+                                && !self.project.is_empty()
+                                && std::path::Path::new(&self.project)
+                                    .join("apktool.yml")
+                                    .is_file();
                             let mut actions = row![].align_y(iced::Center).spacing(10);
                             if let Some(name) = engine {
                                 actions = actions.push(Self::engine_badge(name));
+                            }
+                            if disabled {
+                                actions = actions.push(text(self.tr("ApktoolOff")).size(13));
                             }
                             body = body.push(
                                 actions.push(
                                     button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
                                         .padding([11, 24])
                                         .on_press_maybe(
-                                            (idle && !disabled && !self.project.is_empty())
+                                            (idle && engine.is_some())
                                                 .then_some(Msg::Start(Job::Build)),
                                         ),
                                 ),
                             );
-                            if disabled {
-                                body = body.push(text(self.tr("ApktoolDisabled")).size(14));
-                            }
                         }
                     }
                     Job::Decode => {
@@ -2689,7 +2695,11 @@ mod tests {
         std::fs::write(dir.path().join("apktool.yml"), "").unwrap();
         assert_eq!(app.engine(Job::Build), Some("Apktool"));
         let _ = app.update(Msg::Apktool(false));
-        assert_eq!(app.engine(Job::Build), Some("Apktool"));
+        assert_eq!(app.engine(Job::Build), Some("In-App + AAPT2"));
+        std::fs::write(dir.path().join("resources.arsc"), []).unwrap();
+        assert_eq!(app.engine(Job::Build), Some("In-App"));
+        std::fs::remove_file(dir.path().join("AndroidManifest.xml")).unwrap();
+        assert_eq!(app.engine(Job::Build), None);
         let _ = app.update(Msg::Signing(Signing::Java));
         assert_eq!(app.engine(Job::Sign), Some("Uber APK Signer"));
     }

@@ -490,3 +490,47 @@ async fn patch_folder_modes() {
         assert!(result.signed.unwrap().is_none());
     }
 }
+
+#[tokio::test]
+#[ignore = "requires PULSE_APKTOOL_FOLDER and an Android SDK for decoded resources"]
+async fn imported_apktool_folder() {
+    let root = PathBuf::from(std::env::var_os("PULSE_APKTOOL_FOLDER").unwrap());
+    use pulse_core::DexMode;
+    let mut baseline = None;
+    for mode in [DexMode::Balanced, DexMode::Fast, DexMode::LowMemory] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = mpsc::channel(128);
+        let (_keep, cancel) = oneshot::channel();
+        let settings = Settings {
+            use_apktool: false,
+            dex_mode: mode,
+            apktool_path: "missing.jar".into(),
+            sign_apk: false,
+            ..Default::default()
+        };
+        let result = pulse_workflows::build::build(
+            settings,
+            root.clone(),
+            tmp.path().to_owned(),
+            String::new(),
+            tx,
+            cancel,
+        )
+        .await;
+        let mut log = String::new();
+        while let Some(s) = rx.recv().await {
+            log.push_str(&s)
+        }
+        assert!(log.contains("Build · In-App"), "{log}");
+        assert!(log.contains(&format!("PulseDEX {mode:?}")), "{log}");
+        let apk = result.unwrap().unsigned;
+        let index = pulse_platform::project::explore::Index::open(&apk).unwrap();
+        let classes: Vec<_> = index
+            .classes
+            .iter()
+            .map(|class| class.name.clone())
+            .collect();
+        assert!(!classes.is_empty());
+        assert_eq!(&classes, baseline.get_or_insert_with(|| classes.clone()));
+    }
+}
