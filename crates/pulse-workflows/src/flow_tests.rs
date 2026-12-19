@@ -18,9 +18,17 @@ fn source(root: &Path) -> PathBuf {
     fs::create_dir_all(dir.join("assets")).unwrap();
     fs::write(dir.join("AndroidManifest.xml"), r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.pulse.demo" android:versionCode="7" android:versionName="1.0"><uses-sdk android:minSdkVersion="23"/><application android:label="Demo"/></manifest>"#).unwrap();
     fs::write(dir.join("assets/message.txt"), "original").unwrap();
-    // Opaque payloads exercise the keep-DEX path without parsing DEX.
-    fs::write(dir.join("classes.dex"), b"primary").unwrap();
-    fs::write(dir.join("classes2.dex"), b"secondary").unwrap();
+    // Keep both real DEX payloads intact through signing and verification.
+    fs::write(
+        dir.join("classes.dex"),
+        include_bytes!("../../pulse-platform/tests/fixtures/Ordinary.dex").as_slice(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("classes2.dex"),
+        include_bytes!("../../pulse-platform/tests/fixtures/Meadow.dex").as_slice(),
+    )
+    .unwrap();
     dir
 }
 
@@ -114,8 +122,14 @@ async fn patch_updates_manifest_and_keeps_both_dex_files() {
         .find(|n| n.has_tag_name("application"))
         .unwrap();
     assert_eq!(app.attribute((ns, "label")), Some("QA & Test"));
-    assert_eq!(fs::read(dir.join("classes.dex")).unwrap(), b"primary");
-    assert_eq!(fs::read(dir.join("classes2.dex")).unwrap(), b"secondary");
+    assert_eq!(
+        fs::read(dir.join("classes.dex")).unwrap(),
+        include_bytes!("../../pulse-platform/tests/fixtures/Ordinary.dex").as_slice()
+    );
+    assert_eq!(
+        fs::read(dir.join("classes2.dex")).unwrap(),
+        include_bytes!("../../pulse-platform/tests/fixtures/Meadow.dex").as_slice()
+    );
 }
 
 #[tokio::test]

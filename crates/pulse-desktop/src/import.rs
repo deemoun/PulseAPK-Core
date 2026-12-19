@@ -17,6 +17,23 @@ use std::{
 pub(super) const EXTENSIONS: &[&str] = &[
     "apk", "apkx", "xapk", "apks", "apkm", "aab", "aar", "jar", "obb", "dex",
 ];
+pub(super) fn format_badge(ext: &str) -> Element<'static, Msg> {
+    let color = match ext {
+        "APK" => iced::Color::from_rgb8(41, 189, 147),
+        "AAB" | "APKS" => iced::Color::from_rgb8(103, 159, 248),
+        "DEX" | "JAR" | "AAR" => iced::Color::from_rgb8(240, 167, 62),
+        _ => iced::Color::from_rgb8(169, 126, 246),
+    };
+    container(text(ext.to_owned()).size(12).font(BOLD))
+        .padding([3, 7])
+        .style(move |_| container::Style {
+            background: Some(color.into()),
+            text_color: Some(iced::Color::BLACK),
+            border: iced::border::rounded(5),
+            ..Default::default()
+        })
+        .into()
+}
 pub(super) fn bundle(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| EXTENSIONS[1..].iter().any(|s| ext.eq_ignore_ascii_case(s)))
@@ -187,7 +204,11 @@ impl App {
                         state.notice = Some(path.display().to_string());
                         self.reveal = path.parent().map(Path::to_owned);
                     }
-                    Ok(Outcome::Selection(selected)) => state.selected = selected,
+                    Ok(Outcome::Selection(selected, msg)) => {
+                        state.selected = selected;
+                        state.notice = Some(msg);
+                    }
+                    Ok(Outcome::Summary(msg)) => state.notice = Some(msg),
                     Ok(Outcome::Installed) => state.notice = Some(format!("✓ {}", self.serial)),
                     Ok(Outcome::Skip) => (),
                     Err(key) => state.error = Some(key),
@@ -247,12 +268,27 @@ impl App {
         base: Element<'a, Msg>,
     ) -> Element<'a, Msg> {
         let name = state.path.file_name().unwrap_or_default().to_string_lossy();
-        let mut content = column![text(explorer::short(&name, 52)).size(21).font(BOLD)].spacing(12);
+        let format = state
+            .path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_uppercase();
+        let mut content = column![
+            row![
+                format_badge(&format),
+                text(explorer::short(&name, 46)).size(19).font(BOLD)
+            ]
+            .spacing(8)
+            .align_y(iced::Center)
+        ]
+        .spacing(12);
         if let Some(key) = state.error {
             content = content.push(text(self.tr(key)).style(iced::widget::text::danger));
         }
         if let Some(msg) = &state.notice {
-            content = content.push(text(msg.as_str()).size(13));
+            content =
+                content.push(container(scrollable(text(msg.as_str()).size(13))).max_height(112));
         }
         if state.writing || state.parts.is_none() && state.error.is_none() {
             content = content.push(text(self.tr("Reading")));
@@ -265,6 +301,9 @@ impl App {
                     .selected
                     .iter()
                     .filter_map(|&n| parts.get(n))
+                    .chain(parts.iter().filter(|e| {
+                        catalog::ext(&state.path, "xapk") && catalog::ext(Path::new(&e.name), "obb")
+                    }))
                     .map(|e| e.name.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -311,21 +350,29 @@ impl App {
                         .push(button(self.tr("BackCode")).on_press(Msg::Import(Event::Back)));
                 }
                 if !catalog {
-                    content = content.push(text(self.tr("BundleHint")).size(14));
+                    let size = parts.iter().map(|e| e.size as f64).sum::<f64>() / 1048576.;
+                    content = content.push(
+                        text(format!("{} · {:.1} MiB", self.tr("BundleHint"), size)).size(13),
+                    );
                     let count = state.selected.len();
                     let mut bar = row![
                         text(format!("✓ {count}")),
+                        button(self.tr("OverviewApk")).on_press(run(Op::Overview)),
+                        button(self.tr("MergeSigned"))
+                            .on_press_maybe((count >= 2).then_some(run(Op::Signed))),
+                        button(self.tr("ExportUniversal"))
+                            .on_press_maybe((count > 0).then_some(run(Op::Universal))),
                         button(self.tr("SplitMerge"))
                             .on_press_maybe((count >= 2).then_some(run(Op::Merge))),
                         button(self.tr("DeviceMatch")).on_press(run(Op::Auto)),
                         button(self.tr("InstallApp"))
-                            .on_press_maybe((count >= 2).then_some(Msg::Import(Event::Confirm)))
+                            .on_press_maybe((count >= 1).then_some(Msg::Import(Event::Confirm)))
                     ]
                     .spacing(7)
                     .align_y(iced::Center);
-                    if catalog::ext(&state.path, "xapk") {
+                    if parts.iter().any(|e| e.index.is_some()) {
                         bar = bar.push(
-                            button(self.tr("RepackXapk"))
+                            button(text(format!("{} {format}", self.tr("RepackArchive"))))
                                 .on_press_maybe((count == 1).then_some(run(Op::Repack))),
                         )
                     }

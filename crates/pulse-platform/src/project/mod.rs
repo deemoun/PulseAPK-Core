@@ -10,6 +10,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use zip::{CompressionMethod as Method, ZipArchive, ZipWriter, write::SimpleFileOptions};
 mod apktool;
+pub mod audit;
 pub mod explore;
 mod link;
 
@@ -493,7 +494,7 @@ fn build_mode(
                 io::copy(&mut File::open(path)?, &mut zip)?;
             }
             Kind::Xml => {
-                let source = fs::read_to_string(path)?;
+                let source = fs::read_to_string(&path)?;
                 let original = original_xml(root, &name);
                 let binary = if original.is_file() {
                     let bytes = fs::read(original)?;
@@ -505,7 +506,7 @@ fn build_mode(
                     Some(bytes) => bytes,
                     None => linker
                         .compile(&source)
-                        .map_err(|e| format!("{name}: {e}"))?,
+                        .map_err(|e| format!("{}: {e}", path.display()))?,
                 };
                 zip.write_all(&binary)?;
             }
@@ -520,12 +521,9 @@ fn build_mode(
                     staged.join(&name)
                 } else {
                     let out = scratch.path().join(&name);
-                    dex_options.build_with_mode_and_progress(
-                        smali(root, &name),
-                        &out,
-                        policy(mode),
-                        |phase| progress(&name, phase),
-                    )?;
+                    audit::assemble(&smali(root, &name), &out, mode, dex_options, |phase| {
+                        progress(&name, phase)
+                    })?;
                     out
                 };
                 io::copy(&mut File::open(out)?, &mut zip)?;

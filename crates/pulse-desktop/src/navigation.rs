@@ -222,6 +222,7 @@ impl App {
         self.select_confirmed(value)
     }
     pub(crate) fn select_confirmed(&mut self, value: String) -> Task<Msg> {
+        self.build_panel = Default::default();
         if value != self.apk {
             if !self.save_editor() {
                 return Task::none();
@@ -269,29 +270,39 @@ impl App {
         } else {
             name
         };
-        let open = button(
-            column![
-                row![
-                    icon(design::OPEN_FILE),
-                    text(self.tr("OpenApk")).size(15).font(MEDIUM),
-                    space().width(Fill),
-                    text(self.keys.chord("O")).size(12)
-                ]
-                .spacing(9)
-                .align_y(iced::Center),
-                text(if name.is_empty() {
-                    hint.to_owned()
-                } else {
-                    explorer::short(hint, 34)
-                })
-                .size(13)
+        let mut details = row![].spacing(6).align_y(iced::Center);
+        if !name.is_empty()
+            && let Some(Ok(info)) = &self.overview.result
+        {
+            details = details
+                .push(import::format_badge("APK"))
+                .push(
+                    text(explorer::short(hint, 15))
+                        .size(12)
+                        .width(Fill)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .push(text(format!("{:.1} MiB", info.data.size as f64 / 1048576.)).size(12));
+        } else {
+            details = details.push(text(explorer::short(hint, 34)).size(13));
+        }
+        let picker = column![
+            row![
+                icon(design::OPEN_FILE),
+                text(self.tr("OpenApk")).size(15).font(MEDIUM),
+                space().width(Fill),
+                text(self.keys.chord("O")).size(12)
             ]
-            .spacing(7),
-        )
-        .width(Fill)
-        .padding(if tight { 6 } else { 12 })
-        .style(design::secondary)
-        .on_press_maybe(idle.then_some(Msg::Browse(Field::Apk)));
+            .spacing(9)
+            .align_y(iced::Center),
+            details
+        ]
+        .spacing(5);
+        let open = button(picker)
+            .width(Fill)
+            .padding(if tight { 6 } else { 12 })
+            .style(design::secondary)
+            .on_press_maybe(idle.then_some(Msg::Browse(Field::Apk)));
         if name.is_empty() {
             open.into()
         } else {

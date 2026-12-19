@@ -31,7 +31,9 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ### 3.4.0 (in development)
 
-[Browse archives and libraries](RUST_DESKTOP.md#import-packages-and-libraries-in-340), inspect standalone DEX, merge configuration splits, install selected APK sets and repack XAPK. Universal AAB conversion uses an optional local copy of bundletool.
+[Browse archives and libraries](RUST_DESKTOP.md#import-packages-and-libraries-in-340), inspect standalone DEX, match splits to a device, merge and sign configuration splits, install XAPK expansion files and repack APKX, XAPK, APKS or APKM archives. Universal AAB conversion uses an optional local copy of bundletool.
+
+Validate an in-app build before saving, reuse unchanged Smali folders and compare the resulting DEX files with the selected APK. See the [local stress test](benchmarks/pulseapk-3.4.0/README.md) for coverage and limits.
 
 ### 3.3.1
 
@@ -100,7 +102,7 @@ From the repository root, run **`./run.sh`** on macOS or Linux, or **`.\run.cmd`
 
 ## Choose your starting point
 
-Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK remembers the active tab, selected files, output folders and editor position across restarts.
+Drop an APK onto the window or choose **Open File** in the sidebar. PulseAPK remembers the active tab, selected files, output folders and editor position across restarts.
 
 | What you want to do | Where to start |
 | --- | --- |
@@ -212,7 +214,7 @@ On macOS, replace **Ctrl** with **⌘**.
 
 | Action | Shortcut |
 | --- | --- |
-| Open APK / decoded folder | Ctrl+O / Ctrl+Shift+O |
+| Open File / decoded folder | Ctrl+O / Ctrl+Shift+O |
 | Quick open in Explore Code | Ctrl+P |
 | Filter classes / find in code | Ctrl+F / Ctrl+Shift+F |
 | Go to line / next match | Ctrl+G / F3 |

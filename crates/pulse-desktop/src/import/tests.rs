@@ -282,7 +282,15 @@ async fn real_formats() {
     );
     let src = dir.join("sample.apks");
     let entries = archive::scan(&src).unwrap();
-    let selected = operations::suggest(&entries, ("arm64-v8a".into(), "en-US".into(), 480))
+    let (details, ids) = operations::inspect(
+        &src,
+        &entries,
+        Some((("arm64-v8a".into(), "en-US".into(), 480), 35)),
+        &stop,
+    )
+    .unwrap();
+    println!("{details}");
+    let selected = ids
         .into_iter()
         .map(|i| entries[i].clone())
         .collect::<Vec<_>>();
@@ -290,6 +298,29 @@ async fn real_formats() {
     let out = operations::merge(&src, &selected, tmp.path(), &stop).unwrap();
     assert!(pulse_platform::project::overview::read(&out).unwrap().dex > 0);
     assert!(operations::merge(&src, &selected, tmp.path(), &stop).is_err());
+    if std::env::var_os("PULSE_TEST_MERGE_SIGN").is_some() {
+        let result = jobs::merge_signed(
+            src.clone(),
+            selected.clone(),
+            tmp.path().to_owned(),
+            Settings {
+                use_uber_signer: false,
+                use_uber_debug_key: false,
+                ..Default::default()
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .unwrap();
+        pulse_platform::project::audit::verify(&result, true).unwrap();
+        println!("Merge and sign verified");
+    }
+    let signed = tmp.path().join("checked.apk");
+    pulse_dex::ApkSigner::ephemeral()
+        .unwrap()
+        .sign(&out, &signed)
+        .unwrap();
+    pulse_platform::project::audit::verify(&signed, true).unwrap();
     if let Some(target) = std::env::var_os("PULSE_SIGNED_MERGE") {
         let target = PathBuf::from(target);
         assert!(!target.exists());
@@ -415,4 +446,134 @@ async fn nested_jar_and_obb_return_to_filtered_parent() {
         assert_eq!(state.filter, inner);
         assert!(!temp.exists());
     }
+}
+
+#[test]
+#[ignore = "PULSE_STRESS_LIST lists 20 distinct APK paths"]
+fn stress_twenty() {
+    use pulse_platform::project::{explore::Index, splits};
+    let list = fs::read_to_string(std::env::var_os("PULSE_STRESS_LIST").unwrap()).unwrap();
+    let mut packages = BTreeSet::new();
+    let stop = AtomicBool::new(false);
+    for (i, line) in list.lines().enumerate() {
+        let start = std::time::Instant::now();
+        let input = Path::new(line);
+        let part = splits::identity(input).unwrap();
+        assert!(packages.insert(part.package.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        let ext = ["apk", "xapk", "apkx", "apkm", "apks"][i % 5];
+        let index = Index::open(input).unwrap();
+        let count = index.classes.len();
+        assert!(count > 0);
+        index.source(0).unwrap();
+        if ext != "apk" {
+            let path = dir.path().join(format!("sample.{ext}"));
+            let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            zip.start_file(
+                "renamed.apk",
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+            std::io::copy(&mut fs::File::open(input).unwrap(), &mut zip).unwrap();
+            zip.finish().unwrap();
+            let entries = archive::scan(&path).unwrap();
+            assert!(
+                operations::inspect(&path, &entries, None, &stop)
+                    .unwrap()
+                    .0
+                    .contains(&part.package)
+            );
+            let out = operations::repack(&path, &entries[0], input, dir.path(), &stop).unwrap();
+            let extracted =
+                archive::extract(&out, &archive::scan(&out).unwrap()[0], dir.path(), &stop)
+                    .unwrap();
+            assert_eq!(splits::identity(&extracted).unwrap(), part);
+            assert_eq!(
+                pulse_platform::project::repack::fingerprint(input).unwrap(),
+                pulse_platform::project::repack::fingerprint(&extracted).unwrap()
+            );
+        }
+        println!(
+            "CORPUS {} {} {} {}",
+            part.package,
+            ext,
+            count,
+            start.elapsed().as_millis()
+        );
+    }
+    assert_eq!(packages.len(), 20);
+}
+
+#[tokio::test]
+#[ignore = "Requires a disposable PULSE_INSTALL_EMULATOR and signed Google sample set"]
+async fn isolated_xapk() {
+    use pulse_platform::device;
+    let serial = std::env::var("PULSE_INSTALL_EMULATOR").unwrap();
+    assert!(serial.starts_with("emulator-"));
+    let root = PathBuf::from(std::env::var_os("PULSE_SPLIT_DIR").unwrap());
+    let settings = Settings {
+        is_device_tools_enabled: true,
+        adb_path: std::env::var("PULSE_ADB").unwrap(),
+        ..Default::default()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("demo.xapk");
+    let files = [
+        "base",
+        "en",
+        "xxhdpi",
+        "assets",
+        "assets-xxhdpi",
+        "java",
+        "java-xxhdpi",
+    ]
+    .map(|s| fs::read(root.join(format!("{s}.apk"))).unwrap());
+    let names = (0..files.len())
+        .map(|i| format!("part-{i}.apk"))
+        .collect::<Vec<_>>();
+    let mut list = names
+        .iter()
+        .zip(&files)
+        .map(|(n, data)| (n.as_str(), data.as_slice()))
+        .collect::<Vec<_>>();
+    let obb = "main.1.com.google.android.samples.dynamicfeatures.ondemand.obb";
+    list.push((obb, b"PulseAPK expansion test"));
+    fs::write(&file, pack(&list)).unwrap();
+    let parts = Arc::new(archive::scan(&file).unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let (_, matched) = operations::inspect(
+        &file,
+        &parts,
+        Some((("arm64-v8a".into(), "en-US".into(), 480), 35)),
+        &stop,
+    )
+    .unwrap();
+    assert_eq!(matched.len(), 3);
+    let work = jobs::Work {
+        file,
+        parts,
+        selected: (0..7).collect(),
+        serial: serial.clone(),
+        settings: settings.clone(),
+        stop,
+    };
+    assert!(matches!(
+        work.run(Op::Install).await.unwrap(),
+        Outcome::Installed
+    ));
+    let out = std::process::Command::new(settings.adb_path)
+        .args([
+            "-s",
+            &serial,
+            "exec-out",
+            "cat",
+            &format!(
+                "/sdcard/Android/obb/com.google.android.samples.dynamicfeatures.ondemand/{obb}"
+            ),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"PulseAPK expansion test");
+    assert!(!device::obb_name("dev.test", "main.1.dev.other.obb"));
 }

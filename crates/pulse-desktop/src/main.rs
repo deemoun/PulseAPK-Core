@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod bindings;
+mod build_ui;
 mod clearable;
 mod debugger;
 mod design;
@@ -208,6 +209,7 @@ enum Msg {
     DexMode(pulse_core::DexMode),
     Name(String),
     Reveal,
+    BuildAction(build_ui::Action),
     BuildIssues(Arc<Vec<(String, String)>>),
     Built(Result<pulse_workflows::build::BuildResult, String>),
     Sources(bool),
@@ -304,6 +306,7 @@ struct App {
     script_support: Option<bool>,
     patch: pulse_workflows::patch::Options,
     name: String,
+    build_panel: build_ui::Panel,
     reveal: Option<PathBuf>,
     unsigned: String,
     folder: String,
@@ -383,6 +386,7 @@ impl App {
             script_support: None,
             patch: Default::default(),
             name: "rebuilt.apk".into(),
+            build_panel: Default::default(),
             reveal: None,
             unsigned: String::new(),
             folder: String::new(),
@@ -677,6 +681,9 @@ impl App {
     fn drain(&mut self) {
         if let Some(job) = self.running.as_mut() {
             while let Ok(chunk) = job.log.try_recv() {
+                if chunk.starts_with("• ") {
+                    self.build_panel.stage = chunk.trim().chars().take(86).collect();
+                }
                 self.console.push_str(&chunk)
             }
             let cut = self
@@ -688,6 +695,7 @@ impl App {
 
     fn finish_running(&mut self) {
         self.drain();
+        self.build_panel.stage.clear();
         if let Some(job) = self.running.take() {
             let elapsed = job.started.elapsed();
             let time = if elapsed.as_secs() == 0 {
@@ -977,8 +985,15 @@ impl App {
                 self.resources.show_issues(&issues);
                 self.page = Page::Resources;
             }
+            Msg::BuildAction(action) => return self.build_action(action),
             Msg::Built(result) => {
+                let elapsed = self
+                    .running
+                    .as_ref()
+                    .map(|r| r.started.elapsed())
+                    .unwrap_or_default();
                 self.finish_running();
+                self.record_build(&result, elapsed);
                 self.status = match result {
                     Ok(result) => {
                         if self.page == Page::Resources {
@@ -1519,6 +1534,7 @@ impl App {
                 self.console_filter.clear();
                 self.status = self.tr("Running").into();
                 self.reveal = None;
+                self.build_panel = Default::default();
                 if job == Job::Patch {
                     return Task::perform(
                         pulse_workflows::patch::patch_with_options(
@@ -2255,18 +2271,30 @@ impl App {
                             if let Some(name) = engine {
                                 actions = actions.push(Self::engine_badge(name));
                             }
+                            if engine.is_some() && engine != Some("Apktool") {
+                                actions =
+                                    actions.push(self.mode_selector()).push(
+                                        button(self.tr("ValidateBuild"))
+                                            .style(design::secondary)
+                                            .on_press_maybe(idle.then_some(Msg::BuildAction(
+                                                build_ui::Action::Check,
+                                            ))),
+                                    );
+                            }
                             if disabled {
                                 actions = actions.push(text(self.tr("ApktoolOff")).size(13));
                             }
                             body = body.push(
-                                actions.push(
-                                    button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
-                                        .padding([11, 24])
-                                        .on_press_maybe(
-                                            (idle && engine.is_some())
-                                                .then_some(Msg::Start(Job::Build)),
-                                        ),
-                                ),
+                                actions
+                                    .push(
+                                        button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
+                                            .padding([11, 24])
+                                            .on_press_maybe(
+                                                (idle && engine.is_some())
+                                                    .then_some(Msg::Start(Job::Build)),
+                                            ),
+                                    )
+                                    .wrap(),
                             );
                         }
                     }
@@ -2329,6 +2357,9 @@ impl App {
             column![scrollable(body).height(Fill)]
         }
         .spacing(12);
+        if let Some(panel) = self.build_card() {
+            content = content.push(panel);
+        }
         if self.running.as_ref().is_some_and(|j| j.stop.is_some()) {
             content = content.push(
                 button(

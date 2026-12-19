@@ -269,6 +269,18 @@ mod tests {
 }
 pub mod tools;
 
+pub fn show_source(file: &std::path::Path) -> std::io::Result<()> {
+    if !file.is_absolute()
+        || !file.is_file()
+        || !matches!(
+            file.extension().and_then(|e| e.to_str()),
+            Some("xml" | "smali" | "yml" | "json")
+        )
+    {
+        return Err(std::io::Error::other("Unsupported source file"));
+    }
+    open_target(file.as_os_str())
+}
 pub fn show_folder(dir: &std::path::Path) -> std::io::Result<()> {
     if !dir.is_absolute() || !dir.is_dir() {
         return Err(std::io::Error::other(

@@ -22,12 +22,12 @@ PulseAPK 3.3.1 supports F-Droid Kotlin module names containing a colon. The deco
 
 ### Import packages and libraries in 3.4.0
 
-**Open APK**, drag and drop and the launch argument accept APK, APKX, XAPK, APKS, APKM, AAB, AAR, JAR, DEX and ZIP-based OBB files. Browse one archive at a time. Search by name, page through results or export an entry into an existing folder. Previews are bounded. Export the file to read the complete contents. Opening an APK saves a separate copy and makes it the current APK. Keep that copy for session restore.
+**Open File**, drag and drop and the launch argument accept APK, APKX, XAPK, APKS, APKM, AAB, AAR, JAR, DEX and ZIP-based OBB files. Browse one archive at a time. Search by name, page through results or export an entry into an existing folder. Previews are bounded. Export the file to read the complete contents. Opening an APK saves a separate copy and makes it the current APK. Keep that copy for session restore.
 
 | Input | Operations |
 | --- | --- |
 | APKX, XAPK, APKS, APKM | Click one package to open it. Check multiple packages for merge or install. ZIP containers must be unencrypted. |
-| XAPK | Check one APK and choose **Repack XAPK**. Select a replacement APK and an output folder. The package, version code and split identity must match. For sets, sign with the same key. The new \`repacked.xapk\` preserves OBB data and adjusts numeric \`total_size\`. Vendor-specific manifests and checksums are not regenerated. |
+| Repacking | Select one APK and choose **Repack**. The replacement must match the package, version code and split identity. Sets require the same signing key. PulseAPK keeps the archive extension and OBB data and adjusts numeric XAPK `total_size`. Vendor checksums, proprietary metadata and bundletool indexes are not regenerated. |
 | AAB | Browse modules and open embedded DEX files. For a debug-signed universal APK, choose **Universal APK**, select the [official bundletool-all-1.18.3.jar](https://github.com/google/bundletool/releases/tag/1.18.3) and choose a folder. Only this conversion requires bundletool and Java. The JAR is checked against its pinned SHA-256. |
 | AAR, JAR | Browse resources and inspect JVM class fields, method names and descriptors. Click \`classes.jar\` inside an AAR to browse its contents. |
 | DEX | Search classes, view Smali or Java-like pseudocode and export either view. Standalone DEX browsing is read-only. |
@@ -35,9 +35,17 @@ PulseAPK 3.3.1 supports F-Droid Kotlin module names containing a colon. The deco
 
 **Merge unsigned** combines a signed base and its signed \`config.*\` splits, including resource variants and native libraries. It outputs \`merged-unsigned.apk\`. Sign it before installing. Dynamic features and conflicting entries require separate installation. An app may still depend on a missing feature.
 
-**Match device** suggests a base, ABI, density and language by filename using the device selected in Device Tools. This is a starting point. Review the selection and include required feature modules yourself. For **Install APK**, select at least two original signed parts and confirm the device and file list. PulseAPK uses ADB \`install-multiple -r\` and does not uninstall the existing app. Use the ordinary Device Tools screen for a single universal APK.
+**Merge & sign** uses your configured signing method and saves `merged-signed.apk`. **Export universal APK** takes a standalone APK or the entire configuration set. Select all APKs for this operation. The merged output is unsigned. Install dynamic features as separate splits.
 
-Both operations check package identity, version and signing certificates. For signatures the Rust verifier cannot handle, PulseAPK tries the installed Android SDK Build Tools \`apksigner.jar\` with Java. A failed check stops the operation. Import limits include 2,048 APK or OBB entries, 4 GiB per selection, 128 parts per set and 1 GiB per part for signature verification.
+**Match device** reads split identities and dependencies from manifests and uses the selected device’s ABI, density and locale. Review the proposal and select optional features as needed. **Install APK** checks the minimum SDK and ABI, then installs one signed APK or a signed set after confirmation. XAPK expansion files with matching package names are copied after installation. Existing OBB files are left in place. A transfer failure does not roll back the APK.
+
+Merge and installation check package identity, version and signing certificates. For signatures the Rust verifier cannot handle, PulseAPK tries the installed Android SDK Build Tools \`apksigner.jar\` with Java. A failed check stops the operation. Import limits include 2,048 APK or OBB entries, 4 GiB per selection, 128 parts per set and 1 GiB per part for signature verification.
+
+### Validate and compare builds
+
+**Validate build** performs an in-app build in a temporary folder. Choose Fast, Balanced or LowMemory on the build screen. In-app builds can reuse unchanged Smali directories within the current process. The cache holds up to 96 MiB of DEX data. LowMemory skips new cache entries.
+
+Before saving, PulseAPK checks the manifest, resource table and DEX structure. Signed outputs also undergo signature verification. The result shows elapsed time, size and DEX counts. With the original APK selected, use **DEX Diff** to compare classes and methods in the same package. These checks cannot establish runtime behavior.
 
 ### Inspect files in Explore Code
 
@@ -428,7 +436,7 @@ to stop there. Both modes are limited to the Pulse debug fixture.
 
 ## Shared APK and Smali explorer
 
-Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
+Use **Open File** in the sidebar or drop an APK anywhere in the idle window.
 Decompile, Explore Code, Resource Explorer, Patch APK, Sign APK, APK Analyser and Device Tools share that
 file. To sign a new build, choose **Use last build**. Build APK and APK
 Analyser share a decoded folder. Open an existing folder or choose
@@ -560,7 +568,7 @@ or Ctrl on Windows and Linux with the following keys.
 
 | Key | Action |
 | --- | --- |
-| O | Open APK |
+| O | Open File |
 | Shift+O | Open a decoded folder in Build APK |
 | Grave accent | Toggle the console |
 | 1–9 | Select a tab in sidebar order (2 opens Explore Code) |

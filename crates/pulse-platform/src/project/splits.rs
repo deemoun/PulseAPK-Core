@@ -10,12 +10,17 @@ fn member(z: &mut ZipArchive<File>, name: &str, max: u64) -> Result<Vec<u8>> {
     }
     Ok(b)
 }
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Identity {
     pub package: String,
     pub version: String,
     pub split: String,
     pub target: String,
+    pub requires: BTreeSet<String>,
+    pub min_sdk: u32,
+    pub feature: bool,
+    pub needs_splits: bool,
+    pub abis: BTreeSet<String>,
 }
 pub fn identity(path: &Path) -> Result<Identity> {
     let mut z = ZipArchive::new(File::open(path)?)?;
@@ -33,16 +38,58 @@ pub fn identity(path: &Path) -> Result<Identity> {
         root.attribute((android, "versionCode"))
             .ok_or("Missing version")?
     );
+    let mut abis = BTreeSet::new();
+    for i in 0..z.len() {
+        let entry = z.by_index_raw(i)?;
+        let name = entry.name()?;
+        if let Some((abi, path)) = name.strip_prefix("lib/").and_then(|n| n.split_once('/'))
+            && path.ends_with(".so")
+        {
+            abis.insert(abi.to_owned());
+        }
+    }
+    let attr = |key| {
+        root.attribute((android, key))
+            .or_else(|| root.attribute(key))
+    };
+    let requires = root
+        .children()
+        .filter(|n| n.has_tag_name("uses-split"))
+        .filter_map(|n| n.attribute((android, "name")))
+        .map(str::to_owned)
+        .collect();
+    let min_sdk = root
+        .children()
+        .find(|n| n.has_tag_name("uses-sdk"))
+        .and_then(|n| n.attribute((android, "minSdkVersion")))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
     Ok(Identity {
+        abis,
+        requires,
+        min_sdk,
+        needs_splits: attr("requiredSplitTypes").is_some_and(|s| !s.is_empty())
+            || root.descendants().any(|node| {
+                ((node == root || node.has_tag_name("application"))
+                    && matches!(
+                        node.attribute((android, "isSplitRequired")),
+                        Some("true" | "1")
+                    ))
+                    || (node.has_tag_name("meta-data")
+                        && node.attribute((android, "name"))
+                            == Some("com.android.vending.splits.required")
+                        && matches!(node.attribute((android, "value")), Some("true" | "1")))
+            }),
+        feature: matches!(attr("isFeatureSplit"), Some("true" | "1")),
         package,
         version,
         split: root.attribute("split").unwrap_or_default().into(),
-        target: root.attribute("configForSplit").unwrap_or_default().into(),
+        target: attr("configForSplit").unwrap_or_default().into(),
     })
 }
 
 // Android Build Tools can verify signing schemes unsupported by rust-apk.
-fn certificates(path: &Path) -> Result<BTreeSet<String>> {
+pub fn certificates(path: &Path) -> Result<BTreeSet<String>> {
     if let Ok(report) = apk::sign::verify(path) {
         let ids = report
             .signers()
@@ -104,7 +151,7 @@ pub fn validated(files: &[PathBuf], merge: bool) -> Result<Vec<PathBuf>> {
         .collect::<Result<Vec<_>>>()?;
     parts.sort_by(|a, b| a.0.split.cmp(&b.0.split));
     let (base, path) = parts.first().ok_or("Missing base")?;
-    if !base.split.is_empty() {
+    if !base.split.is_empty() || files.len() == 1 && base.needs_splits {
         return Err("Missing base".into());
     }
     if parts.len() > 128
@@ -123,17 +170,20 @@ pub fn validated(files: &[PathBuf], merge: bool) -> Result<Vec<PathBuf>> {
         {
             return Err("Mismatched split set".into());
         }
-        if p != path && merge && (!part.split.starts_with("config.") || !part.target.is_empty()) {
+        if p != path
+            && merge
+            && (part.feature || !part.split.starts_with("config.") || !part.target.is_empty())
+        {
             return Err("Feature split".into());
         }
         if p != path && certificates(p)? != signer {
             return Err("Mismatched certificates".into());
         }
     }
-    if parts
-        .iter()
-        .any(|(s, _)| !s.target.is_empty() && !seen.contains(s.target.as_str()))
-    {
+    if parts.iter().any(|(s, _)| {
+        (!s.target.is_empty() && !seen.contains(s.target.as_str()))
+            || s.requires.iter().any(|name| !seen.contains(name.as_str()))
+    }) {
         return Err("Missing feature".into());
     }
     Ok(parts.into_iter().map(|(_, p)| p).collect())
@@ -230,7 +280,14 @@ pub fn merge(files: &[PathBuf], output: &Path, running: impl Fn() -> bool) -> Re
         out.write_all(&bytes)?;
     }
     out.finish()?;
-    if identity(output)? != identity(&files[0])? {
+    // The merged manifest no longer requires its configuration splits, and
+    // ABI-specific splits contribute their libraries to the base.
+    let mut expected = identity(&files[0])?;
+    expected.needs_splits = false;
+    for config in &files[1..] {
+        expected.abis.extend(identity(config)?.abis);
+    }
+    if identity(output)? != expected {
         return Err("Invalid merged APK".into());
     }
     Ok(())

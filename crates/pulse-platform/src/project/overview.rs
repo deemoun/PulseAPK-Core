@@ -81,7 +81,7 @@ fn uleb(data: &mut &[u8]) -> Result<u32> {
     Err("Invalid ULEB128".into())
 }
 // method_ids includes references to other classes. Only count definitions in class_data_item.
-fn counts(bytes: &[u8]) -> Result<(u64, u64)> {
+pub(super) fn counts(bytes: &[u8]) -> Result<(u64, u64)> {
     if !bytes.starts_with(b"dex\n") {
         return Err("Invalid DEX".into());
     }

@@ -10,8 +10,21 @@ use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug, Clone)]
 pub struct BuildResult {
+    pub stats: pulse_platform::project::audit::Stats,
     pub unsigned: PathBuf,
     pub signed: Result<Option<PathBuf>, String>,
+}
+
+async fn verify_output(
+    path: &Path,
+    signed: bool,
+) -> Result<pulse_platform::project::audit::Stats, String> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        pulse_platform::project::audit::verify(&path, signed).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn suggested_name(folder: &Path) -> String {
@@ -198,6 +211,11 @@ async fn build_inner(
             .map_err(|e| format!("Build: {e}"))?;
         build.expected.ok_or("No build output configured.")?
     };
+    let _ = log.try_send("• Verify APK\n".into());
+    let stats = verify_output(&apk, false).await?;
+    if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+        return Err("Cancelled".into());
+    }
     publish(&apk, &unsigned)?;
     let _ = log.try_send(format!("\nSaved {}\n", unsigned.display()));
     let result = async {
@@ -211,6 +229,10 @@ async fn build_inner(
             let staged = dir.join("debug-signed.apk");
             pulse_platform::signing::sign(&s, unsigned.clone(), staged.clone(), &log, cancel)
                 .await?;
+            verify_output(&staged, true).await?;
+            if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+                return Err("Cancelled".into());
+            }
             publish(&staged, &signed)?;
             return Ok(Some(signed));
         }
@@ -230,11 +252,16 @@ async fn build_inner(
         if apks.next().is_some() {
             return Err("Signer produced multiple APKs.".into());
         }
+        verify_output(&file, true).await?;
+        if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            return Err("Cancelled".into());
+        }
         publish(&file, &signed)?;
         Ok(Some(signed))
     }
     .await;
     Ok(BuildResult {
+        stats,
         unsigned,
         signed: result,
     })
