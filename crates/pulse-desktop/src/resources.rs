@@ -1325,7 +1325,13 @@ impl App {
             body = body.push(text(self.tr("ResourceBusy")).size(13).style(design::muted))
         }
         if !s.notice.is_empty() {
-            body = body.push(text(short(&s.notice, 120)).size(13))
+            body = body.push(
+                if let Some(message) = crate::i18n::archive_error(self.lang(), &s.notice) {
+                    text(message).size(13).style(text::danger)
+                } else {
+                    text(short(&s.notice, 120)).size(13)
+                },
+            )
         }
         let Some(lib) = s.library() else {
             if busy {

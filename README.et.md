@@ -25,6 +25,12 @@
 
 ## Muudatused
 
+### 3.3.1
+
+Parandasime F-Droidi APK-de avamise ja uuesti koostamise. Käivitusnupu kõrval näed kasutatavat tööriista. Konsool näitab kulunud aega ja selgitab arhiivivigu täpsemalt.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Resource Explorer võimaldab sirvida Flutteri ressursse, pakette ja fonte. Võrdle tõlkeid ja pilte ning vali allkirjastatud koopiasse lisatavad muudatused.

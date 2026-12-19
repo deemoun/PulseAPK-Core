@@ -25,6 +25,12 @@
 
 ## Muutokset
 
+### 3.3.1
+
+F-Droidin APK-tiedostojen avaaminen ja uudelleenkoonti on korjattu. Käytettävä työkalu näkyy käynnistyspainikkeen vieressä. Konsoli näyttää suoritusajan ja selittää arkistovirheet selkeämmin.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Selaa Flutterin resursseja, paketteja ja fontteja Resource Explorerissa. Vertaa käännöksiä ja kuvia ja valitse allekirjoitettavaan kopioon sisällytettävät muutokset.

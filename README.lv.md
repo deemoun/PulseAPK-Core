@@ -25,6 +25,12 @@
 
 ## Izmaiņas
 
+### 3.3.1
+
+Novērstas problēmas ar F-Droid APK failu atvēršanu un atkārtotu būvēšanu. Blakus palaišanas pogai redzams izmantotais rīks. Konsole rāda izpildes laiku un skaidrāk izskaidro arhīva kļūdas.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Pārlūkojiet Flutter resursus, pakotnes un fontus rīkā Resource Explorer. Salīdziniet tulkojumus un attēlus un izvēlieties parakstītajā kopijā iekļaujamās izmaiņas.

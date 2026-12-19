@@ -252,8 +252,18 @@ enum Msg {
     Copy,
 }
 struct Running {
+    started: std::time::Instant,
     log: mpsc::Receiver<String>,
     stop: Option<oneshot::Sender<()>>,
+}
+impl Running {
+    fn new(log: mpsc::Receiver<String>, stop: Option<oneshot::Sender<()>>) -> Self {
+        Self {
+            log,
+            stop,
+            started: std::time::Instant::now(),
+        }
+    }
 }
 struct App {
     toast: Option<feedback::Toast>,
@@ -661,6 +671,20 @@ impl App {
         }
     }
 
+    fn finish_running(&mut self) {
+        self.drain();
+        if let Some(job) = self.running.take() {
+            let elapsed = job.started.elapsed();
+            let time = if elapsed.as_secs() == 0 {
+                format!("{} ms", elapsed.as_millis())
+            } else {
+                format!("{:.2} s", elapsed.as_secs_f64())
+            };
+            self.console
+                .push_str(&format!("\n{} · {time}\n", self.tr("Elapsed")));
+        }
+    }
+
     fn console_visible(&self) -> bool {
         self.console_open.unwrap_or_else(|| {
             !self.console.trim().is_empty()
@@ -915,8 +939,7 @@ impl App {
                 }
             }
             Msg::Installed(tool, result) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 self.status = match result {
                     Ok(path) => {
                         let target = match tool {
@@ -931,15 +954,13 @@ impl App {
                 }
             }
             Msg::BuildIssues(issues) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 self.status = format!("{} · {}", self.tr("ProblemsPanel"), issues.len());
                 self.resources.show_issues(&issues);
                 self.page = Page::Resources;
             }
             Msg::Built(result) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 self.status = match result {
                     Ok(result) => {
                         if self.page == Page::Resources {
@@ -1000,7 +1021,7 @@ impl App {
                         self.serial = self.devices[0].clone()
                     }
                 }
-                self.running = None;
+                self.finish_running();
                 self.status = match result {
                     Ok(Some(path)) => {
                         self.reveal = if path.is_dir() {
@@ -1024,7 +1045,7 @@ impl App {
                 self.console.push_str(&format!("\n{}\n", self.status));
             }
             Msg::Loaded(result) => {
-                self.running = None;
+                self.finish_running();
                 match result {
                     Ok(Some(report)) => {
                         self.table = table::Table::new(&report);
@@ -1176,10 +1197,7 @@ impl App {
                 let prefs = self.settings.clone();
                 let (_tx, log) = mpsc::channel(1);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.reveal = None;
                 self.status = format!("{} • {}", self.tr("DeviceToolsScreenshot"), serial);
                 return Task::perform(
@@ -1257,10 +1275,7 @@ impl App {
                 let project = PathBuf::from(&self.project);
                 let (scan_log, log) = mpsc::channel(1);
                 let (stop, mut cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.status = if scan || apk.is_some() {
                     format!("{}…", self.tr("ScanTitle"))
                 } else {
@@ -1319,7 +1334,7 @@ impl App {
                     return Task::none();
                 };
                 let (_tx, log) = mpsc::channel(1);
-                self.running = Some(Running { log, stop: None });
+                self.running = Some(Running::new(log, None));
                 self.status = self.tr("Saving").into();
                 return Task::perform(
                     async move {
@@ -1424,10 +1439,7 @@ impl App {
                 }
                 let (tx, log) = mpsc::channel(8);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.console.clear();
                 self.console_filter.clear();
                 self.status = format!(
@@ -1458,10 +1470,7 @@ impl App {
                 let apk = PathBuf::from(&self.apk);
                 let (tx, log) = mpsc::channel(128);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 let prompt = self.tr("OutputFolder");
                 return Task::perform(
                     async move {
@@ -1479,10 +1488,7 @@ impl App {
             Msg::Start(job) => {
                 let (tx, log) = mpsc::channel(128);
                 let (stop, cancel) = oneshot::channel();
-                self.running = Some(Running {
-                    log,
-                    stop: Some(stop),
-                });
+                self.running = Some(Running::new(log, Some(stop)));
                 self.console.clear();
                 self.console_filter.clear();
                 self.status = self.tr("Running").into();
@@ -2621,6 +2627,27 @@ mod tests {
     }
 
     #[test]
+    fn elapsed_is_recorded_once_even_on_cancellation() {
+        let mut app = App::new();
+        app.settings.selected_language = "en-US".into();
+        app.console.clear();
+        let (tx, log) = mpsc::channel(4);
+        tx.try_send("tool output".into()).unwrap();
+        let mut job = Running::new(log, None);
+        job.started -= Duration::from_secs(2);
+        app.running = Some(job);
+        let _ = app.update(Msg::Done(Some(Job::Decode), Err("Cancelled".into())));
+        app.finish_running();
+        assert!(app.console.contains("tool output"));
+        assert!(
+            app.console
+                .lines()
+                .any(|line| line.starts_with("Elapsed · ") && line.ends_with(" s"))
+        );
+        assert_eq!(app.console.matches("Elapsed").count(), 1);
+    }
+
+    #[test]
     fn engine_labels_follow_decompiler_folder_and_signer_independently() {
         let mut app = App::new();
         app.settings = Settings::default();
@@ -2666,10 +2693,7 @@ mod tests {
         let mut app = App::new();
         let (_tx, log) = mpsc::channel(1);
         let (stop, mut cancel) = oneshot::channel();
-        app.running = Some(Running {
-            log,
-            stop: Some(stop),
-        });
+        app.running = Some(Running::new(log, Some(stop)));
         let _ = app.update(Msg::Close);
         assert!(app.closing && app.running.is_some());
         assert_eq!(cancel.try_recv(), Ok(()));

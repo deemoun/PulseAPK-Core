@@ -170,7 +170,58 @@ fn embedded_catalogs() {
     assert_eq!(language("ar"), 8);
 }
 
+pub fn archive_error(index: usize, e: &str) -> Option<String> {
+    let key = match e {
+        "ZipUnsafe" | "Archive links are unsupported" | "Reserved APK entry .pulseapk" => {
+            "ZipUnsafe"
+        }
+        _ if e.starts_with("Unsafe archive path ") => "ZipUnsafe",
+        _ if e.ends_with("ambiguous member")
+            || e.ends_with("duplicate or overlapping ZIP members")
+            || e.ends_with("invalid ZIP name")
+            || matches!(e, "Duplicate ZIP entry" | "Duplicate entry") =>
+        {
+            "ZipAmbiguous"
+        }
+        _ if e.contains("Could not find EOCD")
+            || e.contains("Invalid zip header")
+            || e.contains("central directory header")
+            || e.contains("central directory end")
+            || e.contains("invalid Zip archive") =>
+        {
+            "ZipDamaged"
+        }
+        _ => return None,
+    };
+    let message = label(index, key);
+    Some(if let Some(path) = e.strip_prefix("Unsafe archive path ") {
+        format!("{message} {path}")
+    } else {
+        message.into()
+    })
+}
+
+#[test]
+fn archive_messages_cover_every_locale() {
+    for (i, _) in LANGUAGES.iter().enumerate() {
+        assert_eq!(
+            error(i, "invalid data: ambiguous member"),
+            label(i, "ZipAmbiguous")
+        );
+        assert_eq!(error(i, "Duplicate ZIP entry"), label(i, "ZipAmbiguous"));
+        assert_eq!(
+            error(i, "invalid Zip archive: Invalid zip header"),
+            label(i, "ZipDamaged")
+        );
+        assert!(error(i, "Unsafe archive path \"../file\"").contains("../file"));
+        assert!(archive_error(i, "unrelated").is_none());
+    }
+}
+
 pub fn error(index: usize, e: &str) -> String {
+    if let Some(message) = archive_error(index, e) {
+        return message;
+    }
     let key = match e {
         "DebugLaunch" | "DebugProject" | "DebugAsset" | "DebugOnly" | "ScriptDisabled"
         | "ScriptFixtureOnly" | "ScriptInvalid" | "StorePathError" | "StoreOpenError"

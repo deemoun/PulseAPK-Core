@@ -361,7 +361,7 @@ mod tests {
         let _ = app.update(key("3"));
         assert_eq!(app.page, Tool(Job::Build));
         let (_, log) = mpsc::channel(1);
-        app.running = Some(Running { stop: None, log });
+        app.running = Some(Running::new(log, None));
         let _ = app.update(key("2"));
         assert_eq!(app.page, Tool(Job::Build));
     }

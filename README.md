@@ -29,6 +29,12 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ## Changes
 
+### 3.3.1
+
+Fixed opening and rebuilding F-Droid APKs. Check the active engine before running a task and see elapsed time and clearer archive errors in the console.
+
+[PulseAPK 3.3.1 · Release notes](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Browse Flutter assets, package files and fonts in Resource Explorer. Search inside files, preview regex replacements and compare two Flutter APKs. Review your edits, choose whether to sign and build a copy.

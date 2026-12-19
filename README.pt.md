@@ -25,6 +25,12 @@
 
 ## Alterações
 
+### 3.3.1
+
+Corrigimos a abertura e a recompilação dos APKs do F-Droid. A ferramenta ativa aparece ao lado do botão de execução. O console mostra o tempo decorrido e explica melhor os erros do arquivo.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Explore recursos, pacotes e fontes do Flutter no Resource Explorer. Compare traduções e imagens e escolha quais alterações incluir na cópia assinada.

@@ -131,10 +131,7 @@ impl App {
         settings.sign_apk = sign;
         let (tx, log) = mpsc::channel(64);
         let (stop, cancel) = oneshot::channel();
-        self.running = Some(Running {
-            log,
-            stop: Some(stop),
-        });
+        self.running = Some(Running::new(log, Some(stop)));
         self.status = self.tr("MenuBuild").into();
         self.reveal = None;
         self.console.clear();

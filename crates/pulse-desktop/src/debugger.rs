@@ -33,10 +33,7 @@ impl App {
                 let (states, rx) = watch::channel(None);
                 let (stop, cancel) = oneshot::channel();
                 let (log, output) = mpsc::channel(32);
-                self.running = Some(Running {
-                    stop: Some(stop),
-                    log: output,
-                });
+                self.running = Some(Running::new(output, Some(stop)));
                 self.inspector = Some(Live {
                     commands,
                     states: rx,

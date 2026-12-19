@@ -1671,7 +1671,8 @@ impl App {
                 "ZipUnsafe" => self.tr("ZipUnsafe").to_owned(),
                 "FileExists" => self.tr("FileExists").to_owned(),
                 "ResourceMissing" => self.tr("ResourceMissing").to_owned(),
-                _ => format!("{}\n{err}", self.tr("ArchiveError")),
+                _ => crate::i18n::archive_error(self.lang(), err)
+                    .unwrap_or_else(|| format!("{}\n{err}", self.tr("ArchiveError"))),
             };
             body = body
                 .push(self.diagnostic_button(&message))

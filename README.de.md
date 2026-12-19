@@ -25,6 +25,12 @@
 
 ## Änderungen
 
+### 3.3.1
+
+Das Öffnen und erneute Erstellen von F-Droid-APKs wurde korrigiert. Neben der Startschaltfläche steht das verwendete Werkzeug. Die Konsole zeigt die Laufzeit und erklärt Archivfehler verständlicher.
+
+[PulseAPK 3.3.1 · EN](RELEASE_NOTES_3.3.1.md)
+
 ### 3.3.0
 
 Im Resource Explorer lassen sich Flutter-Assets, Pakete und Schriften durchsuchen. Vergleiche Übersetzungen und Bilder und wähle die Änderungen für die signierte Kopie aus.

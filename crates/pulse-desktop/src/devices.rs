@@ -48,10 +48,7 @@ impl App {
         let action = request.action;
         let (tx, log) = mpsc::channel(128);
         let (stop, cancel) = oneshot::channel();
-        self.running = Some(Running {
-            log,
-            stop: Some(stop),
-        });
+        self.running = Some(Running::new(log, Some(stop)));
         self.console.clear();
         self.console_filter.clear();
         self.status = format!("{} • {}", self.tr(action.key()), self.serial);
@@ -63,8 +60,7 @@ impl App {
     pub(super) fn device_event(&mut self, event: Event) -> Task<Msg> {
         match event {
             Event::Completed(action, result) => {
-                self.drain();
-                self.running = None;
+                self.finish_running();
                 match result {
                     Ok(apps) => {
                         if matches!(action, Action::Packages | Action::ThirdParty) {
@@ -104,10 +100,7 @@ impl App {
                 {
                     let (tx, log) = mpsc::channel(32);
                     let (stop, cancel) = oneshot::channel();
-                    self.running = Some(Running {
-                        log,
-                        stop: Some(stop),
-                    });
+                    self.running = Some(Running::new(log, Some(stop)));
                     self.device.recording = Some(Instant::now());
                     self.console.clear();
                     self.console_filter.clear();
@@ -159,7 +152,7 @@ impl App {
             Event::Detect => {
                 let path = PathBuf::from(&self.apk);
                 let (_tx, log) = mpsc::channel(1);
-                self.running = Some(Running { log, stop: None });
+                self.running = Some(Running::new(log, None));
                 self.status = self.tr("Reading").into();
                 return Task::perform(
                     async move { pulse_platform::device::detect(&path).await },
@@ -172,7 +165,7 @@ impl App {
                 }
                 self.reveal = None;
                 let (_tx, log) = mpsc::channel(1);
-                self.running = Some(Running { log, stop: None });
+                self.running = Some(Running::new(log, None));
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()

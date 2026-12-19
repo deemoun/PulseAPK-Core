@@ -184,7 +184,7 @@ mod tests {
         assert!(!app.show_prompt());
         app.menu = None;
         let (_, log) = tokio::sync::mpsc::channel(1);
-        app.running = Some(crate::Running { log, stop: None });
+        app.running = Some(crate::Running::new(log, None));
         assert!(!app.show_prompt());
         app.running = None;
         assert!(app.show_prompt());
