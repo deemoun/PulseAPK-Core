@@ -102,6 +102,7 @@ impl App {
         };
         use pulse_core::DexMode;
         let modes = [
+            ("Auto", DexMode::Auto),
             ("Fast", DexMode::Fast),
             ("Balanced", DexMode::Balanced),
             ("LowMemory", DexMode::LowMemory),

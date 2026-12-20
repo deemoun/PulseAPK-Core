@@ -577,3 +577,123 @@ async fn isolated_xapk() {
     assert_eq!(out.stdout, b"PulseAPK expansion test");
     assert!(!device::obb_name("dev.test", "main.1.dev.other.obb"));
 }
+
+#[test]
+#[ignore = "PULSE_VENDOR_LIST lists unencrypted third-party split containers"]
+fn vendor_archives() {
+    let list = fs::read_to_string(std::env::var_os("PULSE_VENDOR_LIST").unwrap()).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut failed = vec![];
+    for path in list.lines().map(Path::new) {
+        let check = || -> Result<(), &'static str> {
+            let parts = archive::scan(path)?;
+            let details = operations::inspect(path, &parts, None, &stop)?.0;
+            println!(
+                "SCAN {} {}",
+                path.display(),
+                details.lines().next().unwrap()
+            );
+            let (_, ids) = operations::inspect(
+                path,
+                &parts,
+                Some((("arm64-v8a,armeabi-v7a".into(), "en-US".into(), 480), 37)),
+                &stop,
+            )?;
+            println!("MATCH {} {}", path.display(), ids.len());
+            Ok(())
+        };
+        if let Err(e) = check() {
+            println!("FAILED {} {e}", path.display());
+            failed.push(path);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[tokio::test]
+#[ignore = "PULSE_ARCHIVE and PULSE_UI_PREVIEW for local release screenshots"]
+async fn rc_build_frames() {
+    use iced::{Pixels, Renderer, Size};
+    use iced_runtime::{
+        UserInterface,
+        core::{
+            mouse::Cursor,
+            renderer::{Headless, Style},
+        },
+    };
+    let folder = PathBuf::from(std::env::var_os("PULSE_UI_PREVIEW").unwrap());
+    let archive = PathBuf::from(std::env::var_os("PULSE_ARCHIVE").unwrap());
+    let mut app = App::new();
+    app.session = None;
+    app.settings = Settings {
+        dex_mode: pulse_core::DexMode::Auto,
+        ..Default::default()
+    };
+    app.page = Tool(Job::Build);
+    let dir = folder.join("Calculator");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("AndroidManifest.xml"),
+        "<manifest package=\"com.example.calculator\"/>",
+    )
+    .unwrap();
+    app.project = dir.display().to_string();
+    app.name = "Calculator.apk".into();
+    let mut renderer = Renderer::new(design::UI, Pixels(16.));
+    let theme = design::selected(&app.settings.theme_mode);
+    for name in ["build", "archives"] {
+        if name == "archives" {
+            app.page = Tool(Job::Decode);
+            app.project.clear();
+            let task = app.open_bundle(archive.clone());
+            send(&mut app, task).await;
+            let state = app.import.as_mut().unwrap();
+            let entries = state.parts.as_ref().unwrap();
+            let (_, selected) = operations::inspect(
+                &archive,
+                entries,
+                Some((("arm64-v8a".into(), "en-US".into(), 480), 35)),
+                &state.token,
+            )
+            .unwrap();
+            state.selected = selected;
+            assert_eq!(app.recent_apks.first().unwrap(), archive.to_str().unwrap());
+        }
+        for (locale, _) in i18n::LANGUAGES {
+            app.settings.selected_language = locale.into();
+            for (w, h) in [(1024, 600), (1360, 840)] {
+                let _ = app.update(Msg::WindowWidth(w as f32));
+                let size = Size::new(w as f32, h as f32);
+                let mut ui =
+                    UserInterface::build(app.view(), size, Default::default(), &mut renderer);
+                let _ = ui.update(
+                    &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                        std::time::Instant::now(),
+                    ))],
+                    Cursor::Unavailable,
+                    &mut renderer,
+                    &mut iced_runtime::core::clipboard::Null,
+                    &mut vec![],
+                );
+                ui.draw(
+                    &mut renderer,
+                    &theme,
+                    &Style {
+                        text_color: theme.palette().text,
+                    },
+                    Cursor::Unavailable,
+                );
+                let pixels = renderer.screenshot(Size::new(w, h), 1., theme.palette().background);
+                assert_eq!(pixels.len(), (w * h * 4) as usize);
+                ::image::save_buffer(
+                    folder.join(format!("{name}-{locale}-{w}.png")),
+                    &pixels,
+                    w,
+                    h,
+                    ::image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        }
+    }
+}

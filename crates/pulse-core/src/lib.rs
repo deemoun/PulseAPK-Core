@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum DexMode {
+    Auto,
     Fast,
     LowMemory,
     #[default]

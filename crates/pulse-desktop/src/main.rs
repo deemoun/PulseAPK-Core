@@ -306,6 +306,8 @@ struct App {
     script_support: Option<bool>,
     patch: pulse_workflows::patch::Options,
     name: String,
+    build_history: Vec<build_ui::Record>,
+    history_open: bool,
     build_panel: build_ui::Panel,
     reveal: Option<PathBuf>,
     unsigned: String,
@@ -386,6 +388,8 @@ impl App {
             script_support: None,
             patch: Default::default(),
             name: "rebuilt.apk".into(),
+            build_history: vec![],
+            history_open: false,
             build_panel: Default::default(),
             reveal: None,
             unsigned: String::new(),
@@ -2261,6 +2265,7 @@ impl App {
                             body = body.push(self.sign_controls())
                         }
                         if job == Job::Build {
+                            body = body.push(self.build_tools());
                             let engine = self.engine(Job::Build);
                             let disabled = !s.use_apktool
                                 && !self.project.is_empty()

@@ -35,6 +35,10 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 Validate an in-app build before saving, reuse unchanged Smali folders and compare the resulting DEX files with the selected APK. See the [local stress test](benchmarks/pulseapk-3.4.0/README.md) for coverage and limits.
 
+**Auto** picks a DEX build mode from available memory. Open **History** on the Build APK screen to review the last twelve runs and export a JSON report. Recent files now include archives.
+
+[![Selecting split APKs in Send Files to TV](images/desktop/archives.png)](images/desktop/archives.png)
+
 ### 3.3.1
 
 Fixed opening and rebuilding F-Droid APKs. Check the active engine before running a task and see elapsed time and clearer archive errors in the console.
@@ -75,7 +79,7 @@ Follow the selected class in the package tree and scroll through classes without
 
 ## Get started
 
-The 3.4 development build uses [PulseDEX 1.2.0](https://docs.rs/pulse-dex/1.2.0/pulse_dex/) directly. In Settings, choose **Balanced** (default), **Fast** or **LowMemory** for in-app DEX builds and Smali edits. Normal in-app decoding, rebuilding and signing work without Java, .NET or the Android SDK. Importing decoded Apktool resources requires Android SDK AAPT2.
+The 3.4 development build uses [PulseDEX 1.2.0](https://docs.rs/pulse-dex/1.2.0/pulse_dex/) directly. In Settings, choose **Auto**, **Balanced** (default), **Fast** or **LowMemory** for in-app DEX builds and Smali edits. Normal in-app decoding, rebuilding and signing work without Java, .NET or the Android SDK. Importing decoded Apktool resources requires Android SDK AAPT2.
 
 ### Download a build
 

@@ -66,6 +66,7 @@ pub(super) struct State {
     notice: Option<String>,
     confirm: Option<String>,
     origin: Option<(Arc<tempfile::TempDir>, PathBuf, Parts, String, usize)>,
+    phase: Option<Op>,
     installing: bool,
     writing: bool,
 }
@@ -92,6 +93,7 @@ impl App {
             notice: None,
             confirm: None,
             origin: None,
+            phase: None,
             installing: false,
             writing: false,
         });
@@ -163,6 +165,7 @@ impl App {
                 {
                     return Task::none();
                 }
+                state.phase = Some(op);
                 state.installing = matches!(op, Op::Install);
                 state.writing = true;
                 state.error = None;
@@ -181,6 +184,7 @@ impl App {
                 });
             }
             Event::Finish(token, result) if Arc::ptr_eq(&token, &state.token) => {
+                state.phase = None;
                 state.installing = false;
                 state.writing = false;
                 match result {
@@ -215,7 +219,13 @@ impl App {
                 }
             }
             Event::List(token, result) if Arc::ptr_eq(&token, &state.token) => match result {
-                Ok(parts) => state.parts = Some(parts),
+                Ok(parts) => {
+                    let path = state.path.display().to_string();
+                    self.recent_apks.retain(|s| s != &path);
+                    self.recent_apks.insert(0, path);
+                    self.recent_apks.truncate(10);
+                    state.parts = Some(parts)
+                }
                 Err(e) => state.error = Some(e),
             },
             Event::Choose(i) if !state.writing => {
@@ -287,11 +297,35 @@ impl App {
             content = content.push(text(self.tr(key)).style(iced::widget::text::danger));
         }
         if let Some(msg) = &state.notice {
-            content =
-                content.push(container(scrollable(text(msg.as_str()).size(13))).max_height(112));
+            content = content.push(
+                container(scrollable(text(msg.as_str()).size(13).style(
+                    if msg.starts_with('✓') {
+                        iced::widget::text::success
+                    } else {
+                        iced::widget::text::default
+                    },
+                )))
+                .max_height(112)
+                .padding(6)
+                .style(design::panel),
+            );
         }
         if state.writing || state.parts.is_none() && state.error.is_none() {
-            content = content.push(text(self.tr("Reading")));
+            let phase = match state.phase {
+                Some(Op::Install) => "InstallApp",
+                Some(Op::Auto) => "DeviceMatch",
+                Some(Op::Merge) => "SplitMerge",
+                Some(Op::Signed) => "MergeSigned",
+                Some(Op::Universal) => "ExportUniversal",
+                Some(Op::Repack) => "RepackArchive",
+                Some(Op::Overview) => "OverviewApk",
+                _ => "Reading",
+            };
+            content = content.push(
+                container(text(format!("• {} …", self.tr(phase))).size(14))
+                    .padding(8)
+                    .style(design::panel),
+            );
         } else if let Some(parts) = &state.parts {
             let is_dex = catalog::ext(&state.path, "dex");
             let catalog = catalog::is_catalog(&state.path);
@@ -357,15 +391,22 @@ impl App {
                     let count = state.selected.len();
                     let mut bar = row![
                         text(format!("✓ {count}")),
-                        button(self.tr("OverviewApk")).on_press(run(Op::Overview)),
+                        button(self.tr("OverviewApk"))
+                            .style(design::secondary)
+                            .on_press(run(Op::Overview)),
                         button(self.tr("MergeSigned"))
                             .on_press_maybe((count >= 2).then_some(run(Op::Signed))),
                         button(self.tr("ExportUniversal"))
+                            .style(design::secondary)
                             .on_press_maybe((count > 0).then_some(run(Op::Universal))),
                         button(self.tr("SplitMerge"))
+                            .style(design::secondary)
                             .on_press_maybe((count >= 2).then_some(run(Op::Merge))),
-                        button(self.tr("DeviceMatch")).on_press(run(Op::Auto)),
+                        button(self.tr("DeviceMatch"))
+                            .style(design::secondary)
+                            .on_press(run(Op::Auto)),
                         button(self.tr("InstallApp"))
+                            .style(design::secondary)
                             .on_press_maybe((count >= 1).then_some(Msg::Import(Event::Confirm)))
                     ]
                     .spacing(7)
@@ -373,6 +414,7 @@ impl App {
                     if parts.iter().any(|e| e.index.is_some()) {
                         bar = bar.push(
                             button(text(format!("{} {format}", self.tr("RepackArchive"))))
+                                .style(design::secondary)
                                 .on_press_maybe((count == 1).then_some(run(Op::Repack))),
                         )
                     }
@@ -410,7 +452,7 @@ impl App {
                         );
                 }
                 content = content.push(bar);
-                let mut list = Column::new().spacing(5);
+                let mut list = Column::new().spacing(4);
                 if total == 0 {
                     list = list.push(text(self.tr("TreeEmpty")).size(14));
                 }
@@ -446,7 +488,7 @@ impl App {
                     item = item.push(
                         button(line)
                             .width(Fill)
-                            .padding(9)
+                            .padding([6, 9])
                             .style(design::secondary)
                             .on_press(select),
                     );
@@ -466,8 +508,8 @@ impl App {
                 button(self.tr("Cancel"))
                     .on_press_maybe((!state.installing).then_some(Msg::Import(Event::Cancel)))
             ]))
-        .width(740)
-        .padding(20)
+        .width(800)
+        .padding(16)
         .style(design::panel);
         let overlay = container(scrollable(container(panel).center_x(Fill)))
             .center(Fill)

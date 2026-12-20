@@ -56,6 +56,8 @@ struct Session {
     page: usize,
     #[serde(default)]
     recent_apks: Vec<String>,
+    #[serde(default)]
+    builds: Vec<crate::build_ui::Record>,
     apk: String,
     project: String,
     unsigned: String,
@@ -170,6 +172,7 @@ impl App {
         self.explorer.prefs = state.bookmark.prefs;
         self.explorer.browser.zoom = state.bookmark.zoom.clamp(-3, 12);
         self.rail = state.rail;
+        self.build_history = state.builds.into_iter().take(12).collect();
         self.recent_apks = state
             .recent_apks
             .into_iter()
@@ -293,6 +296,7 @@ impl App {
         let state = Session {
             keys: self.keys.clone(),
             recent_apks: self.recent_apks.clone(),
+            builds: self.build_history.clone(),
             apk: self.apk.clone(),
             project: self.project.clone(),
             unsigned: self.unsigned.clone(),

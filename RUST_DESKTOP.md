@@ -43,9 +43,13 @@ Merge and installation check package identity, version and signing certificates.
 
 ### Validate and compare builds
 
-**Validate build** performs an in-app build in a temporary folder. Choose Fast, Balanced or LowMemory on the build screen. In-app builds can reuse unchanged Smali directories within the current process. The cache holds up to 96 MiB of DEX data. LowMemory skips new cache entries.
+**Validate build** performs an in-app build in a temporary folder. Choose Auto, Fast, Balanced or LowMemory on the build screen. Auto estimates available memory when starting work. Below 3 GiB it selects LowMemory. At 8 GiB or above it selects Fast. Otherwise it selects Balanced, including when no estimate is available. In-app builds can reuse unchanged Smali directories within the current process. The cache holds up to 96 MiB of DEX data. LowMemory skips new cache entries.
 
 Before saving, PulseAPK checks the manifest, resource table and DEX structure. Signed outputs also undergo signature verification. The result shows elapsed time, size and DEX counts. With the original APK selected, use **DEX Diff** to compare classes and methods in the same package. These checks cannot establish runtime behavior.
+
+**Clear DEX cache** releases the in-process cache. It leaves project files intact. New decoded projects keep original secondary DEX files under `.pulseapk/original-dex`. If PulseDEX cannot resolve a field type, the builder can recover an unchanged secondary DEX by verifying and decoding it again and comparing the source tree. Edited files still require a successful assembly. When a native DEX overflows its reference limit, the builder can generate additional DEX files for apps targeting a minimum of Android 5.0 or newer.
+
+**History** keeps the last twelve build outcomes in the local session. **Export build report** writes JSON with names, times, signing status, diagnostics and the current DEX diff if one is displayed. Review reports for local paths and identifiers before sharing. Clear history to remove those entries from the next session save. Use **Install APK** on a signed result to review the selected device and confirm installation.
 
 ### Inspect files in Explore Code
 

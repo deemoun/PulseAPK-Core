@@ -13,6 +13,8 @@ mod apktool;
 pub mod audit;
 pub mod explore;
 mod link;
+#[cfg(test)]
+mod release_matrix;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildEngine {
@@ -222,6 +224,11 @@ fn decode_selected(
             let path = scratch.path().join(&name);
             extract(&mut f, &path, size)?;
             pulse_dex::decode(&path, smali(root, &name))?;
+            if name != "classes.dex" {
+                let originals = root.join(".pulseapk/original-dex");
+                fs::create_dir_all(&originals)?;
+                fs::rename(path, originals.join(&name))?;
+            }
             Kind::Dex
         } else if (manifest && name == "AndroidManifest.xml")
             || resources
@@ -369,10 +376,12 @@ fn original_xml(root: &Path, name: &str) -> PathBuf {
         .join(format!("{:x}", Sha256::digest(name.as_bytes())))
 }
 
+mod memory;
+pub use memory::resolve_mode;
 fn policy(mode: pulse_core::DexMode) -> pulse_dex::BuildMode {
     match mode {
         pulse_core::DexMode::Fast => pulse_dex::BuildMode::Fast,
-        pulse_core::DexMode::Balanced => pulse_dex::BuildMode::Balanced,
+        pulse_core::DexMode::Auto | pulse_core::DexMode::Balanced => pulse_dex::BuildMode::Balanced,
         pulse_core::DexMode::LowMemory => pulse_dex::BuildMode::LowMemory,
     }
 }
@@ -470,6 +479,8 @@ fn build_mode(
     if let Some(info) = &meta {
         info.payload(root, linked, &mut zip, &mut paths.exact)?;
     }
+    let mut next = entries.iter().filter(|e| dex(&e.name)).count() + 1;
+    let mut extras = Vec::new();
     for Entry { name, stored, kind } in entries {
         let stored = stored || meta.as_ref().is_some_and(|info| info.stored(&name));
         safe(&portable_member(&name))?;
@@ -521,15 +532,120 @@ fn build_mode(
                     staged.join(&name)
                 } else {
                     let out = scratch.path().join(&name);
-                    audit::assemble(&smali(root, &name), &out, mode, dex_options, |phase| {
+                    let src = smali(root, &name);
+                    if let Err(e) = audit::assemble(&src, &out, mode, dex_options, |phase| {
                         progress(&name, phase)
-                    })?;
+                    }) {
+                        // PulseDEX 1.2 can fail to resolve some field descriptors.
+                        // Only reuse an untouched secondary DEX after independent
+                        // verification and a byte-for-byte Smali tree comparison.
+                        let original = root.join(".pulseapk/original-dex").join(&name);
+                        if !dex_options.strict
+                            && name != "classes.dex"
+                            && original.is_file()
+                            && e.to_string().contains("missing type for field")
+                        {
+                            let temp = tempfile::tempdir_in(scratch.path())?;
+                            let raw = temp.path().join("original.dex");
+                            let n = io::copy(
+                                &mut File::open(original)?.take((512 << 20) + 1),
+                                &mut File::create_new(&raw)?,
+                            )?;
+                            if n > 512 << 20 {
+                                return Err(e);
+                            }
+                            pulse_dex::verify_dex(&fs::read(&raw)?)?;
+                            let check = temp.path().join("smali");
+                            pulse_dex::decode(&raw, &check)?;
+                            if audit::key(&src)? != audit::key(&check)? {
+                                return Err(e);
+                            }
+                            progress(&name, "Verified original DEX");
+                            io::copy(&mut File::open(raw)?, &mut zip)?;
+                            continue;
+                        }
+                        if !e
+                            .to_string()
+                            .contains("reference index exceeds 16-bit range")
+                        {
+                            return Err(e);
+                        }
+                        let manifest = fs::read(root.join("AndroidManifest.xml"))?;
+                        let xml = decode_xml(&manifest).or_else(|_| String::from_utf8(manifest))?;
+                        let sdk = roxmltree::Document::parse(&xml)?
+                            .descendants()
+                            .find(|n| n.has_tag_name("uses-sdk"))
+                            .and_then(|n| {
+                                n.attribute((
+                                    "http://schemas.android.com/apk/res/android",
+                                    "minSdkVersion",
+                                ))
+                            })
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(1);
+                        if sdk < 21 {
+                            return Err(e);
+                        }
+                        progress(&name, "Multidex");
+                        let stage = tempfile::tempdir_in(scratch.path())?;
+                        fs::write(
+                            stage.path().join("apktool.yml"),
+                            format!("sdkInfo:\n  minSdkVersion: {sdk}\n"),
+                        )?;
+                        fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
+                            fs::create_dir(dest)?;
+                            for entry in fs::read_dir(src)? {
+                                let entry = entry?;
+                                let to = dest.join(entry.file_name());
+                                if entry.file_type()?.is_dir() {
+                                    copy_tree(&entry.path(), &to)?;
+                                } else if entry.file_type()?.is_file() {
+                                    fs::copy(entry.path(), to)?;
+                                } else {
+                                    return Err("Unexpected link".into());
+                                }
+                            }
+                            Ok(())
+                        }
+                        copy_tree(&src, &stage.path().join("smali"))?;
+                        pulse_dex::ApktoolFolder::open(stage.path())?.build_with_mode(
+                            dex_options,
+                            policy(mode),
+                            |part, data| {
+                                if part == "classes.dex" {
+                                    fs::write(&out, data)?
+                                } else {
+                                    let extra = format!("classes{next}.dex");
+                                    next += 1;
+                                    File::create_new(stage.path().join(&extra))?.write_all(data)?;
+                                    let dest = scratch.path().join(format!("overflow-{extra}"));
+                                    fs::rename(stage.path().join(&extra), &dest)?;
+                                    extras.push((extra, dest, stored));
+                                }
+                                Ok(())
+                            },
+                        )?;
+                    }
                     out
                 };
                 io::copy(&mut File::open(out)?, &mut zip)?;
             }
             _ => return Err("Invalid PulseAPK entry type".into()),
         }
+    }
+    for (name, file, stored) in extras {
+        if !paths.exact.insert(name.clone()) {
+            return Err("Duplicate DEX output".into());
+        }
+        let opts = SimpleFileOptions::default()
+            .compression_method(if stored {
+                Method::Stored
+            } else {
+                Method::Deflated
+            })
+            .with_alignment(4);
+        zip.start_file(name, opts)?;
+        io::copy(&mut File::open(file)?, &mut zip)?;
     }
     zip.finish()?.flush()?;
     Ok(())
@@ -575,6 +691,7 @@ pub async fn run_with_mode(
     cancel: &mut oneshot::Receiver<()>,
 ) -> std::result::Result<(), String> {
     let progress = log.clone();
+    let mode = resolve_mode(mode);
     if options.is_none() {
         let engine = if !native(&input) && input.join("apktool.yml").is_file() {
             if input.join("resources.arsc").is_file() {

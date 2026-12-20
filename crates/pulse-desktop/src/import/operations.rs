@@ -97,7 +97,15 @@ pub(super) fn merge(
     let tmp = tempfile::tempdir_in(dir).map_err(|_| "BundleWrite")?;
     let parts = unpack(path, chosen, tmp.path(), stop)?;
     let out = tmp.path().join("merged-unsigned.apk");
-    splits::merge(&parts, &out, || !stop.load(Ordering::Relaxed)).map_err(|_| "SplitInvalid")?;
+    splits::merge(&parts, &out, || !stop.load(Ordering::Relaxed)).map_err(|e| {
+        match e.to_string().as_str() {
+            "Missing feature" | "Feature split" => "FeatureInstall",
+            "Mismatched certificates" => "UpdateKeyMismatch",
+            "Cancelled" => "Cancelled",
+            "Conflicting split file" => "SplitConflict",
+            _ => "SplitInvalid",
+        }
+    })?;
     let dest = dir.join("merged-unsigned.apk");
     if stop.load(Ordering::Relaxed) {
         return Err("Cancelled");

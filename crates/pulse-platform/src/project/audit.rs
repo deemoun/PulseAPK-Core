@@ -73,7 +73,18 @@ pub fn verify(path: &Path, signed: bool) -> Result<Stats> {
 // Process-local cache. Never trust a DEX supplied in a writable project cache.
 type Items = std::collections::VecDeque<([u8; 32], Arc<Vec<u8>>)>;
 static CACHE: Mutex<Items> = Mutex::new(Items::new());
-fn key(root: &Path) -> Result<[u8; 32]> {
+pub fn cache_bytes() -> usize {
+    CACHE
+        .lock()
+        .map(|c| c.iter().map(|(_, d)| d.len()).sum())
+        .unwrap_or_default()
+}
+pub fn clear_cache() {
+    if let Ok(mut c) = CACHE.lock() {
+        c.clear()
+    }
+}
+pub(super) fn key(root: &Path) -> Result<[u8; 32]> {
     let mut todo = vec![root.to_owned()];
     let mut files = vec![];
     while let Some(dir) = todo.pop() {

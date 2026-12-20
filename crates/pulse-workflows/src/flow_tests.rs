@@ -174,3 +174,25 @@ async fn cancelled_build_publishes_nothing() {
     assert_eq!(result.unwrap_err(), "Cancelled");
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
 }
+
+#[tokio::test]
+async fn cancel_during_build_removes_staging() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = source(temp.path());
+    let out = temp.path().join("results");
+    fs::create_dir(&out).unwrap();
+    let (log, mut rx) = mpsc::channel(32);
+    let (stop, cancel) = oneshot::channel();
+    let task = tokio::spawn(build::build(
+        settings(),
+        dir,
+        out.clone(),
+        "test".into(),
+        log,
+        cancel,
+    ));
+    assert!(rx.recv().await.unwrap().contains("Build"));
+    stop.send(()).unwrap();
+    assert_eq!(task.await.unwrap().unwrap_err(), "Cancelled");
+    assert_eq!(out.read_dir().unwrap().count(), 0);
+}

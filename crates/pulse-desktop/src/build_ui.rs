@@ -2,6 +2,14 @@ use super::*;
 use iced::widget::column;
 use pulse_core::DexMode;
 use pulse_platform::project::audit::Stats;
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Record {
+    name: String,
+    summary: String,
+    signed: bool,
+    mode: String,
+    unix_seconds: u64,
+}
 #[derive(Default)]
 pub(super) struct Panel {
     pub stage: String,
@@ -15,6 +23,11 @@ pub(super) struct Panel {
 }
 #[derive(Clone, Debug)]
 pub(super) enum Action {
+    History,
+    Clear,
+    Export,
+    Saved(Result<(), String>),
+    Purge,
     Check,
     Checked(Result<Stats, String>),
     Folder,
@@ -71,14 +84,16 @@ fn locate_only_files_inside_build_root() {
 }
 impl App {
     pub(super) fn mode_selector(&self) -> Element<'static, Msg> {
-        let modes = ["Fast", "Balanced", "LowMemory"];
+        let modes = ["Fast", "Balanced", "LowMemory", "Auto"];
         let index = match self.settings.dex_mode {
+            DexMode::Auto => 3,
             DexMode::Fast => 0,
             DexMode::Balanced => 1,
             DexMode::LowMemory => 2,
         };
         pick_list(modes, Some(modes[index]), |v| {
             Msg::DexMode(match v {
+                "Auto" => DexMode::Auto,
                 "Fast" => DexMode::Fast,
                 "LowMemory" => DexMode::LowMemory,
                 _ => DexMode::Balanced,
@@ -137,11 +152,47 @@ impl App {
             }
             Err(e) => panel.error = location(&self.project, e),
         }
+        let record = Record {
+            name: panel
+                .path
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.name.clone()),
+            summary: match result {
+                Ok(r) if r.signed.is_err() => {
+                    format!("{} · {}", panel.summary, self.tr("SigningFailed"))
+                }
+                Ok(_) => panel.summary.clone(),
+                Err(e) => format!(
+                    "✗ {:.2} s · {}",
+                    elapsed.as_secs_f64(),
+                    self.tr_error(e).chars().take(256).collect::<String>()
+                ),
+            },
+            signed: panel.signed,
+            mode: if self.page == Tool(Job::Build) && self.engine(Job::Build) == Some("Apktool") {
+                "Apktool".into()
+            } else {
+                format!("{:?}", self.settings.dex_mode)
+            },
+            unix_seconds: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        };
+        self.build_history.insert(0, record);
+        self.build_history.truncate(12);
         self.build_panel = panel;
     }
     pub(super) fn build_action(&mut self, action: Action) -> Task<Msg> {
         use Action::*;
         match action {
+            Saved(result) => {
+                if let Err(e) = result {
+                    self.status = e
+                }
+            }
             Checked(result) => {
                 self.finish_running();
                 self.build_panel.page = Some(self.page);
@@ -161,6 +212,35 @@ impl App {
                 }
             }
             _ if self.running.is_some() => (),
+            History => self.history_open = !self.history_open,
+            Clear => {
+                self.build_history.clear();
+                self.history_open = false;
+            }
+            Purge => pulse_platform::project::audit::clear_cache(),
+            Export => {
+                let records = self.build_history.clone();
+                let report = self.build_panel.report.clone();
+                return Task::perform(
+                    async move {
+                        let Some(dest) = rfd::AsyncFileDialog::new()
+                            .set_file_name("pulseapk-builds.json")
+                            .save_file()
+                            .await
+                        else {
+                            return Ok(());
+                        };
+                        let data = serde_json::to_vec_pretty(
+                            &serde_json::json!({"builds":records,"dex_diff":report}),
+                        )
+                        .map_err(|e| e.to_string())?;
+                        tokio::fs::write(dest.path(), data)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    |result| msg(Saved(result)),
+                );
+            }
             Check => {
                 let (tx, log) = mpsc::channel(128);
                 let (stop, mut cancel) = oneshot::channel();
@@ -268,6 +348,74 @@ impl App {
         }
         Task::none()
     }
+    pub(super) fn build_tools(&self) -> Element<'_, Msg> {
+        use Action::*;
+        let bytes = pulse_platform::project::audit::cache_bytes();
+        let active = self.running.is_none();
+        let mut body = column![
+            row![
+                button(
+                    text(format!(
+                        "{} · {}",
+                        self.tr("AssetHistory"),
+                        self.build_history.len()
+                    ))
+                    .size(13)
+                )
+                .style(design::secondary)
+                .on_press_maybe((active && !self.build_history.is_empty()).then_some(msg(History))),
+                button(
+                    text(format!(
+                        "{} · {:.1} MiB",
+                        self.tr("ClearDexCache"),
+                        bytes as f64 / 1048576.
+                    ))
+                    .size(13)
+                )
+                .style(design::secondary)
+                .on_press_maybe((active && bytes > 0).then_some(msg(Purge)))
+            ]
+            .spacing(6)
+            .wrap()
+        ]
+        .spacing(6);
+        if self.history_open && !self.build_history.is_empty() {
+            let rows = iced::widget::column(self.build_history.iter().map(|r| {
+                let sign = if r.signed { "✓" } else { "–" };
+                text(format!(
+                    "{} · {} · {} {sign}\n{}",
+                    r.name,
+                    r.mode,
+                    self.tr("SignApk"),
+                    r.summary
+                ))
+                .size(13)
+                .into()
+            }))
+            .spacing(8);
+            body = body.push(
+                container(
+                    column![
+                        scrollable(rows).height(125),
+                        row![
+                            button(self.tr("BuildReport"))
+                                .on_press_maybe(active.then_some(msg(Export))),
+                            button(self.tr("ClearRecent"))
+                                .style(design::secondary)
+                                .on_press_maybe(active.then_some(msg(Clear)))
+                        ]
+                        .spacing(6)
+                        .wrap()
+                    ]
+                    .spacing(8),
+                )
+                .style(design::panel)
+                .padding(10)
+                .width(Fill),
+            )
+        }
+        body.into()
+    }
     pub(super) fn build_card(&self) -> Option<Element<'_, Msg>> {
         use Action::*;
         let p = &self.build_panel;
@@ -294,20 +442,34 @@ impl App {
         }
         p.path.as_ref()?;
         let actions = row![
-            button(self.tr("FolderResult")).on_press(msg(Folder)),
+            button(self.tr("FolderResult"))
+                .style(design::secondary)
+                .on_press(msg(Folder)),
             button(self.tr("OpenResult")).on_press(msg(Open)),
-            button("DEX Diff").on_press_maybe((!p.source.is_empty()).then_some(msg(Compare))),
-            button(self.tr("InstallApp")).on_press_maybe(
+            button("DEX Diff")
+                .style(design::secondary)
+                .on_press_maybe((!p.source.is_empty()).then_some(msg(Compare))),
+            button(text(if self.serial.is_empty() {
+                self.tr("InstallApp").to_owned()
+            } else {
+                format!("{} · {}", self.tr("InstallApp"), self.serial)
+            }))
+            .style(design::secondary)
+            .on_press_maybe(
                 (p.signed
                     && self.settings.is_device_tools_enabled
                     && self.devices.contains(&self.serial))
                 .then_some(msg(Install))
             ),
-            button("×").on_press(msg(Close))
+            button("×").style(design::secondary).on_press(msg(Close))
         ]
         .spacing(6)
         .wrap();
-        let mut card = column![text(&p.summary).size(13), actions].spacing(6);
+        let mut card = column![
+            text(&p.summary).size(13).style(iced::widget::text::success),
+            actions
+        ]
+        .spacing(6);
         if !p.report.is_empty() {
             card = card.push(
                 container(scrollable(text(&p.report).font(Font::MONOSPACE).size(13)))
@@ -322,4 +484,23 @@ impl App {
                 .into(),
         )
     }
+}
+
+#[test]
+fn history_is_bounded_and_keeps_failure_diagnostics() {
+    let mut app = App::new();
+    app.session = None;
+    app.page = Tool(Job::Build);
+    for i in 0..14 {
+        app.name = format!("test{i}.apk");
+        app.record_build(
+            &Err("Cancelled".into()),
+            std::time::Duration::from_millis(500),
+        );
+    }
+    assert_eq!(app.build_history.len(), 12);
+    assert_eq!(app.build_history[0].name, "test13.apk");
+    assert!(app.build_history[0].summary.contains("0.50"));
+    let _ = app.build_action(Action::Clear);
+    assert!(app.build_history.is_empty());
 }

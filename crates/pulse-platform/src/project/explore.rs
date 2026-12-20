@@ -280,6 +280,7 @@ impl Index {
         edits: &Edits,
         mode: pulse_core::DexMode,
     ) -> Result<super::repack::Changes> {
+        let mode = super::resolve_mode(mode);
         let mut changed = super::repack::Changes::new();
         let mut dexes = std::collections::BTreeSet::new();
         for (&id, text) in edits {
