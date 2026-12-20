@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod bindings;
+mod build_ui;
 mod clearable;
 mod debugger;
 mod design;
@@ -23,6 +24,7 @@ mod welcome;
 use design::{BOLD, MEDIUM, icon};
 use settings_ui::Signing;
 mod i18n;
+mod import;
 mod startup_dialog;
 mod table;
 mod tree_ui;
@@ -151,6 +153,7 @@ enum Msg {
     ReleaseChecked(Option<pulse_platform::updates::Update>),
     PromptAnswer(bool),
     Blocked,
+    Import(import::Event),
 
     Menu(Option<usize>),
     Resource(resources::Event),
@@ -203,8 +206,10 @@ enum Msg {
     KeyPassword(pulse_core::Password),
 
     Apktool(bool),
+    DexMode(pulse_core::DexMode),
     Name(String),
     Reveal,
+    BuildAction(build_ui::Action),
     BuildIssues(Arc<Vec<(String, String)>>),
     Built(Result<pulse_workflows::build::BuildResult, String>),
     Sources(bool),
@@ -273,6 +278,7 @@ struct App {
     rail_width: f32,
     overview: overview_ui::State,
     prompt: Option<startup_dialog::Prompt>,
+    import: Option<import::State>,
     palette: Option<palette::Panel>,
     recent_apks: Vec<String>,
     session: Option<PathBuf>,
@@ -300,6 +306,9 @@ struct App {
     script_support: Option<bool>,
     patch: pulse_workflows::patch::Options,
     name: String,
+    build_history: Vec<build_ui::Record>,
+    history_open: bool,
+    build_panel: build_ui::Panel,
     reveal: Option<PathBuf>,
     unsigned: String,
     folder: String,
@@ -345,6 +354,7 @@ impl App {
             rail_width: 306.,
             overview: Default::default(),
             prompt: None,
+            import: None,
             last_session: vec![],
             page: Tool(Job::Decode),
             closing: false,
@@ -378,6 +388,9 @@ impl App {
             script_support: None,
             patch: Default::default(),
             name: "rebuilt.apk".into(),
+            build_history: vec![],
+            history_open: false,
+            build_panel: Default::default(),
             reveal: None,
             unsigned: String::new(),
             folder: String::new(),
@@ -402,12 +415,12 @@ impl App {
                 if self.project.is_empty() {
                     return None;
                 }
-                if pulse_platform::project::native(path) {
-                    "In-App"
-                } else if path.join("apktool.yml").is_file() {
-                    "Apktool"
-                } else {
-                    return None;
+                use pulse_platform::project::{BuildEngine, build_engine};
+                match build_engine(path, self.settings.use_apktool)? {
+                    BuildEngine::InApp => "In-App",
+                    BuildEngine::Apktool => "Apktool",
+                    BuildEngine::Imported if path.join("resources.arsc").is_file() => "In-App",
+                    BuildEngine::Imported => "In-App + AAPT2",
                 }
             }
             Job::Sign
@@ -448,7 +461,15 @@ impl App {
         .into()
     }
     fn subscription(&self) -> Subscription<Msg> {
-        let events = if self.palette.is_some() {
+        let events = if self.import.is_some() {
+            iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Msg::Import(import::Event::Cancel)),
+                _ => None,
+            })
+        } else if self.palette.is_some() {
             iced::event::listen_with(palette::keys)
         } else if self.work_prompt() {
             iced::event::listen_with(|ev, _, _| match ev {
@@ -514,6 +535,7 @@ impl App {
             },
             if self.page == Page::Resources
                 && self.menu.is_none()
+                && self.import.is_none()
                 && !self.show_prompt()
                 && self.palette.is_none()
                 && self.running.is_none()
@@ -627,6 +649,7 @@ impl App {
             if self.page == Explore
                 && !self.overview.visible
                 && self.menu.is_none()
+                && self.import.is_none()
                 && !self.show_prompt()
                 && !self.work_prompt()
                 && self.palette.is_none()
@@ -662,6 +685,9 @@ impl App {
     fn drain(&mut self) {
         if let Some(job) = self.running.as_mut() {
             while let Ok(chunk) = job.log.try_recv() {
+                if chunk.starts_with("• ") {
+                    self.build_panel.stage = chunk.trim().chars().take(86).collect();
+                }
                 self.console.push_str(&chunk)
             }
             let cut = self
@@ -673,6 +699,7 @@ impl App {
 
     fn finish_running(&mut self) {
         self.drain();
+        self.build_panel.stage.clear();
         if let Some(job) = self.running.take() {
             let elapsed = job.started.elapsed();
             let time = if elapsed.as_secs() == 0 {
@@ -783,6 +810,7 @@ impl App {
                 self.native.ready = *ok;
                 return Task::none();
             }
+            Msg::NativeCommand(_) if self.import.is_some() => return Task::none(),
             Msg::NativeCommand(k) => {
                 return self
                     .native_command(k)
@@ -838,6 +866,7 @@ impl App {
                 return Task::none();
             }
             Msg::Blocked => return Task::none(),
+            Msg::Import(e) => return self.import_event(e),
             Msg::ReleaseChecked(update) => {
                 self.choose_prompt(update);
                 return Task::none();
@@ -854,6 +883,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Msg::Close if self.import.is_some() => return self.import_event(import::Event::Cancel),
             Msg::Close if self.resources.saving() => {
                 self.status = self.tr("ResourceBusy").into();
                 return Task::none();
@@ -959,8 +989,15 @@ impl App {
                 self.resources.show_issues(&issues);
                 self.page = Page::Resources;
             }
+            Msg::BuildAction(action) => return self.build_action(action),
             Msg::Built(result) => {
+                let elapsed = self
+                    .running
+                    .as_ref()
+                    .map(|r| r.started.elapsed())
+                    .unwrap_or_default();
                 self.finish_running();
+                self.record_build(&result, elapsed);
                 self.status = match result {
                     Ok(result) => {
                         if self.page == Page::Resources {
@@ -1078,6 +1115,7 @@ impl App {
                     k.key_password = value
                 }
             }
+            Msg::DexMode(mode) => self.settings.dex_mode = mode,
             Msg::Apktool(value) => self.settings.use_apktool = value,
             Msg::SignBuild(value) => self.settings.sign_apk = value,
             Msg::FixtureEnabled(on) => self.settings.frida_fixture_debug = on,
@@ -1180,9 +1218,10 @@ impl App {
                     if self.page != Reports {
                         return self.navigate(Tool(Job::Build));
                     }
-                } else if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+                } else if import::bundle(&path)
+                    || path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
                 {
                     return self.select_apk(path.display().to_string());
                 } else if self.page == Page::Resources {
@@ -1418,7 +1457,13 @@ impl App {
                             Field::OpenFolder | Field::Project | Field::Output => {
                                 picker.pick_folder().await
                             }
-                            Field::Apk => picker.add_filter("APK", &["apk"]).pick_file().await,
+                            Field::Apk => picker
+                                .add_filter(
+                                    "APK · APKX · XAPK · APKS · APKM · AAB · AAR · DEX · JAR · OBB",
+                                    import::EXTENSIONS,
+                                )
+                                .pick_file()
+                                .await,
                             _ => picker.pick_file().await,
                         };
                         handle.map(|h| h.path().display().to_string())
@@ -1493,6 +1538,7 @@ impl App {
                 self.console_filter.clear();
                 self.status = self.tr("Running").into();
                 self.reveal = None;
+                self.build_panel = Default::default();
                 if job == Job::Patch {
                     return Task::perform(
                         pulse_workflows::patch::patch_with_options(
@@ -2219,25 +2265,42 @@ impl App {
                             body = body.push(self.sign_controls())
                         }
                         if job == Job::Build {
+                            body = body.push(self.build_tools());
                             let engine = self.engine(Job::Build);
-                            let disabled = engine == Some("Apktool") && !s.use_apktool;
+                            let disabled = !s.use_apktool
+                                && !self.project.is_empty()
+                                && std::path::Path::new(&self.project)
+                                    .join("apktool.yml")
+                                    .is_file();
                             let mut actions = row![].align_y(iced::Center).spacing(10);
                             if let Some(name) = engine {
                                 actions = actions.push(Self::engine_badge(name));
                             }
-                            body = body.push(
-                                actions.push(
-                                    button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
-                                        .padding([11, 24])
-                                        .on_press_maybe(
-                                            (idle && !disabled && !self.project.is_empty())
-                                                .then_some(Msg::Start(Job::Build)),
-                                        ),
-                                ),
-                            );
-                            if disabled {
-                                body = body.push(text(self.tr("ApktoolDisabled")).size(14));
+                            if engine.is_some() && engine != Some("Apktool") {
+                                actions =
+                                    actions.push(self.mode_selector()).push(
+                                        button(self.tr("ValidateBuild"))
+                                            .style(design::secondary)
+                                            .on_press_maybe(idle.then_some(Msg::BuildAction(
+                                                build_ui::Action::Check,
+                                            ))),
+                                    );
                             }
+                            if disabled {
+                                actions = actions.push(text(self.tr("ApktoolOff")).size(13));
+                            }
+                            body = body.push(
+                                actions
+                                    .push(
+                                        button(text(self.tr("MenuBuild")).font(MEDIUM).size(15))
+                                            .padding([11, 24])
+                                            .on_press_maybe(
+                                                (idle && engine.is_some())
+                                                    .then_some(Msg::Start(Job::Build)),
+                                            ),
+                                    )
+                                    .wrap(),
+                            );
                         }
                     }
                     Job::Decode => {
@@ -2299,6 +2362,9 @@ impl App {
             column![scrollable(body).height(Fill)]
         }
         .spacing(12);
+        if let Some(panel) = self.build_card() {
+            content = content.push(panel);
+        }
         if self.running.as_ref().is_some_and(|j| j.stop.is_some()) {
             content = content.push(
                 button(
@@ -2665,7 +2731,11 @@ mod tests {
         std::fs::write(dir.path().join("apktool.yml"), "").unwrap();
         assert_eq!(app.engine(Job::Build), Some("Apktool"));
         let _ = app.update(Msg::Apktool(false));
-        assert_eq!(app.engine(Job::Build), Some("Apktool"));
+        assert_eq!(app.engine(Job::Build), Some("In-App + AAPT2"));
+        std::fs::write(dir.path().join("resources.arsc"), []).unwrap();
+        assert_eq!(app.engine(Job::Build), Some("In-App"));
+        std::fs::remove_file(dir.path().join("AndroidManifest.xml")).unwrap();
+        assert_eq!(app.engine(Job::Build), None);
         let _ = app.update(Msg::Signing(Signing::Java));
         assert_eq!(app.engine(Job::Sign), Some("Uber APK Signer"));
     }

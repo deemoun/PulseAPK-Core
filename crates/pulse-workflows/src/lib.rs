@@ -127,7 +127,7 @@ pub fn plan(s: &Settings, job: Job, input: &Path, workspace: &Path) -> Result<Ve
                 return Err("Choose a project containing apktool.yml.".into());
             }
             step(
-                "Build",
+                "Build · Apktool",
                 &apktool,
                 &["b".as_ref(), src, "-o".as_ref(), dest],
                 Some(output.clone()),
@@ -232,7 +232,9 @@ pub async fn run(
     };
     let workspace = staging.as_ref().map(|d| d.path()).unwrap_or(Path::new(""));
     if (job == Job::Decode && !settings.use_apktool)
-        || (job == Job::Build && pulse_platform::project::native(&input))
+        || (job == Job::Build
+            && pulse_platform::project::build_engine(&input, settings.use_apktool)
+                .is_some_and(|e| e != pulse_platform::project::BuildEngine::Apktool))
     {
         if !input.is_absolute()
             || (job == Job::Decode
@@ -250,8 +252,15 @@ pub async fn run(
         });
         let options =
             (job == Job::Decode).then_some((settings.decode_resources, settings.decode_sources));
-        pulse_platform::project::run(input.clone(), output.clone(), options, &log, &mut cancel)
-            .await?;
+        pulse_platform::project::run_with_mode(
+            input.clone(),
+            output.clone(),
+            options,
+            settings.dex_mode,
+            &log,
+            &mut cancel,
+        )
+        .await?;
         if job == Job::Decode {
             return publish_decode(&input, &folder, &output).map(Some);
         }

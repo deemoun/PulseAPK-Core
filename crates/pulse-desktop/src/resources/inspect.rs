@@ -90,7 +90,11 @@ pub enum Mode {
     References(String),
     Sizes,
     Diff(PathBuf),
-    Build(Option<PathBuf>, Option<super::explorer::ResourceInputs>),
+    Build(
+        Option<PathBuf>,
+        Option<super::explorer::ResourceInputs>,
+        pulse_core::DexMode,
+    ),
     Validate,
 }
 #[derive(Debug, Default)]
@@ -338,7 +342,7 @@ pub fn run(
                 }
             }
         }
-        Mode::Build(session, smali) => {
+        Mode::Build(session, smali, dex_mode) => {
             let smali = if smali.is_some() {
                 smali
             } else if let Some(root) = session {
@@ -359,7 +363,7 @@ pub fn run(
                         report.add("", format!("Smali · {}", c.name), 0)
                     }
                 }
-                changes.extend(idx.replacements(&edits).map_err(err)?)
+                changes.extend(idx.replacements_with_mode(&edits, dex_mode).map_err(err)?)
             }
             let issues = diagnostics(path, &changes)?;
             for (p, msg) in issues {

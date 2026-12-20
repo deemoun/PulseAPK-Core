@@ -100,7 +100,27 @@ impl App {
             .spacing(10)
             .align_y(iced::Center)
         };
+        use pulse_core::DexMode;
+        let modes = [
+            ("Auto", DexMode::Auto),
+            ("Fast", DexMode::Fast),
+            ("Balanced", DexMode::Balanced),
+            ("LowMemory", DexMode::LowMemory),
+        ];
         let mut decode = column![
+            text(self.tr("DexBuildMode")).size(14),
+            row(modes.into_iter().map(|(name, mode)| radio(
+                name,
+                mode,
+                Some(s.dex_mode),
+                Msg::DexMode
+            )
+            .size(16)
+            .text_size(14)
+            .into()))
+            .spacing(14)
+            .wrap(),
+            hint("DexModeHelp"),
             checkbox(s.use_apktool)
                 .style(design::checkbox)
                 .label("Apktool (Java)")

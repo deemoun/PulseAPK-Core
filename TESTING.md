@@ -52,3 +52,23 @@ checks](RUST_DESKTOP.md#resource-explorer-release-checks). The two D8 inputs
 under `crates/pulse-platform/tests/fixtures/` exercise class lookup in
 separate DEX files. The process runner tests use the test executable itself
 to exercise cancellation and output from both pipes.
+
+## Android format checks for 3.4.0
+
+Run `cargo test --locked -p pulse-desktop import::` for offline fixtures. The additional tests use local files only. Keep APKs, signing material, Android SDK files and external tools outside this repository.
+
+Set `PULSE_FDROID_APK` to F-Droid 2.0.3. The XAPK and APKX tests wrap that APK in temporary ZIPs. The XAPK test compares an edited APK, the size in manifest.json and a ZIP expansion file after repacking.
+
+Set `PULSE_SPLIT_DIR` to a folder containing the following inputs for the format and merge tests.
+
+- Google's [bundletool samples](https://github.com/google/bundletool/tree/master/src/test/resources/com/android/tools/build/bundletool/testdata/bundle) named `install-time-permanent-modules.aab` and `watch-face-from-tool.aab`.
+- The official bundletool 1.18.3 all-in-one JAR as `bundletool.jar`. Set JAVA_HOME and ANDROID_HOME. Generate `sample.apks` in that directory with `java -jar bundletool.jar build-apks --bundle=install-time-permanent-modules.aab --output=sample.apks`. This uses the local Android debug signing identity.
+- Extract the signed APKs in `splits/` using these mappings.
+  - `base-master.apk`, `base-en.apk`, `base-xxhdpi.apk` → `base.apk`, `en.apk`, `xxhdpi.apk`
+  - `assets-master.apk`, `java-master.apk` → `assets.apk`, `java.apk`
+  - `assets-xxhdpi.apk` and `java-xxhdpi.apk` retain their names.
+- AndroidX Test monitor 1.6.1 as `monitor.aar`, its classes.jar as `monitor.jar` and the first DEX from F-Droid as `classes.dex`.
+
+Run `cargo test --locked -p pulse-desktop import:: -- --include-ignored` and `cargo test --locked -p pulse-platform real_split_merge -- --ignored`. Optionally set `PULSE_SIGNED_MERGE` to a new APK path for a copy signed with an ephemeral key.
+
+For the device test only, set `PULSE_INSTALL_EMULATOR` to an isolated emulator serial and `PULSE_ADB` to the adb executable. Run `cargo test --locked -p pulse-platform real_install_set -- --ignored`. This installs the seven original signed APKs. Repeat to test an update. Use a separate clean emulator for the copy signed with the ephemeral key.

@@ -4601,7 +4601,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "pulse-core"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4610,7 +4610,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-desktop"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -4649,9 +4649,9 @@ dependencies = [
 
 [[package]]
 name = "pulse-dex"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f311b2d9b3250b55157a1e1e9a8a90d9812c5bee4489d7483987c627b4eed2d6"
+checksum = "0fe78524979ab79380dc97b487829a60ebd2361df50f7cad839134d4da1d5d9f"
 dependencies = [
  "adler2",
  "bitflags 2.13.2",
@@ -4664,6 +4664,7 @@ dependencies = [
  "rangemap",
  "rayon",
  "rcgen",
+ "roxmltree 0.20.0",
  "rsa",
  "rust-apk",
  "serde",
@@ -4716,7 +4717,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-platform"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "cesu8",
  "dirs",
@@ -4733,6 +4734,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "sha2 0.10.9",
  "tar",
  "tempfile",
@@ -4744,7 +4746,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-workflows"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "pulse-core",
  "pulse-platform",
@@ -5602,6 +5604,19 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -6651,6 +6666,12 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
 ]
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

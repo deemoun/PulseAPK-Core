@@ -55,6 +55,9 @@ impl App {
     }
 
     pub(super) fn with_startup_dialog<'a>(&'a self, base: Element<'a, Msg>) -> Element<'a, Msg> {
+        if let Some(state) = &self.import {
+            return self.import_overlay(state, base);
+        }
         let base = self.feedback(base);
         if self.context_open() {
             return self.code_context(base);

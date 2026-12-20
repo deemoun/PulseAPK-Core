@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DexMode {
+    Auto,
+    Fast,
+    LowMemory,
+    #[default]
+    #[serde(other)]
+    Balanced,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
@@ -19,6 +29,7 @@ pub struct Settings {
     pub use_uber_debug_key: bool,
     pub custom_keystore: Option<CustomKeystore>,
     pub use_apktool: bool,
+    pub dex_mode: DexMode,
     pub frida_diagnostics: bool,
     pub frida_fixture_debug: bool,
     pub fixture_scripts: bool,
@@ -44,6 +55,7 @@ impl Default for Settings {
             use_uber_debug_key: false,
             custom_keystore: None,
             use_apktool: false,
+            dex_mode: DexMode::default(),
             frida_diagnostics: false,
             frida_fixture_debug: false,
             fixture_scripts: false,

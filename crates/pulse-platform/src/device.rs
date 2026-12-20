@@ -81,6 +81,181 @@ fn base(settings: &Settings, serial: &str) -> Result<CommandSpec, String> {
     })
 }
 
+async fn adb_output(
+    settings: &Settings,
+    serial: &str,
+    args: &[&str],
+    files: &[PathBuf],
+) -> Result<String, String> {
+    let spec = base(settings, serial)?;
+    let mut cmd = tokio::process::Command::new(spec.program);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let out = tokio::time::timeout(
+        Duration::from_secs(180),
+        cmd.args(spec.args)
+            .args(args)
+            .args(files)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "Timeout")?
+    .map_err(|_| "DeviceFailed")?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !out.status.success() || text.contains("Failure") {
+        return Err("DeviceFailed".into());
+    }
+    Ok(text)
+}
+
+pub async fn split_profile(
+    settings: &Settings,
+    serial: &str,
+) -> Result<(String, String, u32), String> {
+    let prop =
+        |key| async move { adb_output(settings, serial, &["shell", "getprop", key], &[]).await };
+    let abis = prop("ro.product.cpu.abilist").await?;
+    let mut locale = prop("persist.sys.locale").await?;
+    if locale.is_empty() {
+        locale = prop("ro.product.locale").await?;
+    }
+    let dpi = adb_output(settings, serial, &["shell", "wm", "density"], &[])
+        .await?
+        .split_whitespace()
+        .next_back()
+        .and_then(|s| s.parse().ok())
+        .ok_or("DeviceFailed")?;
+    Ok((abis, locale, dpi))
+}
+pub async fn device_sdk(settings: &Settings, serial: &str) -> Result<u32, String> {
+    adb_output(
+        settings,
+        serial,
+        &["shell", "getprop", "ro.build.version.sdk"],
+        &[],
+    )
+    .await?
+    .parse()
+    .map_err(|_| "DeviceFailed".to_owned())
+}
+
+pub fn obb_name(package: &str, name: &str) -> bool {
+    valid_package(package)
+        && name
+            .strip_suffix(&format!(".{package}.obb"))
+            .and_then(|s| s.split_once('.'))
+            .is_some_and(|(kind, v)| {
+                matches!(kind, "main" | "patch")
+                    && !v.is_empty()
+                    && v.bytes().all(|b| b.is_ascii_digit())
+                    && v.parse::<u32>().is_ok()
+            })
+}
+
+pub async fn push_obb(
+    settings: &Settings,
+    serial: &str,
+    package: &str,
+    name: &str,
+    file: &Path,
+) -> Result<(), String> {
+    if !obb_name(package, name) || !file.is_file() {
+        return Err("InvalidApk".into());
+    }
+    let folder = format!("/sdcard/Android/obb/{package}");
+    adb_output(settings, serial, &["shell", "mkdir", "-p", &folder], &[]).await?;
+    let dest = format!("{folder}/{name}");
+    adb_output(settings, serial, &["shell", "test", "!", "-e", &dest], &[]).await?;
+    let size = file.metadata().map_err(|_| "InvalidApk")?.len();
+    // Stage next to the destination so an interrupted transfer never leaves a
+    // partial expansion file under the name Android will load.
+    let prefix = format!("{folder}/.pulse-");
+    let stage = adb_output(
+        settings,
+        serial,
+        &["shell", "mktemp", &format!("{prefix}XXXXXXXX")],
+        &[],
+    )
+    .await?;
+    if !stage
+        .strip_prefix(&prefix)
+        .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
+        return Err("DeviceFailed".into());
+    }
+    let transfer = async {
+        adb_output(
+            settings,
+            serial,
+            &["push", file.to_str().ok_or("InvalidApk")?, &stage],
+            &[],
+        )
+        .await?;
+        let bytes = adb_output(
+            settings,
+            serial,
+            &["shell", "stat", "-c", "%s", &stage],
+            &[],
+        )
+        .await?;
+        if bytes.parse::<u64>().ok() != Some(size) {
+            return Err("DeviceFailed".into());
+        }
+        adb_output(settings, serial, &["shell", "mv", "-n", &stage, &dest], &[]).await?;
+        adb_output(settings, serial, &["shell", "test", "!", "-e", &stage], &[]).await?;
+        Ok(())
+    }
+    .await;
+    if transfer.is_err() {
+        let _ = adb_output(settings, serial, &["shell", "rm", "-f", &stage], &[]).await;
+    }
+    transfer
+}
+pub async fn install_set(
+    settings: &Settings,
+    serial: &str,
+    paths: Vec<PathBuf>,
+) -> Result<(), String> {
+    if paths.is_empty()
+        || paths.len() > 128
+        || paths.iter().any(|p| {
+            !p.is_absolute()
+                || !p.is_file()
+                || !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("apk"))
+        })
+    {
+        return Err("InvalidApk".into());
+    }
+    base(settings, serial)?;
+    let files = tokio::task::spawn_blocking(move || {
+        crate::project::splits::validated(&paths, false).map_err(|_| "SplitInvalid")
+    })
+    .await
+    .map_err(|_| "DeviceFailed")??;
+    let sdk = device_sdk(settings, serial).await?;
+    let (abis, _, _) = split_profile(settings, serial).await?;
+    for file in &files {
+        let id = crate::project::splits::identity(file).map_err(|_| "SplitInvalid")?;
+        if id.min_sdk > sdk
+            || (!id.abis.is_empty() && !abis.split(',').any(|abi| id.abis.contains(abi)))
+        {
+            return Err("IncompatibleDevice".into());
+        }
+    }
+    check_installed(settings, serial, &files[0], true).await?;
+    let action = if files.len() == 1 {
+        "install"
+    } else {
+        "install-multiple"
+    };
+    let result = adb_output(settings, serial, &[action, "-r"], &files).await?;
+    if !result.lines().any(|line| line.trim() == "Success") {
+        return Err("DeviceFailed".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct Request {
     pub serial: String,
@@ -212,6 +387,14 @@ impl Request {
 
 /// Compare the actual installed base APK with the proposed update. Never uninstall.
 pub async fn check_update(settings: &Settings, serial: &str, path: &Path) -> Result<(), String> {
+    check_installed(settings, serial, path, false).await
+}
+async fn check_installed(
+    settings: &Settings,
+    serial: &str,
+    path: &Path,
+    split: bool,
+) -> Result<(), String> {
     let spec = base(settings, serial)?;
     let package = detect(path).await?;
     let adb = || {
@@ -259,7 +442,12 @@ pub async fn check_update(settings: &Settings, serial: &str, path: &Path) -> Res
     let target = path.to_owned();
     tokio::task::spawn_blocking(move || {
         let _keep = tmp;
-        match crate::project::repack::compatible(&installed, &target) {
+        let verify = if split {
+            crate::project::splits::same_signer
+        } else {
+            crate::project::repack::compatible
+        };
+        match verify(&installed, &target) {
             Ok(true) => Ok(()),
             Ok(false) => Err("UpdateKeyMismatch".into()),
             Err(e) => Err(e.to_string()),

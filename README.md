@@ -29,6 +29,16 @@ Search every DEX file in an APK, read a method as Java-like pseudocode, then swi
 
 ## Changes
 
+### 3.4.0 (in development)
+
+[Browse archives and libraries](RUST_DESKTOP.md#import-packages-and-libraries-in-340), inspect standalone DEX, match splits to a device, merge and sign configuration splits, install XAPK expansion files and repack APKX, XAPK, APKS or APKM archives. Universal AAB conversion uses an optional local copy of bundletool.
+
+Validate an in-app build before saving, reuse unchanged Smali folders and compare the resulting DEX files with the selected APK. See the [local stress test](benchmarks/pulseapk-3.4.0/README.md) for coverage and limits.
+
+**Auto** picks a DEX build mode from available memory. Open **History** on the Build APK screen to review the last twelve runs and export a JSON report. Recent files now include archives.
+
+[![Selecting split APKs in Send Files to TV](images/desktop/archives.png)](images/desktop/archives.png)
+
 ### 3.3.1
 
 Fixed opening and rebuilding F-Droid APKs. Check the active engine before running a task and see elapsed time and clearer archive errors in the console.
@@ -69,7 +79,7 @@ Follow the selected class in the package tree and scroll through classes without
 
 ## Get started
 
-PulseAPK 3.3 includes in-app decoding, rebuilding, alignment and signing. The desktop app uses [PulseDEX 1.1.0](https://docs.rs/pulse-dex/1.1.0/pulse_dex/) directly for DEX and Smali. You can use these features without Java, .NET or the Android SDK.
+The 3.4 development build uses [PulseDEX 1.2.0](https://docs.rs/pulse-dex/1.2.0/pulse_dex/) directly. In Settings, choose **Auto**, **Balanced** (default), **Fast** or **LowMemory** for in-app DEX builds and Smali edits. Normal in-app decoding, rebuilding and signing work without Java, .NET or the Android SDK. Importing decoded Apktool resources requires Android SDK AAPT2.
 
 ### Download a build
 
@@ -96,7 +106,7 @@ From the repository root, run **`./run.sh`** on macOS or Linux, or **`.\run.cmd`
 
 ## Choose your starting point
 
-Drop an APK onto the window or choose **Open APK** in the sidebar. PulseAPK remembers the active tab, selected files, output folders and editor position across restarts.
+Drop an APK onto the window or choose **Open File** in the sidebar. PulseAPK remembers the active tab, selected files, output folders and editor position across restarts.
 
 | What you want to do | Where to start |
 | --- | --- |
@@ -174,7 +184,7 @@ Switch to **Smali** and click **Edit**. Preview replacements, review the **Local
 
 With these settings, the output is `Workspace/build/Calculator.apk` and `Workspace/build/Calculator_signed.apk`. The original stays intact. If signing fails, you can retry from **Sign APK** using the unsigned build.
 
-In-app decoding and rebuilding are still experimental. Test the result on a device or emulator. For an existing folder containing `apktool.yml`, enable **Apktool (Java)** in Settings. Both Apktool and the optional Uber APK Signer require Java.
+In-app decoding and rebuilding are still experimental. Test the result on a device or emulator. With **Apktool (Java)** disabled, Build APK can import standard `apktool.yml` folders. Decoded resources require Android SDK Build-Tools (AAPT2) and an installed SDK platform. See [compatibility notes](RUST_DESKTOP.md). Both Apktool and the optional Uber APK Signer require Java.
 
 ### Make a version or label change
 
@@ -208,7 +218,7 @@ On macOS, replace **Ctrl** with **⌘**.
 
 | Action | Shortcut |
 | --- | --- |
-| Open APK / decoded folder | Ctrl+O / Ctrl+Shift+O |
+| Open File / decoded folder | Ctrl+O / Ctrl+Shift+O |
 | Quick open in Explore Code | Ctrl+P |
 | Filter classes / find in code | Ctrl+F / Ctrl+Shift+F |
 | Go to line / next match | Ctrl+G / F3 |

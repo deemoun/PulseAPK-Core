@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-pulse-dex.workspace = true
+pulse-dex = { workspace = true, features = ["apk"] }
 pulse-core.workspace = true
 tokio = { workspace = true, features = ["net"] }
 serde_json.workspace = true
@@ -28,9 +28,13 @@ rsa = { version = "0.10", features = ["pkcs1v15"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring","pem"] }
 zeroize = "1"
 zip = {version = "9", default-features = false, features = ["deflate"]}
+serde_yaml_ng = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem","Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+pulse-dex = { workspace = true, features = ["signing"] }

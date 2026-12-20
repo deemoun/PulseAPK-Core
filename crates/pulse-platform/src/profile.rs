@@ -162,10 +162,13 @@ mod tests {
         let (mut prefs, _) = load(root.path(), None).unwrap();
         assert!(!prefs.use_apktool && !prefs.use_uber_signer && !prefs.is_device_tools_enabled);
         assert_eq!(prefs.apktool_path, "legacy.jar");
+        assert_eq!(prefs.dex_mode, pulse_core::DexMode::Balanced);
+        prefs.dex_mode = pulse_core::DexMode::LowMemory;
         prefs.use_apktool = true;
         save(root.path(), &prefs).unwrap();
         let (saved, _) = load(root.path(), None).unwrap();
         assert!(saved.use_apktool && !saved.use_uber_signer);
+        assert_eq!(saved.dex_mode, pulse_core::DexMode::LowMemory);
     }
 
     #[test]

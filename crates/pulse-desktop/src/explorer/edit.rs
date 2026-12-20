@@ -262,7 +262,10 @@ impl BuildInputs {
         let out = scratch.path().join("repack.apk");
         let target = out.clone();
         let source = apk.clone();
-        let _ = tx.try_send("Verifying input and assembling changes…\n".into());
+        let mode = settings.dex_mode;
+        let _ = tx.try_send(format!(
+            "Verifying input and assembling changes… · PulseDEX {mode:?}\n"
+        ));
         let (mut cancel, expected) = tokio::task::spawn_blocking(move || -> Result<_, String> {
             use pulse_platform::project::repack;
             let digest = match (&overlay, &index) {
@@ -290,7 +293,10 @@ impl BuildInputs {
                 if idx.digest != digest {
                     return Err("DEX source changed".into());
                 }
-                replacements.extend(idx.replacements(&edits).map_err(|e| e.to_string())?);
+                replacements.extend(
+                    idx.replacements_with_mode(&edits, mode)
+                        .map_err(|e| e.to_string())?,
+                );
             }
             if replacements.is_empty() {
                 return Err("No changes".into());

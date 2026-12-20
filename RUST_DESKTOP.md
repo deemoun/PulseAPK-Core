@@ -20,6 +20,37 @@ Open one APK in the sidebar. **Resource Explorer** uses PulseInspect to identify
 
 PulseAPK 3.3.1 supports F-Droid Kotlin module names containing a colon. The decoded folder uses a portable filename. Keep the hidden `.pulseapk/` directory so the builder can restore the APK entry names and reuse unchanged binary XML. Unsafe paths and conflicting entries still stop extraction.
 
+### Import packages and libraries in 3.4.0
+
+**Open File**, drag and drop and the launch argument accept APK, APKX, XAPK, APKS, APKM, AAB, AAR, JAR, DEX and ZIP-based OBB files. Browse one archive at a time. Search by name, page through results or export an entry into an existing folder. Previews are bounded. Export the file to read the complete contents. Opening an APK saves a separate copy and makes it the current APK. Keep that copy for session restore.
+
+| Input | Operations |
+| --- | --- |
+| APKX, XAPK, APKS, APKM | Click one package to open it. Check multiple packages for merge or install. ZIP containers must be unencrypted. |
+| Repacking | Select one APK and choose **Repack**. The replacement must match the package, version code and split identity. Sets require the same signing key. PulseAPK keeps the archive extension and OBB data and adjusts numeric XAPK `total_size`. Vendor checksums, proprietary metadata and bundletool indexes are not regenerated. |
+| AAB | Browse modules and open embedded DEX files. For a debug-signed universal APK, choose **Universal APK**, select the [official bundletool-all-1.18.3.jar](https://github.com/google/bundletool/releases/tag/1.18.3) and choose a folder. Only this conversion requires bundletool and Java. The JAR is checked against its pinned SHA-256. |
+| AAR, JAR | Browse resources and inspect JVM class fields, method names and descriptors. Click \`classes.jar\` inside an AAR to browse its contents. |
+| DEX | Search classes, view Smali or Java-like pseudocode and export either view. Standalone DEX browsing is read-only. |
+| OBB | Inspect a ZIP expansion file directly or open it inside XAPK. Other expansion formats and encrypted containers are unsupported. |
+
+**Merge unsigned** combines a signed base and its signed \`config.*\` splits, including resource variants and native libraries. It outputs \`merged-unsigned.apk\`. Sign it before installing. Dynamic features and conflicting entries require separate installation. An app may still depend on a missing feature.
+
+**Merge & sign** uses your configured signing method and saves `merged-signed.apk`. **Export universal APK** takes a standalone APK or the entire configuration set. Select all APKs for this operation. The merged output is unsigned. Install dynamic features as separate splits.
+
+**Match device** reads split identities and dependencies from manifests and uses the selected device’s ABI, density and locale. Review the proposal and select optional features as needed. **Install APK** checks the minimum SDK and ABI, then installs one signed APK or a signed set after confirmation. XAPK expansion files with matching package names are copied after installation. Existing OBB files are left in place. A transfer failure does not roll back the APK.
+
+Merge and installation check package identity, version and signing certificates. For signatures the Rust verifier cannot handle, PulseAPK tries the installed Android SDK Build Tools \`apksigner.jar\` with Java. A failed check stops the operation. Import limits include 2,048 APK or OBB entries, 4 GiB per selection, 128 parts per set and 1 GiB per part for signature verification.
+
+### Validate and compare builds
+
+**Validate build** performs an in-app build in a temporary folder. Choose Auto, Fast, Balanced or LowMemory on the build screen. Auto estimates available memory when starting work. Below 3 GiB it selects LowMemory. At 8 GiB or above it selects Fast. Otherwise it selects Balanced, including when no estimate is available. In-app builds can reuse unchanged Smali directories within the current process. The cache holds up to 96 MiB of DEX data. LowMemory skips new cache entries.
+
+Before saving, PulseAPK checks the manifest, resource table and DEX structure. Signed outputs also undergo signature verification. The result shows elapsed time, size and DEX counts. With the original APK selected, use **DEX Diff** to compare classes and methods in the same package. These checks cannot establish runtime behavior.
+
+**Clear DEX cache** releases the in-process cache. It leaves project files intact. New decoded projects keep original secondary DEX files under `.pulseapk/original-dex`. If PulseDEX cannot resolve a field type, the builder can recover an unchanged secondary DEX by verifying and decoding it again and comparing the source tree. Edited files still require a successful assembly. When a native DEX overflows its reference limit, the builder can generate additional DEX files for apps targeting a minimum of Android 5.0 or newer.
+
+**History** keeps the last twelve build outcomes in the local session. **Export build report** writes JSON with names, times, signing status, diagnostics and the current DEX diff if one is displayed. Review reports for local paths and identifiers before sharing. Clear history to remove those entries from the next session save. Use **Install APK** on a signed result to review the selected device and confirm installation.
+
 ### Inspect files in Explore Code
 
 Open an APK, select **Explore Code**, then **APK files**. Select
@@ -61,16 +92,23 @@ when moving native output. It contains compression details, resource IDs
 and the entry list. Older folders with `pulse-project.json` and `files/`
 still work. The badge beside Run shows which decoder will run. To use Apktool, enable
 it in Settings, download or select its JAR and save settings. Java is required.
-Build APK chooses the engine from the folder. A folder with `apktool.yml`
-requires Apktool. An In-App folder continues to use In-App. To change engines,
-decode the original APK again and transfer your edits. Explore Code, Resource
+Build APK always uses In-App for native folders. For folders with `apktool.yml`
+it uses Apktool only while enabled. With Apktool disabled it reads the folder
+directly, without starting Java or downloading tools. For decoded XML, install
+Android SDK Build-Tools and an SDK platform in the default SDK location or set
+`ANDROID_HOME` / `ANDROID_SDK_ROOT`. The badge shows **In-App + AAPT2**.
+Keep `res/values/public.xml` to preserve IDs referenced by DEX. A binary
+manifest and raw `resources.arsc` (Apktool `-r`) do not require AAPT2.
+For resource-only changes, you can use a fresh
+Apktool `-s` decode for resource-only edits. It keeps original DEX and does
+not transfer Smali edits. Vendor framework stacks may need Apktool. Explore Code, Resource
 Explorer and Patch APK use In-App. Signing has its own setting.
 
 Plain extracted folders with `AndroidManifest.xml` can also build without
 PulseAPK metadata. Supported inputs include `classes*.dex` or Smali directories,
 `resources.arsc`, `res/`, `assets/`, `lib/`, `META-INF/` and `kotlin/`.
 To rebuild decoded `res/values*` sources, keep the native resource table
-or use the original Apktool folder with Apktool enabled.
+or keep the original Apktool folder with its metadata.
 
 - Supported compiled XML becomes editable text with numeric resource references.
   Edit existing paths. The entry list controls which files are rebuilt.
@@ -89,7 +127,24 @@ or use the original Apktool folder with Apktool enabled.
 - Previous signatures are removed. Enable signing on Build for a debug APK.
   Cancelling discards staged results after the worker finishes.
 
-PulseAPK links [PulseDEX](https://docs.rs/pulse-dex/1.1.0/pulse_dex/) directly
+### In-app DEX assembly
+
+Choose a mode in Settings and save it. Build APK, Explore Code and Resource
+Explorer build previews use the same setting. The external Apktool builder
+has its own memory policy.
+
+- **Fast** parses Smali once and keeps the parsed bodies in memory.
+- **Balanced** (default) switches to two passes at 96 MiB of Smali per DEX.
+- **LowMemory** always uses two passes. Large edits and LowMemory builds
+  can use temporary disk space. There is no fixed memory ceiling.
+
+Standard Apktool imports use PulseDEX to preserve raw DEX members, build
+Smali groups, check duplicate classes and add extra shards when needed.
+Keep the primary DEX layout under review on Android versions before API 21.
+Native and editor builds preserve the original DEX group. DEX 040 and
+standalone 041 are supported. Shared multi-header 041 containers are excluded.
+
+PulseAPK links [PulseDEX 1.2.0](https://docs.rs/pulse-dex/1.2.0/pulse_dex/) directly
 with default features disabled. Indexing reads class descriptors from each DEX.
 Explore Code caches the last parsed DEX in the open APK snapshot. The About
 page displays the linked version. No separate DEX executable is required.
@@ -385,7 +440,7 @@ to stop there. Both modes are limited to the Pulse debug fixture.
 
 ## Shared APK and Smali explorer
 
-Use **Open APK** in the sidebar or drop an APK anywhere in the idle window.
+Use **Open File** in the sidebar or drop an APK anywhere in the idle window.
 Decompile, Explore Code, Resource Explorer, Patch APK, Sign APK, APK Analyser and Device Tools share that
 file. To sign a new build, choose **Use last build**. Build APK and APK
 Analyser share a decoded folder. Open an existing folder or choose
@@ -517,7 +572,7 @@ or Ctrl on Windows and Linux with the following keys.
 
 | Key | Action |
 | --- | --- |
-| O | Open APK |
+| O | Open File |
 | Shift+O | Open a decoded folder in Build APK |
 | Grave accent | Toggle the console |
 | 1–9 | Select a tab in sidebar order (2 opens Explore Code) |
